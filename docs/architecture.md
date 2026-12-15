@@ -6,7 +6,7 @@ _Обновлено: 2026-12-15. Код ещё не написан; здесь �
 
 ```text
 Claude Code ─┐                                         ┌─ NotchPanel (плашка в вырезе)
-Codex CLI   ─┼─ хук → island-hook ──Unix-сокет──► AgentIsland.app ─┼─ Overview (по горячей клавише)
+Codex CLI   ─┼─ хук → island-hook ──Unix-сокет──► AgentIsland.app ─┼─ MenuBarItem + Overview
 Antigravity ─┘   (мост, stdin/stdout)   (JSON-строки)   │            └─ уведомления macOS
                                                         └─ SessionStore / RequestQueue
 ```
@@ -44,12 +44,13 @@ Antigravity ─┘   (мост, stdin/stdout)   (JSON-строки)   │       
 ### 3. AgentIsland.app (SwiftUI + AppKit)
 
 - **Агентное приложение без значка в Dock** (`LSUIElement`), запуск при входе в систему (`SMAppService`).
+- **MenuBarItem** — `NSStatusItem` с однотонным шаблонным значком (`isTemplate`), 4 состояния (простой, работают, ждёт, готово). Клик — меню: агенты со статусом, тихий режим, подключение агентов, настройки, выход.
 - **IslandServer** — слушает сокет, держит открытые соединения ждущих мостов, сопоставляет ответ по `id`.
 - **Адаптеры агентов** — `ClaudeAdapter`, `CodexAdapter`, `AntigravityAdapter`. Переводят события агента в общую модель: `Session` (агент, проект, задача, статус, время, план) и `PermissionRequest` (что, детали, опасно ли, можно ли «Всегда»).
 - **SessionStore** — живые сессии и их статус. Сессия без событий дольше N минут считается простаивающей.
 - **RequestQueue** — очередь запросов, по одному на экране.
 - **NotchPanel** — `NSPanel` без рамки, не забирает фокус (`nonactivatingPanel`), уровень окна выше меню-бара и выше Alcove, привязан к экрану с вырезом. На экране без выреза (внешний монитор) — та же плашка по центру верхнего края.
-- **Overview** — та же панель в режиме обзора, открывается глобальной горячей клавишей (настраиваемая, по умолчанию ⌃⌥I; регистрация через Carbon `RegisterEventHotKey` или библиотеку KeyboardShortcuts).
+- **Overview** — список агентов: из меню значка и в той же панели у выреза по глобальной горячей клавише (настраиваемая, по умолчанию ⌃⌥I; регистрация через Carbon `RegisterEventHotKey` или библиотеку KeyboardShortcuts).
 - **Notifier** — `UNUserNotificationCenter` для «задача готова» и напоминаний в тихом режиме.
 - **WindowFocuser** — по `origin` поднимает нужное приложение (Терминал, iTerm, Ghostty, Zed, Antigravity) через `NSRunningApplication`; переход к конкретной вкладке терминала — по возможности, не обязательно.
 - **HookInstaller** — экран «Подключить агентов»: показывает, что именно будет дописано, делает резервную копию и аккуратно добавляет свои записи в:
