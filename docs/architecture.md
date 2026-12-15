@@ -43,7 +43,7 @@ Antigravity ─┘   (мост, stdin/stdout)   (JSON-строки)   │       
 
 ### 3. AgentIsland.app (SwiftUI + AppKit)
 
-- **Агентное приложение без значка в Dock** (`LSUIElement`), запуск при входе в систему (`SMAppService`).
+- **Значок в Dock только при открытом окне.** Запуск — без значка в Dock (`LSUIElement`). Открылось окно настроек — `NSApp.setActivationPolicy(.regular)` и `activate`; закрылось последнее окно — `.accessory`, значок уходит из Dock. `applicationShouldTerminateAfterLastWindowClosed` → `false`. ⌘Q, пока открыто окно, только закрывает окно: `applicationShouldTerminate` отвечает `.terminateCancel`, если выход не пришёл из пункта «Выйти» в меню значка. Выход системы (логаут, перезагрузка) не блокируем. Запуск при входе в систему — `SMAppService`.
 - **MenuBarItem** — `NSStatusItem` с однотонным шаблонным значком (`isTemplate`), 4 состояния (простой, работают, ждёт, готово). Клик — меню: агенты со статусом, тихий режим, подключение агентов, настройки, выход.
 - **IslandServer** — слушает сокет, держит открытые соединения ждущих мостов, сопоставляет ответ по `id`.
 - **Адаптеры агентов** — `ClaudeAdapter`, `CodexAdapter`, `AntigravityAdapter`. Переводят события агента в общую модель: `Session` (агент, проект, задача, статус, время, план) и `PermissionRequest` (что, детали, опасно ли, можно ли «Всегда»).
