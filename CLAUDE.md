@@ -1,12 +1,14 @@
 # CLAUDE.md
 
-Agent Island — macOS notch app for coding-agent permission requests. Read `docs/design.md` and `docs/architecture.md` before changing anything.
+Agent Island — a macOS app that shows coding-agent permission requests at the top of the screen (notch, pill or system Dynamic Island). Read `docs/design.md` and `docs/architecture.md` before changing anything.
 
-## Rules (kept light on purpose: small personal app)
+## Rules
 
-- Reply to the owner in Russian; code, comments and commits in English.
+- Code, comments, commits and docs in English.
 - Never let a failure turn into "allow". Every bridge failure path (app not running, timeout, bad reply, "answer in agent window") must fall back to the agent's own prompt — for Antigravity that means printing `{"decision":"ask"}`, never empty output. Tests cover these paths first.
 - Never overwrite other hooks in agent configs; back up before writing, and keep our entries removable.
-- Tests where mistakes are expensive (event parsing, replies to agents, fail-safe paths). Everything else is checked by hand on the Mac: notch laptop, external display, next to Alcove, full screen, Do Not Disturb.
-- Branch per change, short PR text. Push only when the owner says so.
+- Tests where mistakes are expensive (event parsing, replies to agents, fail-safe paths). Everything else is checked by hand on a Mac: notch laptop, Mac without a notch, external display, next to Alcove, full screen, Do Not Disturb.
+- Everything that appears, disappears or resizes is animated (see "Motion" in `docs/design.md`).
+- This repository is public: never commit logs, home-directory paths, usernames, session ids, emails or links to private documents.
+- Branch per change, short PR text. Push only when the maintainer says so.
 - Update `docs/` in the same change when behaviour changes.

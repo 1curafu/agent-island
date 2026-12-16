@@ -1,100 +1,98 @@
-# Agent Island — описание продукта
+# Agent Island — product design
 
-_Обновлено: 2026-12-15 (значок в меню-баре). Макеты: холст «Agent Island — дизайн плашки» (https://claude.ai/artifact/MAhMAQFnkp7Hs1L4fgKfGi), итоговая доска — «Выбрано — прятаться за Alcove»._
+_Updated 2026-12-16. Mockups are kept outside this repository._
 
-## Зачем
+## Why
 
-Агенты (Claude Code, Codex, Antigravity, агенты в Zed) регулярно останавливаются и ждут разрешения: выполнить команду, поправить файл, открыть страницу. Если ты в другом окне, агент простаивает, пока ты не заметишь. Agent Island выводит такой запрос в вырез экрана Mac, и отвечать можно прямо там, не переключаясь в окно агента.
+Coding agents (Claude Code, Codex, Antigravity, agents inside Zed) regularly stop and wait for permission: run a command, edit a file, open a page. If you are in another window, the agent sits idle until you notice. Agent Island brings that request to the top of the Mac screen, where you can answer it without switching to the agent's window.
 
-## Цели
+## Goals
 
-- Запрос разрешения от любого подключённого агента появляется в вырезе. Ответ «Разрешить» или «Запретить» уходит агенту.
-- Можно отвечать с клавиатуры, не отрываясь от текущего окна.
-- По горячей клавише или клику по значку в меню-баре виден обзор всех сессий: агент, проект, текущая задача, статус, время.
-- Если задача завершилась, приходит обычное уведомление macOS (можно выключить).
-- Спокойное соседство с Alcove: вырез в обычном состоянии принадлежит ему; у нас только маленький значок справа в меню-баре, как у остальных приложений.
+- A permission request from any connected agent appears at the top of the screen. "Allow" or "Deny" goes straight back to the agent.
+- You can answer from the keyboard without leaving the window you are in.
+- A hotkey or a click on the menu bar icon shows an overview of all sessions: agent, project, current task, status, elapsed time.
+- When a task finishes, a regular macOS notification appears (can be turned off).
+- It coexists quietly with notch apps such as Alcove: if one owns the notch, we keep only a small menu bar icon, like any other app.
 
-## Не цели
+## Non-goals
 
-- Не заменяем окна агентов: чат, дифф целиком и история остаются там.
-- Нет облака, аккаунтов и синхронизации — всё локально на одном Mac.
-- Не App Store, без песочницы: это личный инструмент.
-- Нет своей статистики и истории запросов (в v1).
+- We do not replace agent windows: chat, full diffs and history stay there.
+- No cloud, accounts or sync — everything stays local on one Mac.
+- No statistics or request history of our own in v1.
 
-## Анти-цели (провал, даже если «работает»)
+## Anti-goals (a failure even if it "works")
 
-- Агент получил «разрешить», хотя ты этого не нажимал. Любой сбой (приложение закрыто, упало, истекло время) должен приводить к обычному запросу в окне агента, а не к молчаливому разрешению.
-- Плашка мешает: висит в баре без дела, перекрывает Alcove без причины, крадёт фокус у текущего окна.
-- Приложение ломает настройки агентов: портит их конфиги, затирает чужие хуки.
+- An agent receives "allow" that you did not press. Any failure (app closed, crashed, timed out) must fall back to the agent's own prompt, never to a silent allow.
+- The panel gets in the way: idles in the bar, covers another notch app for no reason, steals focus from the current window.
+- The app breaks agent setups: corrupts their configs or overwrites other people's hooks.
 
-## Как это выглядит (решено с владельцем)
+## How it looks
 
-**Режимы под разные Mac** (решено 2026-12-16; макеты — доска «Режимы под разные Mac»). Приложение само выбирает режим при запуске и при смене мониторов, в настройках можно переключить вручную («Авто / Своя плашка / Только системный остров»). Значок в меню-баре есть во всех режимах.
+**Display modes per Mac.** The app picks a mode at launch and whenever displays change; Settings can override it ("Auto / Own panel / System island only"). The menu bar icon is present in every mode.
 
-- **MacBook Pro с «глазком» (PROLED, macOS 27):** у выреза — системный Dynamic Island. Своё окно там не рисуем; запрос показываем как Live Activity в системном острове. Если на Mac кнопки внутри Live Activity не работают — клик по острову открывает нашу плашку под ним.
-- **Mac с чёлкой, без Alcove и похожих приложений:** своя чёрная плашка в стиле Alcove, сливается с вырезом. Свёрнутая — Нотч слева от выреза, статус справа; раскрытая — запрос.
-- **Mac без выреза и внешний монитор:** свой маленький остров — чёрная пилюля по центру сразу под меню-баром; видна, только когда есть что показать. Запрос раскрывает её в карточку.
-- **Установлен Alcove (или похожее):** пункты 1–7 ниже — вырез принадлежит ему, мы в меню-баре, запрос поверх всего.
+- **MacBook Pro with the camera hole-punch (PROLED, macOS 27):** the notch area belongs to the system Dynamic Island. We draw no window of our own there; a request is shown as a Live Activity in the system island. If buttons inside a Live Activity do not work on the Mac, a click on the island opens our panel below it.
+- **Mac with a notch, no Alcove-like app:** our own black panel in the Alcove style, blending into the notch. Collapsed: Notch the bat on the left of the notch, status on the right. Expanded: the request.
+- **Mac without a notch, or an external display:** a small island of our own — a black pill centred just below the menu bar, visible only when there is something to show. A request expands it into a card.
+- **Alcove (or a similar app) is running:** items 1–7 below — the notch belongs to it, we live in the menu bar, requests appear above everything.
 
-1. **Обычно — только значок в меню-баре** (режим «есть Alcove»). Вырез и плашки принадлежат Alcove, как бы широко он ни раскрылся. У нас — белый однотонный значок справа, как у остальных приложений: силуэт Нотча. Состояния значка — см. пункт 8. Клик открывает меню: список агентов со статусом, «Тихий режим», «Подключить агентов…», «Настройки…», «Выйти».
-   **Закрыть ≠ выйти.** У приложения есть окно (настройки, подключение агентов). Пока оно открыто — значок есть в Dock и в ⌘Tab. Закрыл окно (красная кнопка, ⌘W или ⌘Q в окне) — значок уходит из Dock, а приложение продолжает работать в меню-баре: запросы приходят, Нотч на месте. Совсем выключается только пунктом «Выйти» в меню значка. После полного выхода агенты спрашивают разрешение как обычно, в своих окнах — ничего не разрешается молча.
-2. **Запрос разрешения — поверх всего.** Чёрная плашка выезжает из выреза (та же форма и скругления, что у Alcove), поверх Alcove, даже раскрытого. Внутри: агент, проект, что он хочет сделать (команда, правка файла с коротким диффом, адрес), кнопки «Запретить», «Разрешить», «Всегда» и «Ответить в окне агента». Несколько запросов идут очередью («1 из 3»). Ответил — плашка исчезает.
-3. **Опасные действия** (rm, git push, sudo и т.п.) подсвечены, кнопки «Всегда» для них нет.
-4. **Завершение задачи** — системное уведомление macOS, уважает «Не беспокоить».
-5. **Обзор** — клик по значку в меню-баре или горячая клавиша (настраиваемая; по умолчанию ⌃⌥I, ⌥Space занят у владельца). Наведение на вырез не используем: оно принадлежит Alcove.
-8. **Маскот и логотип — Нотч 2.0**, лавандовая летучая мышь, которая висит под вырезом (перерисован 2026-12-16 после проверки в реальных размерах; макеты — доска «Нотч 2.0»). Силуэт узнаётся по острым ушам и крыльям с зубцами; мышь заполняет иконку. Пока агенты работают сами — спит, завернувшись в крылья; когда нужен ответ — просыпается и раскрывает крылья, плашка «вырастает» из них. После «Разрешить» жмурится и уходит в вырез, после «Запретить» мотает головой. Иконка в стиле macOS 27: объём, блик, тонкая кромка; финальную соберём слоями в Icon Composer. Значок в меню-баре показывает состояние силуэтом: крылья сложены (спит, работают — глаза открыты), раскрыты (ждёт тебя), галочка (готово). Цвета: ночь `#23257a`, лаванда `#a99cff`→`#7d6bea`, крылья `#6553d6`→`#4a3bb0`, вырез `#000`.
-6. **Тихий режим** (полноэкранное приложение, «Не беспокоить»): плашка не выезжает сама, запрос ждёт, напоминание — уведомлением.
-7. Клавиши в плашке: разрешить, запретить, всегда (конкретные сочетания — настраиваемые, по умолчанию ⌥Y / ⌥N / ⌥A).
+1. **Normally — only the menu bar icon** (Alcove mode). The notch and its panels belong to Alcove, however wide it expands. We show a white monochrome icon on the right, like other apps: Notch's silhouette. Icon states — see item 8. A click opens a menu: agents with status, Quiet mode, Connect agents…, Settings…, Quit.
+   **Close ≠ quit.** The app has a window (settings, connecting agents). While it is open, the app is in the Dock and ⌘Tab. Closing the window (red button, ⌘W, or ⌘Q while the window is open) removes the Dock icon, but the app keeps running in the menu bar: requests still arrive. Only Quit in the icon's menu stops it completely. After a full quit, agents ask in their own windows as usual — nothing is ever allowed silently.
+2. **A permission request appears above everything.** A black panel slides out of the notch (same shape and corner radius as Alcove), above Alcove even when it is expanded. Inside: agent, project, what it wants to do (command, file edit with a short diff, URL), and buttons Deny, Allow, Always and "Answer in agent window". Several requests queue up ("1 of 3"). Once answered, the panel disappears.
+3. **Dangerous actions** (rm, git push, sudo and the like) are highlighted and have no Always button.
+4. **Task finished** — a macOS notification that respects Do Not Disturb.
+5. **Overview** — a click on the menu bar icon or a hotkey (configurable, default ⌃⌥I). We do not use hover over the notch: it belongs to Alcove.
+6. **Quiet mode** (full-screen app, Do Not Disturb): the panel does not slide out by itself; the request waits and a notification reminds you.
+7. Panel keys: allow, deny, always (configurable, default ⌥Y / ⌥N / ⌥A).
+8. **Mascot and logo — Notch**, a lavender bat hanging under the notch. The silhouette reads by its pointed ears and scalloped wings, and the bat fills the icon. While agents work on their own it sleeps, wrapped in its wings; when an answer is needed it wakes and spreads its wings, and the request panel "grows" out of them. After Allow it squints happily and goes back into the notch; after Deny it shakes its head. The app icon follows the macOS 27 style (depth, highlight, thin rim); the final version is built in layers in Icon Composer. The menu bar icon shows state by silhouette: wings folded (sleeping; working — eyes open), wings spread (waiting for you), a check mark (done). Colours: night `#23257a`, lavender `#a99cff`→`#7d6bea`, wings `#6553d6`→`#4a3bb0`, notch `#000`.
 
-## Движение и анимации
+## Motion
 
-Всё, что появляется, исчезает или меняет размер, — анимировано. Без анимации приложение не считается готовым. Тайминги ниже — стартовые, доводим на реальном Mac.
+Everything that appears, disappears or changes size is animated. The app is not finished without it. Timings below are starting points, tuned on a real Mac.
 
-- **Пружины, а не линейные переходы.** SwiftUI `.spring` / `.interpolatingSpring`: раскрытие плашки — упругое, с лёгким перелётом (ощущение Dynamic Island), около 0,45 с; сворачивание — быстрее и без перелёта, около 0,3 с.
-- **Плашка растёт из выреза** (или из пилюли, или из системного острова): одна непрерывная форма меняет ширину, высоту и скругление — не «новое окно поверх». Содержимое появляется после формы, с задержкой ~80 мс, лёгким проявлением и размытием 4→0 px.
-- **Свёрнутое ↔ раскрытое ↔ следующий запрос в очереди** — morph одной формы; текст меняется плавной сменой (`contentTransition(.numericText)` для счётчиков, кросс-фейд для текста).
-- **Нотч:** просыпается (глаза открываются, крылья разворачиваются) синхронно с раскрытием плашки; после «Разрешить» — жмурится, кивок, уходит вверх в вырез; после «Запретить» — мотает головой; в простое — дышит (едва заметное покачивание раз в несколько секунд); «работают» — крылья вздрагивают.
-- **Значок в меню-баре:** смена состояния — короткий morph силуэта (крылья раскрываются), не резкая подмена картинки; «готово» — галочка прорисовывается штрихом.
-- **Кнопки:** нажатие — сжатие до ~0,96 и отскок; «Разрешить» коротко подсвечивается зелёным, «Запретить» — красным, затем плашка сворачивается.
-- **Опасный запрос** — один мягкий «вздох» оранжевым по краю плашки при появлении, без мигания.
-- **Тактильный отклик** на трекпаде (`NSHapticFeedbackManager`) при появлении запроса и при ответе — по настройке.
-- **Уважаем систему:** «Уменьшить движение» — пружины заменяются короткими кросс-фейдами, Нотч не двигается; «Уменьшить прозрачность» — без размытия.
-- **Производительность:** 120 Гц на ProMotion, без пропусков кадров; анимации не трогают главный поток работы с сокетом.
+- **Springs, not linear transitions.** SwiftUI `.spring` / `.interpolatingSpring`: expanding is springy with a slight overshoot (the Dynamic Island feel), about 0.45 s; collapsing is faster with no overshoot, about 0.3 s.
+- **The panel grows out of the notch** (or the pill, or the system island): one continuous shape changes width, height and corner radius — never "a new window on top". Content appears after the shape, ~80 ms later, with a light fade and a 4→0 px blur.
+- **Collapsed ↔ expanded ↔ next request in the queue** — one morphing shape; text changes smoothly (`contentTransition(.numericText)` for counters, cross-fade for text).
+- **Notch:** wakes (eyes open, wings unfold) in sync with the panel expanding; after Allow — squints, nods, rises back into the notch; after Deny — shakes its head; when idle — breathes (a barely visible sway every few seconds); while agents work — its wings twitch.
+- **Menu bar icon:** a state change is a short morph of the silhouette (wings unfolding), not an abrupt image swap; "done" draws its check mark as a stroke.
+- **Buttons:** pressing scales to ~0.96 and springs back; Allow flashes green, Deny red, then the panel collapses.
+- **Dangerous request** — one soft orange "breath" around the panel edge when it appears, no blinking.
+- **Haptics** on the trackpad (`NSHapticFeedbackManager`) when a request appears and when it is answered — optional.
+- **Respect system settings:** Reduce Motion replaces springs with short cross-fades and keeps Notch still; Reduce Transparency removes blur.
+- **Performance:** 120 Hz on ProMotion with no dropped frames; animation never blocks the socket work.
 
-## Подходы, которые рассматривали
+## Approaches considered
 
-**Чем делать приложение**
-- **Нативное приложение на Swift (выбрано).** Только оно может держать окно над вырезом поверх всех окон, принимать события от агентов через локальный сокет и ставить глобальную горячую клавишу.
-- Артефакт Claude, установленный как Mac-приложение: веб-страница в обёртке, не умеет окно поверх выреза и локальный приём событий. Отклонено.
-- Electron/Tauri: возможно, но тяжелее, а окно над вырезом всё равно требует нативного кода. Отклонено.
+**What to build the app with**
+- **Native Swift app (chosen).** Only a native app can keep a window above the notch over all other windows, receive agent events over a local socket and register a global hotkey.
+- A web page wrapped as a Mac app: cannot place a window over the notch or receive local events. Rejected.
+- Electron/Tauri: possible but heavier, and the notch window still needs native code. Rejected.
 
-**Соседство с Alcove** (все варианты на холсте)
-- А — спутник справа, В — спутник слева, Г — кружок справа: всегда виден статус, но занимают место в баре, а Alcove умеет расширяться, и спутнику пришлось бы ездить за его краем.
-- **Б+ — прятаться (выбрано):** у выреза нас нет, наружу выходят только запросы; «готово» — уведомлением, обзор — по клику на значок в меню-баре или по клавише.
+**Coexisting with Alcove**
+- A satellite on the right, a satellite on the left, a small ring on the right: status always visible, but they take menu bar space, and Alcove can expand, so a satellite would have to chase its edge.
+- **Hide (chosen):** nothing of ours next to the notch; only requests come out. "Done" goes to a notification; the overview opens from the menu bar icon or a hotkey.
 
-**Как получать запросы от агентов** — см. `architecture.md`. Коротко: один маленький помощник-«мост», который агенты вызывают как хук, а он передаёт запрос в приложение и ждёт ответа.
+**How requests reach us** — see `architecture.md`. In short: one small "bridge" helper that agents call as a hook; it passes the request to the app and waits for the answer.
 
-## Что поддерживается (по документации агентов на 2026-12-15)
+## Support (per agent documentation, 2026-12-15)
 
-| Агент | Запрос разрешения | Ответ из плашки | Статус и задача |
+| Agent | Permission request | Answer from the panel | Status and task |
 |---|---|---|---|
-| Claude Code | хук `PermissionRequest` | да | хуки сессии, промпта, инструментов, `Stop` |
-| Codex CLI | хук `PermissionRequest` | да | те же события |
-| Antigravity | хук `PreToolUse` (отдельного события нет) | да, через решение `allow` / `deny` / `ask` | `PreInvocation`, `Stop` |
-| Zed (свой агент) | хуков нет | **нет** | нет |
-| Zed (внешние агенты: Claude, Codex, Antigravity) | хуки самого агента, если они срабатывают под Zed | проверить | проверить |
+| Claude Code | `PermissionRequest` hook | yes | session, prompt, tool and `Stop` hooks |
+| Codex CLI | `PermissionRequest` hook | yes | the same events |
+| Antigravity | `PreToolUse` hook (no separate event) | yes, via `allow` / `deny` / `ask` | `PreInvocation`, `Stop` |
+| Zed (built-in agent) | no hooks | **no** | no |
+| Zed (external agents: Claude, Codex, Antigravity) | the agent's own hooks, if they fire under Zed | to verify | to verify |
 
-## Решения, оставленные на сборку
+## Left to the build
 
-- Конкретная анимация раскрытия и тайминги — по ощущению на реальном Mac.
-- Список «опасных» команд — начальный набор, дальше настраивается.
-- Где хранить настройки (UserDefaults достаточно).
+- Exact expand animation and timings — by feel on a real Mac.
+- The list of "dangerous" commands — a starting set, configurable afterwards.
+- Where settings live (UserDefaults is enough).
 
-## Открытые вопросы
+## Open questions
 
-- Как распространять: продавать напрямую (Developer ID + нотаризация), выложить исходники на GitHub, или Mac App Store. App Store — самый тяжёлый путь: там обязательна песочница, а приложению нужно писать настройки хуков в `~/.claude`, `~/.codex`, `~/.gemini`. Решаем ближе к релизу; сайт — после готового приложения.
-- Название: «Dynamic Island» — термин Apple, в имени и маркетинге не используем.
-
-- Antigravity: хук срабатывает на каждое действие, а не только на те, что требуют разрешения. Какие действия выносить в плашку, а какие отдавать окну IDE (`ask`) — решаем на этапе подключения Antigravity.
-- Zed: срабатывают ли хуки Claude Code / Codex, когда их запускает Zed. Проверяем вручную.
-- Как ведёт себя Claude Code, если хук не дал решения: появляется ли обычный вопрос в терминале сразу. Проверяем вручную до сборки моста.
+- Distribution: sell directly (Developer ID + notarization), open-source on GitHub, or the Mac App Store. The App Store is the hardest path: it requires the sandbox, while the app has to write hook settings into `~/.claude`, `~/.codex` and `~/.gemini`. Decided closer to release; the website comes after the app.
+- Naming: "Dynamic Island" is Apple's term; we do not use it in the name or marketing.
+- Antigravity: the hook fires on every action, not only those that need permission. Which actions go to the panel and which go back to the IDE (`ask`) — decided when connecting Antigravity.
+- Zed: do Claude Code / Codex hooks fire when Zed launches them? Checked by hand.
+- Claude Code: when a hook returns no decision, does the normal prompt appear right away? Checked by hand before building the bridge.

@@ -5,3 +5,7 @@ DerivedData/
 *.xcuserstate
 xcuserdata/
 .swiftpm/
+
+# Local-only design files and personal agent notes
+design/
+CLAUDE.local.md
