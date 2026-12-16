@@ -49,7 +49,9 @@ Antigravity ─┘   (мост, stdin/stdout)   (JSON-строки)   │       
 - **Адаптеры агентов** — `ClaudeAdapter`, `CodexAdapter`, `AntigravityAdapter`. Переводят события агента в общую модель: `Session` (агент, проект, задача, статус, время, план) и `PermissionRequest` (что, детали, опасно ли, можно ли «Всегда»).
 - **SessionStore** — живые сессии и их статус. Сессия без событий дольше N минут считается простаивающей.
 - **RequestQueue** — очередь запросов, по одному на экране.
-- **NotchPanel** — `NSPanel` без рамки, не забирает фокус (`nonactivatingPanel`), уровень окна выше меню-бара и выше Alcove, привязан к экрану с вырезом. На экране без выреза (внешний монитор) — та же плашка по центру верхнего края.
+- **DisplayModeResolver** — выбирает режим для каждого экрана: есть ли системный Dynamic Island (macOS 27.3+ и экран PROLED; признак уточнить на реальном железе), есть ли вырез (`NSScreen.safeAreaInsets.top > 0` / `auxiliaryTopLeftArea`), запущено ли Alcove или похожее (по bundle id из списка). Пересчитывает при `didChangeScreenParametersNotification` и запуске/выходе приложений. Ручной выбор из настроек сильнее автоматики.
+- **NotchPanel** — `NSPanel` без рамки, не забирает фокус (`nonactivatingPanel`), уровень окна выше меню-бара и выше Alcove. Три формы: плашка у выреза (Mac с чёлкой), пилюля под меню-баром (нет выреза, внешний монитор), плашка под системным островом (PROLED, если кнопки в Live Activity не работают).
+- **LiveActivityPresenter** (macOS 27.3+) — для режима PROLED: запрос и статус как Live Activity через ActivityKit; отдельная цель — widget extension с `ActivityConfiguration` и представлениями `DynamicIsland` (compact, minimal, expanded). Кнопки — `Button(intent:)` с `LiveActivityIntent`, intent отвечает мосту через приложение. Если пользователь выключил Live Activities для приложения (`ActivityAuthorizationInfo`) или их нет — откат на NotchPanel. Ограничения из документации: активность живёт до 8 часов, данные до 4 КБ.
 - **Overview** — список агентов: из меню значка и в той же панели у выреза по глобальной горячей клавише (настраиваемая, по умолчанию ⌃⌥I; регистрация через Carbon `RegisterEventHotKey` или библиотеку KeyboardShortcuts).
 - **Notifier** — `UNUserNotificationCenter` для «задача готова» и напоминаний в тихом режиме.
 - **WindowFocuser** — по `origin` поднимает нужное приложение (Терминал, iTerm, Ghostty, Zed, Antigravity) через `NSRunningApplication`; переход к конкретной вкладке терминала — по возможности, не обязательно.
@@ -74,15 +76,16 @@ Antigravity ─┘   (мост, stdin/stdout)   (JSON-строки)   │       
 
 ## Сборка и окружение
 
-- Swift 6, macOS 14+, Xcode-проект с двумя целями: `AgentIsland` (приложение) и `island-hook` (консольная программа, копируется в `Contents/Helpers`).
+- Swift 6, Xcode-проект с тремя целями: `AgentIsland` (приложение), `island-hook` (консольная программа, копируется в `Contents/Helpers`) и `IslandActivity` (widget extension для Live Activities).
 - Без App Sandbox: нужен доступ к конфигам агентов и сокету в домашней папке.
-- Подпись: локальная разработческая; Developer ID и нотаризация — только если захочется раздавать.
+- Минимальная macOS 14; Live Activities — только на 27.3+ (`if #available`).
+- Подпись: пока локальная; для раздачи — Developer ID и нотаризация. Mac App Store под вопросом из-за песочницы (см. открытые вопросы в design.md).
 - Без сторонних зависимостей, кроме, возможно, KeyboardShortcuts (горячие клавиши).
 
 ## Проверки
 
 - Юнит-тесты на то, где ошибка дорого стоит: разбор событий каждого агента (по примерам JSON), формат ответа каждому агенту и **все пути безопасного отказа моста** (нет приложения, таймаут, мусор, `defer`).
-- Остальное — ручная проверка на Mac: реальные Claude Code, Codex и Antigravity, ноутбук с вырезом, внешний монитор, рядом с Alcove (свёрнутым и раскрытым), полноэкранный режим, «Не беспокоить».
+- Остальное — ручная проверка на Mac: реальные Claude Code, Codex и Antigravity, ноутбук с вырезом, Mac без выреза, PROLED с системным островом (если будет доступ), внешний монитор, рядом с Alcove (свёрнутым и раскрытым), полноэкранный режим, «Не беспокоить».
 
 ## Что проверить до написания кода
 
@@ -91,6 +94,7 @@ Antigravity ─┘   (мост, stdin/stdout)   (JSON-строки)   │       
 3. Antigravity: на какие действия срабатывает `PreToolUse` и как ведёт себя IDE на `ask`.
 4. Zed: срабатывают ли хуки Claude Code / Codex / Antigravity, когда их запускает Zed.
 5. Alcove: какой уровень окна у его плашки, чтобы наша гарантированно была выше.
+6. Live Activities на macOS 27.3 (стоит у владельца): может ли наше приложение (без песочницы, Developer ID) запустить Live Activity; где она видна без PROLED (меню-бар); работают ли в ней кнопки с `LiveActivityIntent`; как быстро обновляется.
 
 ## Источники
 
