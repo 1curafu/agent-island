@@ -1,0 +1,68 @@
+# Manual checks before writing code
+
+_Run 2026-12-17 on a MacBook Pro with a notch, macOS 27.3, Alcove installed. Agent versions: Claude Code 2.1.349, Codex CLI 0.172, Antigravity CLI 1.5.32 plus the Antigravity app, Codex in the ChatGPT app, Zed. A throwaway test hook logged every call and answered silent / allow / deny / hang / garbage / exit 1 on demand. Hooks were set per project only; no global agent config was changed except Codex's hook-trust entries for the test folder._
+
+## Summary
+
+| Question | Answer |
+|---|---|
+| Claude Code: no decision from `PermissionRequest` → normal prompt? | **Yes**, right away. A hanging hook → prompt after the hook timeout. Garbage → prompt. |
+| Codex: the same? | **Yes.** Also for a hook that exits 1. |
+| Antigravity: what is the safe reply? | **`force_ask`, not `ask`.** In Auto mode `ask`, silence, a hang, garbage and a crash all let the command run. |
+| Do the desktop apps run the same hooks? | **Yes** for Claude Desktop (Code tab), Codex in the ChatGPT app and the Antigravity app — same events, same JSON. |
+| Zed | **Out of scope as an agent host:** agents are run as CLIs in Zed's terminal, which behaves like any terminal. Zed's agent panel skips `PermissionRequest` (see below). |
+| Can our panel sit above Alcove? | **Yes.** Alcove keeps two fixed transparent windows at the notch at levels 2147483628–2147483629, collapsed or expanded. The ceiling is 2147483631. |
+| Live Activities on macOS 27.3 from a non-sandboxed app? | **Yes**, with a working button path (details below). |
+
+## Claude Code (CLI and Claude Desktop)
+
+- Every tool call fires `PreToolUse`, then `PermissionRequest` if the tool needs approval.
+- `PermissionRequest` with no output → the normal "Do you want to proceed?" prompt appears at once.
+- Hook hangs → Claude waits for the hook timeout, then shows the normal prompt.
+- Invalid JSON → normal prompt.
+- `allow` → the tool runs without a prompt. `deny` + `message` → the tool is blocked and the agent sees our message.
+- Claude Desktop's Code tab loads the project's `.claude/settings.local.json` hooks and sends the same JSON (a few extra fields such as `effort` and `context_window`).
+
+## Codex (CLI and the ChatGPT app)
+
+- Project hooks (`.codex/hooks.json`) run only after the user trusts them (`/hooks` in the CLI, Settings → Hooks in the app). Trust is stored per hook hash, so **any change to our hook entries asks for trust again** — HookInstaller must explain this.
+- `PermissionRequest` silent / garbage / exit 1 → normal prompt. Hang → prompt after the timeout. `allow` and `deny` work ("Blocked by hook" with our message).
+- Replying with `PermissionRequest`-shaped JSON to `PreToolUse` or `Stop` is reported as "hook failed: invalid JSON". **The bridge must print nothing for every event except `PermissionRequest`.**
+- The ChatGPT app's Codex tab shares `~/.codex` (config, hook trust, session history) with the CLI and sends the same hook JSON.
+- The Codex CLI also tells the terminal it is waiting for approval with an escape sequence (`OSC 7501 … kind=permission`). Not needed now; noted as a possible status signal.
+
+## Antigravity (CLI and the Antigravity app)
+
+- `hooks.json` is stricter than the docs suggest: top-level keys are hook names; events with a matcher use `{"matcher", "hooks": [...]}`, events without one (`PreInvocation`, `Stop`) take `{"type":"command","command":...}` directly. **One invalid entry disables the whole file** and only a log line says so. HookInstaller must validate before writing.
+- In Auto mode: no output, `{"decision":"ask"}`, a hang past the timeout, invalid JSON and exit 1 **all let the command run**. Only `{"decision":"force_ask"}` shows the IDE's own prompt. `deny` blocks with our reason.
+- **Change to the design: the bridge's fail-safe reply for Antigravity is `force_ask`**, and the bridge must answer before Antigravity's timeout, because a hook that times out counts as allow.
+- The Antigravity app runs the same workspace hooks with the same JSON.
+
+## Zed
+
+- Decision: Zed's agent panel is not supported. Agents run as CLIs inside Zed's terminal, which is covered by the CLI results above; WindowFocuser brings Zed forward like any terminal app.
+- For the record: Claude Code started from Zed's agent panel runs `PreToolUse` and `Stop`, but even in `default` mode no `PermissionRequest` fired — Zed handles approval itself, so the panel could only show status there.
+
+## Alcove
+
+- Alcove owns two transparent 624×320 windows at the notch, at levels 2147483628 (the shielding level) and 2147483629. They never move or resize; the expanded island is drawn inside them.
+- The highest allowed window level is 2147483631 (the cursor level is 2147483630). NotchPanel uses 2147483631 to stay above Alcove in both states.
+
+## Live Activities (macOS 27.3)
+
+Tested with a small non-sandboxed app signed locally (no developer account), with a widget extension.
+
+- `Activity.request` works; the activity stays active; updates arrive in 1–7 ms.
+- On a Mac without the system island, the compact presentation is a dark pill in the menu bar; a click expands the lock-screen presentation (not the `DynamicIsland` expanded regions).
+- `Button(intent:)` with a **`LiveActivityIntent`** (runs in the app): never fired with local signing. Retest with Developer ID before relying on it.
+- `widgetURL` tap: did not open the app.
+- `Button(intent:)` with a plain **`AppIntent`**: works; it runs in the sandboxed widget extension.
+- The extension reaches the app with a **Darwin notification** (`CFNotificationCenterGetDarwinNotifyCenter`) in about 6 ms, sandbox or not.
+- Activities started by an app that was then killed stay on screen, and the relaunched app cannot see or end them. The app must end its activities on quit and keep them short-lived.
+
+**Resulting design:** the widget's Allow / Deny buttons are plain `AppIntent`s that post a Darwin notification naming the request; the app answers the bridge. Darwin notifications carry no payload and any process can post one, so the name alone must never approve anything: it only tells the app to act on a request it already shows, and requests carry an unguessable id.
+
+## Changes to the docs from these checks
+
+- `architecture.md`: Antigravity fail-safe is `force_ask`; the bridge stays silent on every non-`PermissionRequest` event; Antigravity config validation; Codex hook trust; NotchPanel window level; Live Activity buttons via `AppIntent` + Darwin notification.
+- Still open: `LiveActivityIntent` with Developer ID signing; the real system island on a PROLED Mac.

@@ -5,7 +5,7 @@ Agent Island — a macOS app that shows coding-agent permission requests at the 
 ## Rules
 
 - Code, comments, commits and docs in English.
-- Never let a failure turn into "allow". Every bridge failure path (app not running, timeout, bad reply, "answer in agent window") must fall back to the agent's own prompt — for Antigravity that means printing `{"decision":"ask"}`, never empty output. Tests cover these paths first.
+- Never let a failure turn into "allow". Every bridge failure path (app not running, timeout, bad reply, "answer in agent window") must fall back to the agent's own prompt — for Antigravity that means printing `{"decision":"force_ask"}` (never `ask` or empty output: both let the command run). Tests cover these paths first.
 - Never overwrite other hooks in agent configs; back up before writing, and keep our entries removable.
 - Tests where mistakes are expensive (event parsing, replies to agents, fail-safe paths). Everything else is checked by hand on a Mac: notch laptop, Mac without a notch, external display, next to Alcove, full screen, Do Not Disturb.
 - Everything that appears, disappears or resizes is animated (see "Motion" in `docs/design.md`).

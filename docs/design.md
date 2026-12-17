@@ -1,10 +1,10 @@
 # Agent Island — product design
 
-_Updated 2026-12-16. Mockups are kept outside this repository._
+_Updated 2026-12-17. Mockups are kept outside this repository. Manual check results: `checks.md`._
 
 ## Why
 
-Coding agents (Claude Code, Codex, Antigravity, agents inside Zed) regularly stop and wait for permission: run a command, edit a file, open a page. If you are in another window, the agent sits idle until you notice. Agent Island brings that request to the top of the Mac screen, where you can answer it without switching to the agent's window.
+Coding agents (Claude Code, Codex, Antigravity — as CLIs or in their desktop apps) regularly stop and wait for permission: run a command, edit a file, open a page. If you are in another window, the agent sits idle until you notice. Agent Island brings that request to the top of the Mac screen, where you can answer it without switching to the agent's window.
 
 ## Goals
 
@@ -73,15 +73,15 @@ Everything that appears, disappears or changes size is animated. The app is not 
 
 **How requests reach us** — see `architecture.md`. In short: one small "bridge" helper that agents call as a hook; it passes the request to the app and waits for the answer.
 
-## Support (per agent documentation, 2026-12-15)
+## Support (checked by hand on 2026-12-17)
 
 | Agent | Permission request | Answer from the panel | Status and task |
 |---|---|---|---|
 | Claude Code | `PermissionRequest` hook | yes | session, prompt, tool and `Stop` hooks |
 | Codex CLI | `PermissionRequest` hook | yes | the same events |
-| Antigravity | `PreToolUse` hook (no separate event) | yes, via `allow` / `deny` / `ask` | `PreInvocation`, `Stop` |
-| Zed (built-in agent) | no hooks | **no** | no |
-| Zed (external agents: Claude, Codex, Antigravity) | the agent's own hooks, if they fire under Zed | to verify | to verify |
+| Antigravity (CLI and app) | `PreToolUse` hook (no separate event) | yes, via `allow` / `deny` / `force_ask` | `PreInvocation`, `Stop` |
+| Claude Desktop, Codex in ChatGPT | the same hooks as the CLIs | yes | yes |
+| Zed | not supported as an agent host; agents run as CLIs in Zed's terminal | — | — |
 
 ## Left to the build
 
@@ -93,6 +93,4 @@ Everything that appears, disappears or changes size is animated. The app is not 
 
 - Distribution: sell directly (Developer ID + notarization), open-source on GitHub, or the Mac App Store. The App Store is the hardest path: it requires the sandbox, while the app has to write hook settings into `~/.claude`, `~/.codex` and `~/.gemini`. Decided closer to release; the website comes after the app.
 - Naming: "Dynamic Island" is Apple's term; we do not use it in the name or marketing.
-- Antigravity: the hook fires on every action, not only those that need permission. Which actions go to the panel and which go back to the IDE (`ask`) — decided when connecting Antigravity.
-- Zed: do Claude Code / Codex hooks fire when Zed launches them? Checked by hand.
-- Claude Code: when a hook returns no decision, does the normal prompt appear right away? Checked by hand before building the bridge.
+- Antigravity: the hook fires on every action, not only those that need permission. Which actions go to the panel and which go back to the IDE's own policy (`ask`: in Auto mode that means they run) — decided when connecting Antigravity.
