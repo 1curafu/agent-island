@@ -20,7 +20,7 @@ public struct PermissionRequest: Sendable, Equatable, Identifiable {
         let call = ToolCall(message)
         guard let tool = call.name, !tool.isEmpty, !["AskUserQuestion", "ExitPlanMode"].contains(tool) else { return nil }
         let cwd = message.payload["cwd"]?.string
-        let (headline, body, note) = Self.describe(tool, call.input, cwd: cwd)
+        let (headline, body, note) = Self.describe(tool, call.input, by: message.agent, cwd: cwd)
         guard headline.utf8.count + (body?.utf8.count ?? 0) <= Self.maxBytes else { return nil }
 
         id = connectionID
@@ -33,27 +33,39 @@ public struct PermissionRequest: Sendable, Equatable, Identifiable {
 
     /// Headline and body together.
     public var lineCount: Int {
-        [headline, body].compacted().reduce(0) { $0 + $1.split(separator: "\n", omittingEmptySubsequences: false).count }
+        [headline, body].compactMap { $0 }.reduce(0) { $0 + $1.split(separator: "\n", omittingEmptySubsequences: false).count }
     }
 
+    /// Fields are looked up by agent and tool, never by guessing: what is shown has to be what runs.
+    /// Arguments we do not know to be harmless go into the body.
     private static func describe(
-        _ tool: String, _ input: JSONValue?, cwd: String?
+        _ tool: String, _ input: JSONValue?, by agent: AgentKind, cwd: String?
     ) -> (headline: String, body: String?, note: String) {
-        switch tool {
-        case "Bash", "run_command":
-            let command = input?["command"] ?? input?["CommandLine"] ?? ""
-            guard let text = command.string else { break }
-            let isEmpty = text.allSatisfy(\.isWhitespace)
-            return (isEmpty ? "(empty command)" : text, nil, input?["description"]?.string?.note ?? "Run a command")
-        case "Edit", "Write", "NotebookEdit", "write_file", "edit_file":
-            guard let path = (input?["file_path"] ?? input?["notebook_path"] ?? input?["Path"])?.string else { break }
-            return (shorten(path, in: cwd).visibleLine, nil, "Edit a file")
-        case "apply_patch":
-            guard let patch = (input?["command"] ?? input?["input"] ?? input?["patch"])?.string else { break }
-            return ("Patch", patch, "Edit files")
-        case "WebFetch":
+        switch (agent, tool) {
+        case (.claude, "Bash"), (.codex, "Bash"):
+            guard let command = (input?["command"] ?? "").string else { break }
+            let rest = arguments(input, except: ["command", "description", "timeout"])
+            return (command.orEmptyMark, rest, input?["description"]?.string?.note ?? "Run a command")
+        case (.antigravity, "run_command"):
+            guard let command = (input?["CommandLine"] ?? "").string else { break }
+            let rest = arguments(input, except: ["CommandLine", "toolSummary", "WaitMsBeforeAsync"])
+            return (command.orEmptyMark, rest, "Run a command")
+        case (.claude, "Edit"):
+            if let edit = describeEdit(input, path: "file_path", old: "old_string", new: "new_string", cwd: cwd) { return edit }
+        case (.claude, "Write"):
+            if let edit = describeEdit(input, path: "file_path", new: "content", cwd: cwd) { return edit }
+        case (.claude, "NotebookEdit"):
+            if let edit = describeEdit(input, path: "notebook_path", new: "new_source", cwd: cwd) { return edit }
+        case (.antigravity, "write_file"):
+            if let edit = describeEdit(input, path: "Path", new: "Content", cwd: cwd) { return edit }
+        case (.antigravity, "edit_file"):
+            if let edit = describeEdit(input, path: "Path", new: "Replacement", cwd: cwd) { return edit }
+        case (.codex, "apply_patch"):
+            guard let patch = input?["command"]?.string else { break }
+            return ("Patch", lines(patch, arguments(input, except: ["command"])), "Edit files")
+        case (.claude, "WebFetch"):
             guard let address = input?["url"]?.string else { break }
-            return (address.visibleLine, nil, "Open a page")
+            return (address.visibleLine, arguments(input, except: ["url", "prompt"]), "Open a page")
         default:
             if tool.hasPrefix("mcp__") {
                 let parts = tool.dropFirst("mcp__".count).split(separator: "__", maxSplits: 1)
@@ -63,8 +75,34 @@ public struct PermissionRequest: Sendable, Equatable, Identifiable {
         return (tool.visibleLine, arguments(input), "Use a tool")
     }
 
-    private static func arguments(_ input: JSONValue?) -> String? {
-        guard let input, input != .null, input != .object([:]) else { return nil }
+    private static func describeEdit(
+        _ input: JSONValue?, path: String, old: String? = nil, new: String, cwd: String?
+    ) -> (headline: String, body: String?, note: String)? {
+        guard let file = input?[path]?.string else { return nil }
+        let before = old.flatMap { input?[$0]?.string }
+        let after = input?[new]?.string
+        let change = lines(before?.prefixingLines("- "), after?.prefixingLines("+ "))
+        // Without an old text the new one is the whole file.
+        let text = change ?? (old == nil && after != nil ? "(empty)" : nil)
+        let shown = [path, before == nil ? nil : old, after == nil ? nil : new].compactMap { $0 }
+        return (shorten(file, in: cwd).visibleLine, lines(text, arguments(input, except: Set(shown))), "Edit a file")
+    }
+
+    private static func lines(_ parts: String?...) -> String? {
+        let present = parts.compactMap { $0 }
+        return present.isEmpty ? nil : present.joined(separator: "\n")
+    }
+
+    /// Switched off, these change nothing.
+    private static let flags: Set<String> = ["replace_all", "run_in_background", "dangerouslyDisableSandbox"]
+
+    private static func arguments(_ input: JSONValue?, except shown: Set<String> = []) -> String? {
+        guard var input, input != .null else { return nil }
+        if case .object(let fields) = input {
+            let rest = fields.filter { key, value in !shown.contains(key) && !(flags.contains(key) && value == .bool(false)) }
+            guard !rest.isEmpty else { return nil }
+            input = .object(rest)
+        }
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
         return (try? encoder.encode(input)).map { String(decoding: $0, as: UTF8.self) }
@@ -118,6 +156,14 @@ extension String {
     /// The same for text that has no business containing line breaks, such as a path.
     var visibleLine: String { spelledOut(keeping: []) }
 
+    fileprivate var orEmptyMark: String { allSatisfy(\.isWhitespace) ? "(empty command)" : self }
+
+    /// `nil` for an empty text.
+    fileprivate func prefixingLines(_ mark: String) -> String? {
+        guard !isEmpty else { return nil }
+        return split(separator: "\n", omittingEmptySubsequences: false).map { mark + $0 }.joined(separator: "\n")
+    }
+
     /// One short line, or `nil` when there is nothing to say.
     fileprivate var note: String? {
         let words = visible.split { $0.isWhitespace }.joined(separator: " ")
@@ -163,8 +209,4 @@ private extension Unicode.Scalar {
             return false
         }
     }
-}
-
-private extension Array {
-    func compacted<Wrapped>() -> [Wrapped] where Element == Wrapped? { compactMap { $0 } }
 }

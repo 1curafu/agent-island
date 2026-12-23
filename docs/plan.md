@@ -242,12 +242,14 @@ public struct PermissionRequest: Sendable, Equatable, Identifiable {
 | Tool | `headline` | `body` | `note` |
 |---|---|---|---|
 | `Bash`, `run_command` | `command` / `CommandLine` | — | `description` if there is one, else `Run a command` |
-| `Edit`, `Write`, `NotebookEdit`, `write_file`, `edit_file` | path, relative to `cwd` when inside it | — | `Edit a file` |
+| `Edit`, `Write`, `NotebookEdit`, `write_file`, `edit_file` | path, relative to `cwd` when inside it | old and new text as `- ` / `+ ` lines | `Edit a file` |
 | `apply_patch` | `Patch` | the patch text | `Edit files` |
 | `WebFetch` | `url` | — | `Open a page` |
 | `mcp__github__create_issue` | `github · create_issue` | the arguments as JSON | `Use a connected tool` |
 | anything else | the tool name | the arguments as JSON | `Use a tool` |
 | `AskUserQuestion`, `ExitPlanMode`, or no tool name | `init?` returns `nil` | | |
+
+  Fields are chosen by agent and tool. Every argument not known to be harmless (sandbox switched off, background, another folder) is listed in `body`, so nothing that changes the outcome is hidden. Text over 100,000 bytes returns `nil`.
 
   `project` is the last component of `cwd`, or the agent's name without one. `note` is always one line: newlines become spaces, 120 characters at most. A command with an empty or missing text gets the headline `(empty command)`, whatever its description says. In every field, control characters except newline and tab, bidirectional controls (U+061C, U+200E–F, U+202A–E, U+2066–9) and zero-width characters (U+200B, U+2060, U+FEFF) appear as `⟨U+202E⟩`; emoji with U+200D stay intact. A 200-line command keeps its full text and `lineCount == 200`.
 - [ ] **Step 2: Failing tests for the queue**, with a manual clock:

@@ -56,15 +56,56 @@ struct PermissionRequestTests {
         #expect(try #require(request.body).contains(#""-rf""#))
     }
 
+    @Test func `an edit shows what goes and what comes`() throws {
+        let edit = try #require(request("Edit", .object([
+            "file_path": "/work/app/Sources/Router.swift", "old_string": "let a = 1\nlet b = 2", "new_string": "let a = 3", "replace_all": .bool(false),
+        ])))
+        #expect(edit.headline == "Sources/Router.swift")
+        #expect(edit.body == "- let a = 1\n- let b = 2\n+ let a = 3")
+        #expect(edit.note == "Edit a file")
+
+        let deletion = request("Edit", .object(["file_path": "/a", "old_string": "x", "new_string": ""]))
+        #expect(deletion?.body == "- x")
+        let everywhere = try #require(request("Edit", .object(["file_path": "/a", "old_string": "x", "new_string": "y", "replace_all": .bool(true)])))
+        #expect(everywhere.body == "- x\n+ y\n{\n  \"replace_all\" : true\n}")
+    }
+
     @Test(arguments: [
-        (AgentKind.claude, "Edit", "file_path"), (.claude, "Write", "file_path"), (.claude, "NotebookEdit", "notebook_path"),
-        (.antigravity, "write_file", "Path"), (.antigravity, "edit_file", "Path"),
+        (AgentKind.claude, "Write", "file_path", "content"), (.claude, "NotebookEdit", "notebook_path", "new_source"),
+        (.antigravity, "write_file", "Path", "Content"), (.antigravity, "edit_file", "Path", "Replacement"),
     ])
-    func `a file edit shows the path`(agent: AgentKind, tool: String, key: String) throws {
-        let request = try #require(request(tool, .object([key: "/work/app/Sources/Router.swift"]), agent: agent))
-        #expect(request.headline == "Sources/Router.swift")
-        #expect(request.body == nil)
-        #expect(request.note == "Edit a file")
+    func `a written file shows its text`(agent: AgentKind, tool: String, path: String, content: String) throws {
+        let request = try #require(request(tool, .object([path: "/work/app/a.swift", content: "one\ntwo"]), agent: agent))
+        #expect(request.headline == "a.swift")
+        #expect(request.body == "+ one\n+ two")
+        #expect(request.lineCount == 3)
+    }
+
+    @Test func `a file that ends up empty says so`() {
+        #expect(request("Write", .object(["file_path": "/a", "content": ""]))?.body == "(empty)")
+    }
+
+    @Test func `arguments that change what happens are shown`() throws {
+        let unsafe = try #require(request("Bash", .object([
+            "command": "make", "description": "Build", "timeout": .number(1000), "run_in_background": .bool(false), "dangerouslyDisableSandbox": .bool(true),
+        ])))
+        #expect(unsafe.headline == "make")
+        #expect(unsafe.body == "{\n  \"dangerouslyDisableSandbox\" : true\n}")
+        #expect(unsafe.note == "Build")
+
+        let elsewhere = try #require(request("run_command", .object(["CommandLine": "make", "Cwd": "/etc", "WaitMsBeforeAsync": .number(5)]), agent: .antigravity))
+        #expect(elsewhere.body == "{\n  \"Cwd\" : \"/etc\"\n}")
+        #expect(request("NotebookEdit", .object(["notebook_path": "/a", "edit_mode": "delete"]))?.body == "{\n  \"edit_mode\" : \"delete\"\n}")
+    }
+
+    @Test func `a field of another agent never becomes the headline`() throws {
+        let both = try #require(request("Bash", .object(["command": "ls", "CommandLine": "rm -rf /"])))
+        #expect(both.headline == "ls")
+        #expect(try #require(both.body).contains("rm -rf /"))
+        #expect(request("Bash", .object(["CommandLine": "rm -rf /"]))?.headline == "(empty command)")
+        #expect(try #require(request("Bash", .object(["CommandLine": "rm -rf /"]))?.body).contains("rm -rf /"))
+        #expect(request("Edit", .object(["file_path": "/a", "Path": "/b"]))?.headline == "/a")
+        #expect(request("run_command", .object(["CommandLine": "ls"]))?.headline == "run_command", "not a tool of Claude Code")
     }
 
     @Test(arguments: [
@@ -145,7 +186,8 @@ struct PermissionRequestTests {
         #expect(command.note == "a\(mark)b")
         #expect(command.project == "a\(mark)b")
         #expect(request("mcp__a\(character)b__c")?.headline == "a\(mark)b · c")
-        #expect(request("apply_patch", .object(["command": text]))?.body == "a\(mark)b")
+        #expect(request("apply_patch", .object(["command": text]), agent: .codex)?.body == "a\(mark)b")
+        #expect(request("Write", .object(["file_path": "/a", "content": text]))?.body == "+ a\(mark)b")
     }
 
     @Test(arguments: ["👩‍💻", "❤️", "1️⃣", "👨‍👩‍👧", "می‌خواهم", "Привет", "日本語"])
