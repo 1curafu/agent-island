@@ -17,7 +17,7 @@ _Written 2026-12-23. Milestone 1 is planned in detail; each later milestone gets
 | # | Result you can use | Main parts |
 |---|---|---|
 | **1. A real request, answered** | Claude Code and Codex in a test folder ask, a panel appears at the top, Allow / Deny works | core package, bridge with every fail-safe path, socket server, queue, plain panel, menu bar icon |
-| **2. The panel as designed** | It looks and moves like the mockups | shape morph, Notch the bat, three display modes, Alcove, hotkeys, dangerous commands, diffs, Always (Claude Code), quiet mode, Reduce Motion |
+| **2. The panel as designed** | It looks and moves like the mockups | shape morph with the wing edge, Notch's moods, three display modes, Alcove, hotkeys, hold-to-allow for dangerous commands, diffs, "Don't ask again" (Claude Code), quiet mode, Reduce Motion |
 | **3. Who is doing what** | Overview of all sessions, "done" notifications, a click opens the agent's window | session store, menu, overview, notifications, window focus |
 | **4. Set up without a terminal** | "Connect agents" adds and removes hooks safely; settings; Antigravity | hook installer, settings window, close ≠ quit, launch at login, Antigravity |
 | **5. Release** | A signed app others can install, then the website | Live Activities for PROLED Macs, app icon, Developer ID and notarization, licence and distribution choice |
@@ -25,6 +25,7 @@ _Written 2026-12-23. Milestone 1 is planned in detail; each later milestone gets
 Decisions already made for later milestones, so nothing in milestone 1 blocks them:
 
 - **Bridge location (4).** Configs point to a copy at `~/Library/Application Support/AgentIsland/bin/island-hook`, refreshed at launch, not to a path inside the app bundle: moving or updating the app then breaks no config and does not make Codex ask for trust again.
+- **"Don't ask again" (2).** Offered only for a `permission_suggestions` entry of type `addRules` with `behavior: allow`, never for `setMode` or `addDirectories`. The button quotes the rule; a shell rule without `ruleContent` (the whole tool) is not offered.
 - **Status events (3).** Installed with `"async": true` for Claude Code and Codex, so they never slow the agent down.
 - **Antigravity (4).** The `PreToolUse` matcher lists only tools that change something (`run_command`, `write_file`, `edit_file`, `call_mcp_tool`, `mcp_.*`, `browser_.*`); reading files never involves us. A missing or crashed bridge counts as "allow" there, so the hook command itself needs a shell fallback that prints `force_ask`.
 - **Languages.** Strings go through a String Catalog; English first, Russian in milestone 4.
@@ -43,7 +44,7 @@ Decisions already made for later milestones, so nothing in milestone 1 blocks th
 1. **The request ends elsewhere** (Esc in the terminal, agent killed) while the panel is open → the panel closes and a late click answers nothing. Tasks 4, 5.
 2. **The app is running but frozen** → the agent shows its own prompt within about 2 s instead of hanging for ten minutes. Task 3.
 3. **A click meant for another window** lands on Allow as the panel appears or the next request slides in → ignored. Task 5.
-4. **A command that hides its real text** (right-to-left override, zero-width or control characters, 200 lines) → shown escaped, with its line count. Task 5.
+4. **Text that hides what it is** (right-to-left override, zero-width or control characters, 200 lines; in the command or in the agent's description of it) → shown escaped, with its line count; the description never stands in for the command. Task 5.
 5. **A question that is not yes/no** (`AskUserQuestion`, `ExitPlanMode`) → goes straight to the agent's window. Task 5.
 
 ## Files (milestone 1)
@@ -65,6 +66,7 @@ Core/Sources/island-hook/main.swift stdin → BridgeRunner → stdout
 Core/Tests/IslandCoreTests/         one file per source file above
 App/AgentIslandApp.swift            start-up, single instance, quit
 App/MenuBarItem.swift               icon and menu
+App/NotchFace.swift                 the bat's outline, eyes and wings as SwiftUI shapes
 App/Panel/NotchPanel.swift          the window
 App/Panel/PanelController.swift     queue → window, screen choice
 App/Panel/RequestView.swift         the request
@@ -211,7 +213,11 @@ public final class IslandServer: Sendable {
 ```swift
 public struct PermissionRequest: Sendable, Equatable, Identifiable {
     public let id: UUID            // the connection id
-    public let agent: AgentKind, project: String, title: String, detail: String, detailLineCount: Int
+    public let agent: AgentKind, project: String
+    public let headline: String    // what is being decided: the command, path or address
+    public let body: String?       // longer content below it
+    public let note: String        // one line of explanation
+    public let lineCount: Int      // headline and body together
     public init?(message: BridgeMessage, connectionID: UUID)   // nil: not a yes/no request, the caller defers
 }
 @MainActor @Observable public final class RequestQueue {
@@ -227,17 +233,17 @@ public struct PermissionRequest: Sendable, Equatable, Identifiable {
 
 - [ ] **Step 1: Failing tests for what is shown:**
 
-| Tool | `title` | `detail` |
-|---|---|---|
-| `Bash`, `run_command` | `Run a command` | `command` / `CommandLine` |
-| `Edit`, `Write`, `NotebookEdit`, `write_file`, `edit_file` | `Edit a file` | path, relative to `cwd` when inside it |
-| `apply_patch` | `Edit files` | the patch text |
-| `WebFetch` | `Open a page` | `url` |
-| `mcp__github__create_issue` | `Use github · create_issue` | the arguments as JSON |
-| anything else | `Use <tool name>` | the arguments as JSON |
-| `AskUserQuestion`, `ExitPlanMode`, or no tool name | — | `init?` returns `nil` |
+| Tool | `headline` | `body` | `note` |
+|---|---|---|---|
+| `Bash`, `run_command` | `command` / `CommandLine` | — | `description` if there is one, else `Run a command` |
+| `Edit`, `Write`, `NotebookEdit`, `write_file`, `edit_file` | path, relative to `cwd` when inside it | — | `Edit a file` |
+| `apply_patch` | `Patch` | the patch text | `Edit files` |
+| `WebFetch` | `url` | — | `Open a page` |
+| `mcp__github__create_issue` | `github · create_issue` | the arguments as JSON | `Use a connected tool` |
+| anything else | the tool name | the arguments as JSON | `Use a tool` |
+| `AskUserQuestion`, `ExitPlanMode`, or no tool name | `init?` returns `nil` | | |
 
-  `project` is the last component of `cwd`, or the agent's name without one. In `detail`, control characters except newline and tab, bidirectional controls (U+061C, U+200E–F, U+202A–E, U+2066–9) and zero-width characters (U+200B, U+2060, U+FEFF) appear as `⟨U+202E⟩`; emoji with U+200D stay intact. A 200-line command keeps its full text and `detailLineCount == 200`.
+  `project` is the last component of `cwd`, or the agent's name without one. `note` is always one line: newlines become spaces, 120 characters at most. A command with an empty or missing text gets the headline `(empty command)`, whatever its description says. In every field, control characters except newline and tab, bidirectional controls (U+061C, U+200E–F, U+202A–E, U+2066–9) and zero-width characters (U+200B, U+2060, U+FEFF) appear as `⟨U+202E⟩`; emoji with U+200D stay intact. A 200-line command keeps its full text and `lineCount == 200`.
 - [ ] **Step 2: Failing tests for the queue**, with a manual clock:
   - first in, first shown; answering calls that request's `reply` exactly once and moves on;
   - `.allow` and `.deny` within 500 ms of a request becoming `current` return `false` and send nothing; `.deferToAgent` works at once;
@@ -249,13 +255,21 @@ public struct PermissionRequest: Sendable, Equatable, Identifiable {
 
 ### Task 6: App shell
 
-**Files:** create `project.yml`, `App/AgentIslandApp.swift`, `App/MenuBarItem.swift`; modify `.gitignore` (add `*.xcodeproj`, `App/Info.plist`), `README.md` (how to build).
+**Files:** create `project.yml`, `App/AgentIslandApp.swift`, `App/MenuBarItem.swift`, `App/NotchFace.swift`; modify `.gitignore` (add `*.xcodeproj`, `App/Info.plist`), `README.md` (how to build).
 
 **Consumes:** `IslandServer`, `RequestQueue`. **Produces:** `AgentIsland.app` with the bridge at `Contents/Helpers/island-hook`; `@MainActor final class AppModel { let queue: RequestQueue; let server: IslandServer }`.
 
 - [ ] **Step 1:** `project.yml`: app target `AgentIsland` (bundle id `app.agentisland.AgentIsland`, `LSUIElement`, hardened runtime, ad-hoc signing) and tool target `island-hook` built from `Core/Sources/island-hook`, embedded with `copy: {destination: wrapper, subpath: Contents/Helpers}` and `codeSign: true`.
 - [ ] **Step 2:** `AppModel` reads the server's events: a permission request is queued and accepted from the main actor; `init?` returning `nil` → `reply(.deferToAgent)`; `.closed` → `withdraw`; status events are ignored for now. `.alreadyRunning` → this copy quits silently. Quit → `deferAll()`, `stop()`.
-- [ ] **Step 3:** `MenuBarItem`: a template bat silhouette drawn as a path, wings folded with nothing waiting and spread when something is; menu with "Nothing waiting" / "N waiting" and Quit.
+- [ ] **Step 3:** `NotchFace`: the outline from `docs/design.md` in a 48 × 40 box, with eyes closed, open, wide or squinting and optional wings; the curves are below. `MenuBarItem` uses it as a template image 17 pt high: eyes closed with nothing waiting, wings spread when something is; menu with "Nothing waiting" / "N waiting" and Quit.
+
+  ```text
+  head    M24 17.2 C25.6 14.6 28.2 13.8 31 14.6 C32.8 9.4 37 4.4 43.8 2.2 C46.2 8.6 45.4 15.6 40 21.2 C40.4 30.4 33.4 37.8 24 37.8 C14.6 37.8 7.6 30.4 8 21.2 C2.6 15.6 1.8 8.6 4.2 2.2 C11 4.4 15.2 9.4 17 14.6 C19.8 13.8 22.4 14.6 24 17.2 Z
+  wing    M41.4 24.6 C46 19.4 53 17.8 61 19.6 C58 22 57 25 57.2 28.4 C53.8 27 50.8 28 49 31 C46.6 29 43.4 29 40 31.6   (right one; the left is its mirror at x = 24)
+  line    2.8 wide on the panel, 3.2 in the menu bar; round joins and caps
+  eyes    centres (17.4, 25.2) and (30.6, 25.2); open 3 × 4.3, wide 3.7 × 5.3 (radii); closed and squinting are arcs 7.2 wide
+  ```
+
 - [ ] **Step 4: Verify:**
   `xcodegen generate && xcodebuild -project AgentIsland.xcodeproj -scheme AgentIsland build SYMROOT="$PWD/build"` → `BUILD SUCCEEDED`;
   `codesign --verify --deep --strict build/Debug/AgentIsland.app` → no output;
@@ -266,12 +280,17 @@ public struct PermissionRequest: Sendable, Equatable, Identifiable {
 
 **Files:** create `App/Panel/NotchPanel.swift`, `PanelController.swift`, `RequestView.swift`; modify `App/AgentIslandApp.swift`.
 
-Values: width 540; bottom corners 32; black background; padding 40 / 20 / 18 (top clears the notch, sides, bottom); detail in SF Mono 13 on `#1c1c1e`, radius 10, padding 10 × 12, scrolls above 160 pt and then shows "N lines"; buttons 40 high, radius 12: Deny `#2c2c2e` with white text, Allow white with black semibold text; "Needs permission" badge `#FF9F0A` on 14 % of itself; "1 of 3" when several wait; "Answer in agent window" as a small text button.
+Values (the reasons are in `docs/design.md`):
+
+- **Shape:** width 480, or the notch plus 100 on each side if that is more; bottom corners 32; black. Notch size from `safeAreaInsets.top` and `auxiliaryTopLeftArea` / `auxiliaryTopRightArea` of the panel's screen. Without a notch: 8 pt below the menu bar, all corners 30, top row 38.
+- **Top row**, as high as the notch: `NotchFace` 27 pt high on the left, lavender with open eyes; "1 of 3" on the right when several wait. Nothing between them.
+- **Content:** padding 8 / 22 / 20 (top, sides, bottom). Agent and project 13, the agent in semibold white; headline in SF Mono 16 medium, white, up to 3 lines, longer ones at 13 in a box that scrolls above 160 pt and shows "N lines"; `body` in the same kind of box (`#17161D`, radius 12, padding 10 × 12); note 13 in `#A09EAE`.
+- **Buttons:** 42 high, radius 14, equal width, gap 8: Deny `#24232C` with white text, Allow `#A99CFF` with `#120E2B` text, both 14 semibold. "Answer in agent window" below on the right, 12.5 in `#A09EAE`.
 
 - [ ] **Step 1:** `NotchPanel`: borderless, non-activating, never key, window level 2147483631, on all Spaces and over full-screen apps, transparent outside the shape and letting clicks through there, first click works without activating the app.
-- [ ] **Step 2:** `PanelController`: the screen with a notch if there is one, otherwise the main screen just below the menu bar; appears with `.spring(duration: 0.45, bounce: 0.2)`, goes with `.spring(duration: 0.3, bounce: 0)`, growing from the notch as one shape; a cross-fade under Reduce Motion. The full motion design is milestone 2.
+- [ ] **Step 2:** `PanelController`: the screen with a notch if there is one, otherwise the main screen just below the menu bar; appears with `.spring(duration: 0.4, bounce: 0.16)`, goes with `.spring(duration: 0.32, bounce: 0)`, growing from the notch as one shape; a cross-fade under Reduce Motion. The full motion design is milestone 2.
 - [ ] **Step 3:** buttons call `queue.answer`; they look dimmed until the 500 ms have passed.
-- [ ] **Step 4: Verify by hand**, sending sample events through the built bridge: one request, three at once, a 200-line command, a cancelled request; over a full-screen app, on a second display, with Alcove collapsed and expanded; the text field you type in keeps focus throughout; nothing shows on the lock screen.
+- [ ] **Step 4: Verify by hand**, sending sample events through the built bridge: one request, three at once, a 200-line command, a cancelled request; at the default and at the largest and smallest display scale, with nothing under the camera; over a full-screen app, on a second display, with Alcove collapsed and expanded; the text field you type in keeps focus throughout; nothing shows on the lock screen.
 - [ ] **Step 5: Commit** `Add the request panel`.
 
 ### Task 8: Real agents

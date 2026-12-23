@@ -21,6 +21,8 @@ _Run 2026-12-17 on a MacBook Pro with a notch, macOS 27.3, Alcove installed. Age
 - Hook hangs → Claude waits for the hook timeout, then shows the normal prompt.
 - Invalid JSON → normal prompt.
 - `allow` → the tool runs without a prompt. `deny` + `message` → the tool is blocked and the agent sees our message.
+- A `Bash` request carries the agent's own `description` of the command next to `command` (Codex sends one too).
+- `permission_suggestions` rarely fit an "always" button: five of six logged requests offered only `addDirectories` and `setMode: acceptEdits`, both wider than the command on screen. One (Claude Desktop) also had an `addRules` entry with the exact command, saved to the project's local settings. **Only `addRules` may be offered.**
 - Claude Desktop's Code tab loads the project's `.claude/settings.local.json` hooks and sends the same JSON (a few extra fields such as `effort` and `context_window`).
 
 ## Codex (CLI and the ChatGPT app)
