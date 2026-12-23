@@ -1,0 +1,57 @@
+# The Xcode project is generated from this file and not committed: `xcodegen generate`.
+name: AgentIsland
+options:
+  deploymentTarget:
+    macOS: "14.0"
+  createIntermediateGroups: true
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    SWIFT_APPROACHABLE_CONCURRENCY: true
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    CODE_SIGN_STYLE: Manual
+    CODE_SIGN_IDENTITY: "-"
+    ENABLE_HARDENED_RUNTIME: true
+packages:
+  IslandCore:
+    path: Core
+targets:
+  AgentIsland:
+    type: application
+    platform: macOS
+    sources: [App]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.agentisland.AgentIsland
+        SWIFT_DEFAULT_ACTOR_ISOLATION: MainActor
+    info:
+      path: App/Info.plist
+      properties:
+        CFBundleDisplayName: Agent Island
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        LSMinimumSystemVersion: $(MACOSX_DEPLOYMENT_TARGET)
+        LSUIElement: true
+    dependencies:
+      - package: IslandCore
+      - target: island-hook
+        embed: true
+        codeSign: true
+        copy:
+          destination: wrapper
+          subpath: Contents/Helpers
+  island-hook:
+    type: tool
+    platform: macOS
+    sources: [Core/Sources/island-hook]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.agentisland.island-hook
+    dependencies:
+      - package: IslandCore
+schemes:
+  AgentIsland:
+    build:
+      targets:
+        AgentIsland: all
