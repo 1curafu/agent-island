@@ -78,7 +78,7 @@ public enum BridgeRunner {
 /// Only arguments, never the environment: a project can set the environment its agent runs in.
 private struct Options {
     var agent: AgentKind?
-    var socketPath = URL.applicationSupportDirectory.appending(path: "AgentIsland/island.sock").path(percentEncoded: false)
+    var socketPath = Wire.socketPath
     /// Hooks are installed with a timeout of 600 s, and we have to be done before it.
     var deadline = Duration.seconds(590)
 

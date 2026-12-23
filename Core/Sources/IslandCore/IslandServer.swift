@@ -62,6 +62,8 @@ public final class IslandServer: @unchecked Sendable {
             running.source.cancel()
             for id in Array(connections.keys) { hangUp(id) }
             running.events.finish()
+            // Closing alone is not enough: a process being started at this moment holds a copy for an instant.
+            flock(running.lock.rawValue, LOCK_UN)
             try? running.lock.close()
         }
     }
