@@ -11,7 +11,7 @@ _Run 2026-12-17 on a MacBook Pro with a notch, macOS 27.3, Alcove installed. Age
 | Antigravity: what is the safe reply? | **`force_ask`, not `ask`.** In Auto mode `ask`, silence, a hang, garbage and a crash all let the command run. |
 | Do the desktop apps run the same hooks? | **Yes** for Claude Desktop (Code tab), Codex in the ChatGPT app and the Antigravity app — same events, same JSON. |
 | Zed | **Out of scope as an agent host:** agents are run as CLIs in Zed's terminal, which behaves like any terminal. Zed's agent panel skips `PermissionRequest` (see below). |
-| Can our panel sit above Alcove? | **Yes.** Alcove keeps two fixed transparent windows at the notch at levels 2147483628–2147483629, collapsed or expanded. The ceiling is 2147483631. |
+| Can our panel sit above Alcove? | **Yes, but not by window level.** Alcove's windows live in a separate system layer, above every ordinary window whatever its level. A layer of our own one step higher works (corrected 2026-12-23, see below). |
 | Live Activities on macOS 27.3 from a non-sandboxed app? | **Yes**, with a working button path (details below). |
 
 ## Claude Code (CLI and Claude Desktop)
@@ -48,7 +48,10 @@ _Run 2026-12-17 on a MacBook Pro with a notch, macOS 27.3, Alcove installed. Age
 ## Alcove
 
 - Alcove owns two transparent 624×320 windows at the notch, at levels 2147483628 (the shielding level) and 2147483629. They never move or resize; the expanded island is drawn inside them.
-- The highest allowed window level is 2147483631 (the cursor level is 2147483630). NotchPanel uses 2147483631 to stay above Alcove in both states.
+- **Corrected on 2026-12-23** with a throwaway test window: the highest allowed window level (2147483631) does *not* put a window in front of Alcove. Alcove keeps its windows in a private window-server space with absolute level 400; ordinary windows are in spaces of level 0, and the space decides first.
+- A space of our own (`CGSSpaceCreate`, `CGSSpaceSetAbsoluteLevel`, private API) with level 401 or 500 puts our window in front, and clicks go to it. A level of 1000 or the maximum is silently ignored and becomes 0. The window did not take focus or activate our app.
+- An ordinary window *behind* Alcove still receives clicks wherever Alcove's window is transparent. So without the private API the panel stays usable and is covered only by what Alcove draws.
+- Measured by window order and hit-testing, with Alcove collapsed. Still to see by eye: Alcove expanded, a full-screen app, the lock screen (a space this high can show above it).
 
 ## Live Activities (macOS 27.3)
 

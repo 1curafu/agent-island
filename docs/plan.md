@@ -26,6 +26,8 @@ Decisions already made for later milestones, so nothing in milestone 1 blocks th
 
 - **Bridge location (4).** Configs point to a copy at `~/Library/Application Support/AgentIsland/bin/island-hook`, refreshed at launch, not to a path inside the app bundle: moving or updating the app then breaks no config and does not make Codex ask for trust again.
 - **"Don't ask again" (2).** Offered only for a `permission_suggestions` entry of type `addRules` with `behavior: allow`, never for `setMode` or `addDirectories`. The button quotes the rule; a shell rule without `ruleContent` (the whole tool) is not offered.
+- **Quiet mode (2).** Uses the existing `defer` message when the agent's app comes to the front, so nothing changes in the protocol.
+- **Bridge checks the app's signature (5).** Needs the Developer ID.
 - **Status events (3).** Installed with `"async": true` for Claude Code and Codex, so they never slow the agent down.
 - **Antigravity (4).** The `PreToolUse` matcher lists only tools that change something (`run_command`, `write_file`, `edit_file`, `call_mcp_tool`, `mcp_.*`, `browser_.*`); reading files never involves us. A missing or crashed bridge counts as "allow" there, so the hook command itself needs a shell fallback that prints `force_ask`.
 - **Languages.** Strings go through a String Catalog; English first, Russian in milestone 4.
@@ -68,6 +70,7 @@ App/AgentIslandApp.swift            start-up, single instance, quit
 App/MenuBarItem.swift               icon and menu
 App/NotchFace.swift                 the bat's outline, eyes and wings as SwiftUI shapes
 App/Panel/NotchPanel.swift          the window
+App/Panel/TopSpace.swift            the layer above Alcove (private API, optional)
 App/Panel/PanelController.swift     queue → window, screen choice
 App/Panel/RequestView.swift         the request
 ```
@@ -171,7 +174,8 @@ Time limits inside the deadline: reading stdin 5 s; status events 0.3 s in total
 - [ ] **Step 2: One more test:** unknown or missing `--agent` → exit 0, `{"decision":"force_ask"}` (Claude Code and Codex treat it as an invalid answer and show their prompt; Antigravity needs it).
 - [ ] **Step 3:** run → fails. **Step 4: Implement**; `main.swift` only reads stdin, calls `BridgeRunner`, writes once and exits 0. Origin: `TERM_PROGRAM`, `__CFBundleIdentifier`, up to 8 parent PIDs through `proc_pidinfo`.
 - [ ] **Step 5:** `swift test --package-path Core` → passes; the suite runs in parallel and stays under a minute.
-- [ ] **Step 6: Commit** `Add the hook bridge with fail-safe paths`.
+- [ ] **Step 6: First look at real agents:** in a test folder outside the repository, point Claude Code and Codex at the built bridge with no app running → each shows its own prompt at once. If not, stop: everything after this task depends on it.
+- [ ] **Step 7: Commit** `Add the hook bridge with fail-safe paths`.
 
 ### Task 4: Socket server
 
@@ -228,6 +232,7 @@ public struct PermissionRequest: Sendable, Equatable, Identifiable {
     @discardableResult public func answer(_ id: UUID, _ decision: HookDecision) -> Bool
     public func withdraw(_ id: UUID)
     public func deferAll()
+    public var isPaused: Bool      // the screen is locked
 }
 ```
 
@@ -249,6 +254,7 @@ public struct PermissionRequest: Sendable, Equatable, Identifiable {
   - `.allow` and `.deny` within 500 ms of a request becoming `current` return `false` and send nothing; `.deferToAgent` works at once;
   - the 500 ms start again when the next request takes its place;
   - `withdraw` removes a request, current or not, without calling `reply`; answering it afterwards returns `false`;
+  - while `isPaused`, `.allow` and `.deny` return `false`; the 500 ms start again when the pause ends;
   - `deferAll` answers everything with `.deferToAgent`.
 - [ ] **Step 3:** run → fails. **Step 4: Implement**; run → passes.
 - [ ] **Step 5: Commit** `Add permission requests and their queue`.
@@ -278,7 +284,7 @@ public struct PermissionRequest: Sendable, Equatable, Identifiable {
 
 ### Task 7: The panel
 
-**Files:** create `App/Panel/NotchPanel.swift`, `PanelController.swift`, `RequestView.swift`; modify `App/AgentIslandApp.swift`.
+**Files:** create `App/Panel/NotchPanel.swift`, `TopSpace.swift`, `PanelController.swift`, `RequestView.swift`; modify `App/AgentIslandApp.swift`.
 
 Values (the reasons are in `docs/design.md`):
 
@@ -287,7 +293,8 @@ Values (the reasons are in `docs/design.md`):
 - **Content:** padding 8 / 22 / 20 (top, sides, bottom). Agent and project 13, the agent in semibold white; headline in SF Mono 16 medium, white, up to 3 lines, longer ones at 13 in a box that scrolls above 160 pt and shows "N lines"; `body` in the same kind of box (`#17161D`, radius 12, padding 10 × 12); note 13 in `#A09EAE`.
 - **Buttons:** 42 high, radius 14, equal width, gap 8: Deny `#24232C` with white text, Allow `#A99CFF` with `#120E2B` text, both 14 semibold. "Answer in agent window" below on the right, 12.5 in `#A09EAE`.
 
-- [ ] **Step 1:** `NotchPanel`: borderless, non-activating, never key, window level 2147483631, on all Spaces and over full-screen apps, transparent outside the shape and letting clicks through there, first click works without activating the app.
+- [ ] **Step 1:** `NotchPanel`: borderless, non-activating, never key, window level 2147483631, on all Spaces and over full-screen apps, transparent outside the shape and letting clicks through there, first click works without activating the app. `TopSpace`: while Alcove runs, a space with absolute level 401 as in `docs/checks.md`; functions found with `dlsym`, the level read back, any failure → an ordinary window. Do this step first and look at it next to Alcove, collapsed and expanded, before building the rest.
+- [ ] **Step 1a: Lock screen:** on `com.apple.screenIsLocked` the panel leaves the screen and the queue is paused; on `com.apple.screenIsUnlocked` the request comes back.
 - [ ] **Step 2:** `PanelController`: the screen with a notch if there is one, otherwise the main screen just below the menu bar; appears with `.spring(duration: 0.4, bounce: 0.16)`, goes with `.spring(duration: 0.32, bounce: 0)`, growing from the notch as one shape; a cross-fade under Reduce Motion. The full motion design is milestone 2.
 - [ ] **Step 3:** buttons call `queue.answer`; they look dimmed until the 500 ms have passed.
 - [ ] **Step 4: Verify by hand**, sending sample events through the built bridge: one request, three at once, a 200-line command, a cancelled request; at the default and at the largest and smallest display scale, with nothing under the camera; over a full-screen app, on a second display, with Alcove collapsed and expanded; the text field you type in keeps focus throughout; nothing shows on the lock screen.
@@ -299,5 +306,5 @@ Values (the reasons are in `docs/design.md`):
 
 - [ ] **Step 1:** in a test folder outside the repository, set project-level `PermissionRequest` hooks for Claude Code and Codex with the built bridge and `timeout: 600`.
 - [ ] **Step 2: For each agent, in the CLI and in its desktop app:** allow runs the command; deny blocks it and the agent sees the message; "Answer in agent window" shows the agent's prompt; quitting the app with a request open does the same; Esc in the agent closes the panel.
-- [ ] **Step 3: Confirm the assumptions the plan made from documentation:** Claude Code fires `PermissionRequest` for `AskUserQuestion` and `ExitPlanMode`, and deferring shows its own question; it shows no prompt of its own while the hook is waiting.
+- [ ] **Step 3: Confirm the assumptions the plan made from documentation:** Claude Code fires `PermissionRequest` for `AskUserQuestion` and `ExitPlanMode`, and deferring shows its own question; the CLI shows no prompt of its own while the hook is waiting. In the desktop apps the hook may run next to the app's own prompt: answering in either place closes the other.
 - [ ] **Step 4:** write the results into `docs/checks.md` (conclusions only). **Step 5: Commit** `Record milestone 1 checks with real agents`.

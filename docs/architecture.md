@@ -33,6 +33,8 @@ Agents do not know about the app. They call their usual hook — a small command
 
 These paths are covered by tests first.
 
+**Who is on the other end.** The socket is reachable only by the current user, but another program of the same user could replace it and answer "allow". Once releases are signed with a Developer ID, the bridge checks that the process on the other end carries our signature and otherwise takes the fail-safe path. Unsigned local builds skip this check.
+
 **Timeouts.** The bridge waits less than the agent's hook timeout: Claude Code and Codex default to 600 s, Antigravity to 30 s. In the Antigravity config we raise `timeout`, and the bridge itself returns `force_ask` a few seconds before it expires — a hook that times out counts as allow.
 
 ### 2. Bridge ↔ app protocol
@@ -53,9 +55,10 @@ These paths are covered by tests first.
 - **SessionStore** — live sessions and their status. A session with no events for N minutes counts as idle.
 - **RequestQueue** — the request queue, one on screen at a time.
 - **DisplayModeResolver** — picks the mode per screen: is there a system Dynamic Island (macOS 27.3+ and a PROLED display; the exact signal to be confirmed on real hardware), is there a notch (`NSScreen.safeAreaInsets.top > 0` / `auxiliaryTopLeftArea`), is Alcove or a similar app running (by bundle id from a list). Recomputes on `didChangeScreenParametersNotification` and on app launch/quit. A manual choice in Settings wins over detection.
-- **NotchPanel** — a borderless `NSPanel` that does not take focus (`nonactivatingPanel`), window level 2147483631 (the system maximum): Alcove keeps its notch windows at 2147483628–2147483629 whether collapsed or expanded. The notch's size comes from `safeAreaInsets.top` and the two `auxiliaryTop…Area` rectangles and is read again when the display or its scale changes. Three shapes: a panel at the notch (Mac with a notch), a pill below the menu bar (no notch, external display), a panel below the system island (PROLED, if Live Activity buttons do not work).
+- **NotchPanel** — a borderless `NSPanel` that does not take focus (`nonactivatingPanel`), window level 2147483631 (the system maximum). That alone does not beat Alcove, which draws in a private window-server space of level 400. While Alcove or a similar app is running, `TopSpace` puts the panel into a space of our own with level 401. This is private API, looked up at run time: if it is missing or the level reads back wrong, the panel stays an ordinary window, which still works but is covered by whatever Alcove draws. A space this high can show above the lock screen, so the panel is taken off screen when the screen locks and no answer is accepted until it is unlocked. The notch's size comes from `safeAreaInsets.top` and the two `auxiliaryTop…Area` rectangles and is read again when the display or its scale changes. Three shapes: a panel at the notch (Mac with a notch), a pill below the menu bar (no notch, external display), a panel below the system island (PROLED, if Live Activity buttons do not work).
 - **LiveActivityPresenter** (macOS 27.3+) — for the PROLED mode: requests and status as a Live Activity via ActivityKit. A separate target — a widget extension with `ActivityConfiguration` and `DynamicIsland` presentations (compact, minimal, expanded). Buttons are `Button(intent:)` with plain `AppIntent`s that run in the sandboxed widget extension and post a Darwin notification naming the request; the app hears it and answers the bridge. The notification name only points at a request the app is already showing (unguessable id) and never approves anything by itself. (`LiveActivityIntent` buttons did not fire with local signing; retest with Developer ID. A `widgetURL` tap did not open the app.) The app ends its activities on quit: activities left by a killed process stay on screen, so the app also ends leftovers at launch. If the user turned Live Activities off for the app (`ActivityAuthorizationInfo`) or they are unavailable — fall back to NotchPanel. Documented limits: an activity lives up to 8 hours, data up to 4 KB.
 - **Overview** — the agent list: from the icon's menu, and in the notch panel via a global hotkey (configurable, default ⌃⌥I; registered via Carbon `RegisterEventHotKey` or the KeyboardShortcuts library).
+- **QuietMode** — decides whether the panel may slide out. Full screen is detectable; reading Do Not Disturb may need a permission or an entitlement (to check in milestone 2), so the menu also has a manual switch. A terminal agent shows nothing while a hook is waiting, so a quiet request must not be left unseen: when the agent's own app comes to the front (known from `origin`), the app answers `defer` and the agent asks there.
 - **Notifier** — `UNUserNotificationCenter` for "task done" and quiet-mode reminders.
 - **WindowFocuser** — uses `origin` to bring the right app forward (Terminal, iTerm, Ghostty, Zed's terminal, Antigravity, Claude Desktop, ChatGPT) via `NSRunningApplication`; jumping to the exact terminal tab is best effort.
 - **HookInstaller** — the "Connect agents" screen: shows exactly what will be added, makes a backup, and carefully adds our entries to:
@@ -84,6 +87,7 @@ These paths are covered by tests first.
 - Minimum macOS 14; Live Activities only on 27.3+ (`if #available`).
 - Signing: local for now; Developer ID and notarization for distribution. The Mac App Store is in question because of the sandbox (see open questions in `design.md`).
 - No third-party dependencies, except possibly KeyboardShortcuts (hotkeys).
+- Private API: only `TopSpace`, only next to Alcove-like apps. It rules out the Mac App Store, which the missing sandbox already does.
 
 ## Testing
 
