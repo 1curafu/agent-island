@@ -49,7 +49,7 @@ These paths are covered by tests first.
 ### 3. AgentIsland.app (SwiftUI + AppKit)
 
 - **Dock icon only while a window is open.** Launches without a Dock icon (`LSUIElement`). When the settings window opens — `NSApp.setActivationPolicy(.regular)` and `activate`; when the last window closes — `.accessory`, and the Dock icon goes away. `applicationShouldTerminateAfterLastWindowClosed` → `false`. ⌘Q while a window is open only closes the window: `applicationShouldTerminate` returns `.terminateCancel` unless the quit came from Quit in the menu bar icon's menu. System logout and restart are never blocked. Launch at login — `SMAppService`.
-- **MenuBarItem** — `NSStatusItem` with a monochrome template image (`isTemplate`), 4 states (idle, working, waiting, done). Click — menu: agents with status, quiet mode, connect agents, settings, quit.
+- **MenuBarItem** — `NSStatusItem` with a monochrome template image (`isTemplate`), 4 states (idle, working, waiting, done). Click — `MenuPanel`: not an `NSMenu` but our own non-activating black panel anchored to the icon, with the overview's rows, quiet mode, settings and quit. What a system menu gives for free is ours to do: close on an outside click, Esc, a Space change or a second click on the icon; arrow keys and Return; accessibility roles for a menu and its items; stay on the icon's screen. A right click opens a plain `NSMenu` with Settings and Quit, so the app can be quit even if our panel misbehaves.
 - **IslandServer** — listens on the socket, keeps the connections of waiting bridges open, matches answers by `id`.
 - **Agent adapters** — `ClaudeAdapter`, `CodexAdapter`, `AntigravityAdapter`. Translate agent events into a common model: `Session` (agent, project, task, status, time, plan) and `PermissionRequest` (headline, body, note, dangerous or not, the rule "Don't ask again" would add). The note may be the agent's own description of a command (`tool_input.description`); it is shown as text and never used to judge danger.
 - **SessionStore** — live sessions and their status. A session with no events for N minutes counts as idle.
@@ -66,7 +66,7 @@ These paths are covered by tests first.
   - `~/.codex/hooks.json` (Codex);
   - `~/.gemini/config/hooks.json` (Antigravity).
   Never touches other hooks; marks its own entries and can remove them. Status events are installed with `"async": true` for Claude Code and Codex, so they never slow the agent down. For Antigravity the `PreToolUse` matcher lists only tools that change something, and the hook command has a shell fallback that prints `force_ask` if the bridge is missing or crashes. Validates Antigravity's file before writing (one invalid entry silently disables the whole file). Tells the user that Codex asks to trust hooks again whenever our entries change.
-- **Settings** — UserDefaults: hotkeys, quiet mode, notifications, the dangerous-command list, which agents are enabled, display mode.
+- **Settings** — UserDefaults: hotkeys, quiet mode, notifications, the dangerous-command list, hold time, reminder, which agents are enabled, display mode. The window is a normal titled `NSWindow` (full-size content, hidden title) with our own SwiftUI controls; they keep the standard keyboard focus and accessibility behaviour (`Toggle` and `Slider` with custom styles or representations, not bare gestures). The live panel at the top is the real `RequestView` fed with a sample request whose answer goes nowhere: it has no connection to `RequestQueue`, so nothing pressed there can reach an agent.
 
 ### 4. Where status and task come from
 

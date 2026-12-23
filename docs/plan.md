@@ -17,17 +17,18 @@ _Written 2026-12-23. Milestone 1 is planned in detail; each later milestone gets
 | # | Result you can use | Main parts |
 |---|---|---|
 | **1. A real request, answered** | Claude Code and Codex in a test folder ask, a panel appears at the top, Allow / Deny works | core package, bridge with every fail-safe path, socket server, queue, plain panel, menu bar icon |
-| **2. The panel as designed** | It looks and moves like the mockups | shape morph with the wing edge, Notch's moods, three display modes, Alcove, hotkeys, hold-to-allow for dangerous commands, diffs, "Don't ask again" (Claude Code), quiet mode, Reduce Motion |
-| **3. Who is doing what** | Overview of all sessions, "done" notifications, a click opens the agent's window | session store, menu, overview, notifications, window focus |
-| **4. Set up without a terminal** | "Connect agents" adds and removes hooks safely; settings; Antigravity | hook installer, settings window, close ≠ quit, launch at login, Antigravity |
+| **2. The panel as designed** | It looks and moves like the mockups | shape morph with the wing edge, Notch's flight and moods, three display modes, Alcove, hotkeys, hold-to-allow for dangerous commands, diffs, "Don't ask again" (Claude Code), quiet mode, Reduce Motion |
+| **3. Who is doing what** | Overview of all sessions, "done" notifications, a click opens the agent's window | session store, our own menu, overview, notifications, window focus |
+| **4. Set up without a terminal** | "Connect agents" adds and removes hooks safely; settings; Antigravity | hook installer, our own settings window with the live panel, close ≠ quit, launch at login, Antigravity |
 | **5. Release** | A signed app others can install, then the website | Live Activities for PROLED Macs, app icon, Developer ID and notarization, licence and distribution choice |
 
 Decisions already made for later milestones, so nothing in milestone 1 blocks them:
 
 - **Bridge location (4).** Configs point to a copy at `~/Library/Application Support/AgentIsland/bin/island-hook`, refreshed at launch, not to a path inside the app bundle: moving or updating the app then breaks no config and does not make Codex ask for trust again.
-- **"Don't ask again" (2).** Offered only for a `permission_suggestions` entry of type `addRules` with `behavior: allow`, never for `setMode` or `addDirectories`. The button quotes the rule; a shell rule without `ruleContent` (the whole tool) is not offered.
+- **"Don't ask again" (2).** Offered only for a `permission_suggestions` entry of type `addRules` with `behavior: allow`, never for `setMode` or `addDirectories`. A checkbox under the explanation quotes the rule, and Allow then reads "Always allow"; a shell rule without `ruleContent` (the whole tool) is not offered.
 - **Quiet mode (2).** Uses the existing `defer` message when the agent's app comes to the front, so nothing changes in the protocol.
 - **Bridge checks the app's signature (5).** Needs the Developer ID.
+- **Menu (3) and settings window (4)** are drawn by us, see `docs/design.md`; keyboard and VoiceOver support are part of the task, not a later polish. Until then the icon has a plain `NSMenu`.
 - **Status events (3).** Installed with `"async": true` for Claude Code and Codex, so they never slow the agent down.
 - **Antigravity (4).** The `PreToolUse` matcher lists only tools that change something (`run_command`, `write_file`, `edit_file`, `call_mcp_tool`, `mcp_.*`, `browser_.*`); reading files never involves us. A missing or crashed bridge counts as "allow" there, so the hook command itself needs a shell fallback that prints `force_ask`.
 - **Languages.** Strings go through a String Catalog; English first, Russian in milestone 4.
@@ -267,7 +268,7 @@ public struct PermissionRequest: Sendable, Equatable, Identifiable {
 
 - [ ] **Step 1:** `project.yml`: app target `AgentIsland` (bundle id `app.agentisland.AgentIsland`, `LSUIElement`, hardened runtime, ad-hoc signing) and tool target `island-hook` built from `Core/Sources/island-hook`, embedded with `copy: {destination: wrapper, subpath: Contents/Helpers}` and `codeSign: true`.
 - [ ] **Step 2:** `AppModel` reads the server's events: a permission request is queued and accepted from the main actor; `init?` returning `nil` → `reply(.deferToAgent)`; `.closed` → `withdraw`; status events are ignored for now. `.alreadyRunning` → this copy quits silently. Quit → `deferAll()`, `stop()`.
-- [ ] **Step 3:** `NotchFace`: the outline from `docs/design.md` in a 48 × 40 box, with eyes closed, open, wide or squinting and optional wings; the curves are below. `MenuBarItem` uses it as a template image 17 pt high: eyes closed with nothing waiting, wings spread when something is; menu with "Nothing waiting" / "N waiting" and Quit.
+- [ ] **Step 3:** `NotchFace`: the outline from `docs/design.md` in a 48 × 40 box, with eyes closed, open, wide (amber on the panel) or squinting and optional wings; the curves are below. `MenuBarItem` uses it as a template image 17 pt high: eyes closed with nothing waiting, wings spread when something is; menu with "Nothing waiting" / "N waiting" and Quit.
 
   ```text
   head    M24 17.2 C25.6 14.6 28.2 13.8 31 14.6 C32.8 9.4 37 4.4 43.8 2.2 C46.2 8.6 45.4 15.6 40 21.2 C40.4 30.4 33.4 37.8 24 37.8 C14.6 37.8 7.6 30.4 8 21.2 C2.6 15.6 1.8 8.6 4.2 2.2 C11 4.4 15.2 9.4 17 14.6 C19.8 13.8 22.4 14.6 24 17.2 Z
@@ -288,10 +289,10 @@ public struct PermissionRequest: Sendable, Equatable, Identifiable {
 
 Values (the reasons are in `docs/design.md`):
 
-- **Shape:** width 480, or the notch plus 100 on each side if that is more; bottom corners 32; black. Notch size from `safeAreaInsets.top` and `auxiliaryTopLeftArea` / `auxiliaryTopRightArea` of the panel's screen. Without a notch: 8 pt below the menu bar, all corners 30, top row 38.
-- **Top row**, as high as the notch: `NotchFace` 27 pt high on the left, lavender with open eyes; "1 of 3" on the right when several wait. Nothing between them.
-- **Content:** padding 8 / 22 / 20 (top, sides, bottom). Agent and project 13, the agent in semibold white; headline in SF Mono 16 medium, white, up to 3 lines, longer ones at 13 in a box that scrolls above 160 pt and shows "N lines"; `body` in the same kind of box (`#17161D`, radius 12, padding 10 × 12); note 13 in `#A09EAE`.
-- **Buttons:** 42 high, radius 14, equal width, gap 8: Deny `#24232C` with white text, Allow `#A99CFF` with `#120E2B` text, both 14 semibold. "Answer in agent window" below on the right, 12.5 in `#A09EAE`.
+- **Shape:** width 480, or the notch plus 100 on each side if that is more; bottom corners 34; black. Notch size from `safeAreaInsets.top` and `auxiliaryTopLeftArea` / `auxiliaryTopRightArea` of the panel's screen. Without a notch: 8 pt below the menu bar, all corners 32, top row 38.
+- **Top row**, as high as the notch, padding 26: the agent on the left, 13 semibold white; the project on the right, 13 in `#A6A6A6`. Both are cut with "…" before they reach the camera; nothing goes under it.
+- **Content:** `NotchFace` 36 pt high at x 26, 16 below the top row, white outline with amber eyes. Text column from x 85 to 26 from the right edge, 14 below the top row, 18 above the buttons: headline in SF Mono 17/24 medium, white, up to 3 lines, longer ones at 13 in a box that scrolls above 160 pt and shows "N lines"; note 13.5 in `#A6A6A6`; "2 more" in amber at the right end of the note line when others wait. `body` is a full-width strip in SF Mono 13 with the same scrolling, no box around it.
+- **Buttons:** 50 high, 8 from the panel's edges, gap 6, corners 12, and 26 at the panel's two bottom corners: the icon of the agent's app, 58 wide ("Answer in …" as tooltip and accessibility label; a window symbol when the app is unknown), then Deny `#262626` with white text and Allow white with black text, equal width, 15 semibold.
 
 - [ ] **Step 1:** `NotchPanel`: borderless, non-activating, never key, window level 2147483631, on all Spaces and over full-screen apps, transparent outside the shape and letting clicks through there, first click works without activating the app. `TopSpace`: while Alcove runs, a space with absolute level 401 as in `docs/checks.md`; functions found with `dlsym`, the level read back, any failure → an ordinary window. Do this step first and look at it next to Alcove, collapsed and expanded, before building the rest.
 - [ ] **Step 1a: Lock screen:** on `com.apple.screenIsLocked` the panel leaves the screen and the queue is paused; on `com.apple.screenIsUnlocked` the request comes back.
