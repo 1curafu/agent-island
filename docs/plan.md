@@ -17,7 +17,7 @@ _Written 2026-12-23. Milestone 1 is planned in detail; each later milestone gets
 | # | Result you can use | Main parts |
 |---|---|---|
 | **1. A real request, answered** | Claude Code and Codex in a test folder ask, a panel appears at the top, Allow / Deny works | core package, bridge with every fail-safe path, socket server, queue, plain panel, menu bar icon |
-| **2. The panel as designed** | It looks and moves like the mockups | shape morph with the wing edge, Notch's flight and moods, three display modes, Alcove, hotkeys, hold-to-allow for dangerous commands, diffs, "Don't ask again" (Claude Code), quiet mode, Reduce Motion |
+| **2. The panel as designed** | It looks and moves like the mockups | shape morph with the wing edge, the eyes' flight and moods, three display modes, Alcove, hotkeys, hold-to-allow for dangerous commands, diffs, "Don't ask again" (Claude Code), quiet mode, Reduce Motion |
 | **3. Who is doing what** | Overview of all sessions, "done" notifications, a click opens the agent's window | session store, our own menu, overview, notifications, window focus |
 | **4. Set up without a terminal** | "Connect agents" adds and removes hooks safely; settings; Antigravity | hook installer, our own settings window with the live panel, close ≠ quit, launch at login, Antigravity |
 | **5. Release** | A signed app others can install, then the website | Live Activities for PROLED Macs, app icon, Developer ID and notarization, licence and distribution choice |
@@ -69,7 +69,7 @@ Core/Sources/island-hook/main.swift stdin → BridgeRunner → stdout
 Core/Tests/IslandCoreTests/         one file per source file above
 App/AgentIslandApp.swift            start-up, single instance, quit
 App/MenuBarItem.swift               icon and menu
-App/NotchFace.swift                 the bat's outline, eyes and wings as SwiftUI shapes
+App/Eyes.swift                      the pair of eyes and the menu bar glyph as SwiftUI shapes
 App/Panel/NotchPanel.swift          the window
 App/Panel/TopSpace.swift            the layer above Alcove (private API, optional)
 App/Panel/PanelController.swift     queue → window, screen choice
@@ -262,19 +262,22 @@ public struct PermissionRequest: Sendable, Equatable, Identifiable {
 
 ### Task 6: App shell
 
-**Files:** create `project.yml`, `App/AgentIslandApp.swift`, `App/MenuBarItem.swift`, `App/NotchFace.swift`; modify `.gitignore` (add `*.xcodeproj`, `App/Info.plist`), `README.md` (how to build).
+**Files:** create `project.yml`, `App/AgentIslandApp.swift`, `App/MenuBarItem.swift`, `App/Eyes.swift`; modify `.gitignore` (add `*.xcodeproj`, `App/Info.plist`), `README.md` (how to build).
 
 **Consumes:** `IslandServer`, `RequestQueue`. **Produces:** `AgentIsland.app` with the bridge at `Contents/Helpers/island-hook`; `@MainActor final class AppModel { let queue: RequestQueue; let server: IslandServer }`.
 
 - [ ] **Step 1:** `project.yml`: app target `AgentIsland` (bundle id `app.agentisland.AgentIsland`, `LSUIElement`, hardened runtime, ad-hoc signing) and tool target `island-hook` built from `Core/Sources/island-hook`, embedded with `copy: {destination: wrapper, subpath: Contents/Helpers}` and `codeSign: true`.
 - [ ] **Step 2:** `AppModel` reads the server's events: a permission request is queued and accepted from the main actor; `init?` returning `nil` → `reply(.deferToAgent)`; `.closed` → `withdraw`; status events are ignored for now. `.alreadyRunning` → this copy quits silently. Quit → `deferAll()`, `stop()`.
-- [ ] **Step 3:** `NotchFace`: the outline from `docs/design.md` in a 48 × 40 box, with eyes closed, open, wide (amber on the panel) or squinting and optional wings; the curves are below. `MenuBarItem` uses it as a template image 17 pt high: eyes closed with nothing waiting, wings spread when something is; menu with "Nothing waiting" / "N waiting" and Quit.
+- [ ] **Step 3:** `Eyes(state:height:)`: a pair of eyes with states closed, open, waiting (amber, 12 % larger) and squinting, nothing around them. `MenuBarItem` draws the panel in small as a template image 17 pt high: an outline with closed eyes when nothing waits, filled with the eyes cut out when something does; menu with "Nothing waiting" / "N waiting" and Quit. Shapes:
 
   ```text
-  head    M24 17.2 C25.6 14.6 28.2 13.8 31 14.6 C32.8 9.4 37 4.4 43.8 2.2 C46.2 8.6 45.4 15.6 40 21.2 C40.4 30.4 33.4 37.8 24 37.8 C14.6 37.8 7.6 30.4 8 21.2 C2.6 15.6 1.8 8.6 4.2 2.2 C11 4.4 15.2 9.4 17 14.6 C19.8 13.8 22.4 14.6 24 17.2 Z
-  wing    M41.4 24.6 C46 19.4 53 17.8 61 19.6 C58 22 57 25 57.2 28.4 C53.8 27 50.8 28 49 31 C46.6 29 43.4 29 40 31.6   (right one; the left is its mirror at x = 24)
-  line    2.8 wide on the panel, 3.2 in the menu bar; round joins and caps
-  eyes    centres (17.4, 25.2) and (30.6, 25.2); open 3 × 4.3, wide 3.7 × 5.3 (radii); closed and squinting are arcs 7.2 wide
+  eyes       box 44 × 24; ellipses at (7.8, 12) and (36.2, 12), radii 7.6 × 12
+             closed      M0.8 9 q7 8 14 0      M29.2 9 q7 8 14 0       line 3.4, round caps
+             squinting   M0.8 16 q7 -10 14 0   M29.2 16 q7 -10 14 0
+  menu bar   box 26 × 17
+             outline     rounded rect 22.4 × 13.4 at (1.8, 1.8), radius 4.6, line 1.6; eyes at (8.5, 8.5) and (17.5, 8.5), radii 1.8 × 3.1
+             waiting     rounded rect 24 × 15 at (1, 1), radius 5.2, filled; eyes cut out, radii 2.5 × 4.4
+             done        outline with M9.3 8.7 l2.7 2.7 l4.9 -5.2, line 1.9
   ```
 
 - [ ] **Step 4: Verify:**
@@ -291,7 +294,7 @@ Values (the reasons are in `docs/design.md`):
 
 - **Shape:** width 480, or the notch plus 100 on each side if that is more; bottom corners 34; black. Notch size from `safeAreaInsets.top` and `auxiliaryTopLeftArea` / `auxiliaryTopRightArea` of the panel's screen. Without a notch: 8 pt below the menu bar, all corners 32, top row 38.
 - **Top row**, as high as the notch, padding 26: the agent on the left, 13 semibold white; the project on the right, 13 in `#A6A6A6`. Both are cut with "…" before they reach the camera; nothing goes under it.
-- **Content:** `NotchFace` 36 pt high at x 26, 16 below the top row, white outline with amber eyes. Text column from x 85 to 26 from the right edge, 14 below the top row, 18 above the buttons: headline in SF Mono 17/24 medium, white, up to 3 lines, longer ones at 13 in a box that scrolls above 160 pt and shows "N lines"; note 13.5 in `#A6A6A6`; "2 more" in amber at the right end of the note line when others wait. `body` is a full-width strip in SF Mono 13 with the same scrolling, no box around it.
+- **Content:** `Eyes` in the waiting state, 22 pt high, at x 27, 20 below the top row. Text column from x 85 to 26 from the right edge, 14 below the top row, 18 above the buttons: headline in SF Mono 17/24 medium, white, up to 3 lines, longer ones at 13 in a box that scrolls above 160 pt and shows "N lines"; note 13.5 in `#A6A6A6`; "2 more" in amber at the right end of the note line when others wait. `body` is a full-width strip in SF Mono 13 with the same scrolling, no box around it.
 - **Buttons:** 50 high, 8 from the panel's edges, gap 6, corners 12, and 26 at the panel's two bottom corners: the icon of the agent's app, 58 wide ("Answer in …" as tooltip and accessibility label; a window symbol when the app is unknown), then Deny `#262626` with white text and Allow white with black text, equal width, 15 semibold.
 
 - [ ] **Step 1:** `NotchPanel`: borderless, non-activating, never key, window level 2147483631, on all Spaces and over full-screen apps, transparent outside the shape and letting clicks through there, first click works without activating the app. `TopSpace`: while Alcove runs, a space with absolute level 401 as in `docs/checks.md`; functions found with `dlsym`, the level read back, any failure → an ordinary window. Do this step first and look at it next to Alcove, collapsed and expanded, before building the rest.
