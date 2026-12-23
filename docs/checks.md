@@ -58,7 +58,7 @@ Tested with a small non-sandboxed app signed locally (no developer account), wit
 - `widgetURL` tap: did not open the app.
 - `Button(intent:)` with a plain **`AppIntent`**: works; it runs in the sandboxed widget extension.
 - The extension reaches the app with a **Darwin notification** (`CFNotificationCenterGetDarwinNotifyCenter`) in about 6 ms, sandbox or not.
-- Activities started by an app that was then killed stay on screen, and the relaunched app cannot see or end them. The app must end its activities on quit and keep them short-lived.
+- Activities started by an app that was then killed stay on screen. The same app relaunched from the same path (even a newer build) finds them in `Activity.activities` and can end them; a different copy of the app cannot. The app must end its activities on quit and end leftovers at launch.
 
 **Resulting design:** the widget's Allow / Deny buttons are plain `AppIntent`s that post a Darwin notification naming the request; the app answers the bridge. Darwin notifications carry no payload and any process can post one, so the name alone must never approve anything: it only tells the app to act on a request it already shows, and requests carry an unguessable id.
 

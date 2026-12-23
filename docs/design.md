@@ -1,6 +1,6 @@
 # Agent Island — product design
 
-_Updated 2026-12-17. Mockups are kept outside this repository. Manual check results: `checks.md`._
+_Updated 2026-12-23. Mockups are kept outside this repository. Manual check results: `checks.md`._
 
 ## Why
 
@@ -37,7 +37,7 @@ Coding agents (Claude Code, Codex, Antigravity — as CLIs or in their desktop a
 
 1. **Normally — only the menu bar icon** (Alcove mode). The notch and its panels belong to Alcove, however wide it expands. We show a white monochrome icon on the right, like other apps: Notch's silhouette. Icon states — see item 8. A click opens a menu: agents with status, Quiet mode, Connect agents…, Settings…, Quit.
    **Close ≠ quit.** The app has a window (settings, connecting agents). While it is open, the app is in the Dock and ⌘Tab. Closing the window (red button, ⌘W, or ⌘Q while the window is open) removes the Dock icon, but the app keeps running in the menu bar: requests still arrive. Only Quit in the icon's menu stops it completely. After a full quit, agents ask in their own windows as usual — nothing is ever allowed silently.
-2. **A permission request appears above everything.** A black panel slides out of the notch (same shape and corner radius as Alcove), above Alcove even when it is expanded. Inside: agent, project, what it wants to do (command, file edit with a short diff, URL), and buttons Deny, Allow, Always and "Answer in agent window". Several requests queue up ("1 of 3"). Once answered, the panel disappears.
+2. **A permission request appears above everything.** A black panel slides out of the notch (same shape and corner radius as Alcove), above Alcove even when it is expanded. Inside: agent, project, what it wants to do (command, file edit with a short diff, URL), and buttons Deny, Allow, Always (Claude Code only: the other agents do not accept a lasting rule from a hook) and "Answer in agent window". Several requests queue up ("1 of 3"). Once answered, the panel disappears. A request that ends elsewhere (answered in the agent, cancelled, agent closed) disappears too. Buttons ignore clicks for the first half second, so a click aimed at another window cannot approve anything. Questions that need more than yes or no (a choice, a plan to review) go straight to the agent's window.
 3. **Dangerous actions** (rm, git push, sudo and the like) are highlighted and have no Always button.
 4. **Task finished** — a macOS notification that respects Do Not Disturb.
 5. **Overview** — a click on the menu bar icon or a hotkey (configurable, default ⌃⌥I). We do not use hover over the notch: it belongs to Alcove.
@@ -93,4 +93,4 @@ Everything that appears, disappears or changes size is animated. The app is not 
 
 - Distribution: sell directly (Developer ID + notarization), open-source on GitHub, or the Mac App Store. The App Store is the hardest path: it requires the sandbox, while the app has to write hook settings into `~/.claude`, `~/.codex` and `~/.gemini`. Decided closer to release; the website comes after the app.
 - Naming: "Dynamic Island" is Apple's term; we do not use it in the name or marketing.
-- Antigravity: the hook fires on every action, not only those that need permission. Which actions go to the panel and which go back to the IDE's own policy (`ask`: in Auto mode that means they run) — decided when connecting Antigravity.
+- Antigravity: the hook fires on every matching action, not only those that need permission. Actions that only read never reach us (decided). For actions that change something, two things are settled when connecting Antigravity: whether every one goes to the panel, and what happens while the app is not running — always ask (`force_ask`, the current rule) or fall back to the IDE's own mode, as if we were not installed.

@@ -1,6 +1,6 @@
 # Agent Island — architecture
 
-_Updated 2026-12-17 after the manual checks (`checks.md`). No code yet; this is how it will be built. What and why — `design.md`._
+_Updated 2026-12-23. No code yet; this is how it will be built. What and why — `design.md`; manual check results — `checks.md`; build order — `plan.md`._
 
 ## Overview
 
@@ -18,12 +18,13 @@ Agents do not know about the app. They call their usual hook — a small command
 
 ### 1. `island-hook` — the bridge (command-line program, Swift)
 
-- Ships inside the app: `AgentIsland.app/Contents/Helpers/island-hook`. Agent configs point to its absolute path.
-- Invocation: `island-hook --agent claude|codex|antigravity`. Reads the event from stdin (the agent's JSON); the event name comes from the JSON itself.
+- Ships inside the app: `AgentIsland.app/Contents/Helpers/island-hook`. At launch the app refreshes a copy at `~/Library/Application Support/AgentIsland/bin/island-hook`, and agent configs point there: moving or updating the app breaks no config and does not make Codex ask for trust again.
+- Invocation: `island-hook --agent claude|codex|antigravity`. Reads the event from stdin (the agent's JSON); the event name comes from the JSON itself. Options come only from arguments, never from environment variables: a project can set the agent's environment.
 - Non-blocking events (session start, prompt, tool use, stop) are forwarded to the app; the bridge exits 0 immediately with **no output**. Codex treats any decision JSON on these events as a failed hook, so the bridge only ever prints for a permission request.
 - A permission request is forwarded and the bridge waits for the answer, then translates it into the agent's format:
   - Claude Code and Codex: `{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"allow"}}}`; for a denial, `"deny"` plus `message`.
-  - Antigravity (`PreToolUse`): `{"decision":"allow"|"deny"|"force_ask","reason":"…"}`. Plain `ask` is never used: in Auto mode it lets the command run.
+  - Antigravity (`PreToolUse`): `{"decision":"auto_approve"|"deny"|"force_ask","reason":"…"}`. Per its docs, plain `allow` still leaves the IDE's own prompt in place and `auto_approve` skips it (to confirm by hand when Antigravity is connected). Plain `ask` is never used: in Auto mode it lets the command run.
+  - "Always" exists only for Claude Code: the app returns one of the request's own `permission_suggestions` in `decision.updatedPermissions`. Codex rejects that field, so the button is hidden there.
 - It also tells the app where it was called from: `cwd`, the parent process chain, `TERM_PROGRAM` / `__CFBundleIdentifier`. "Answer in agent window" and clicks in the overview use this to find the right window.
 
 **Core invariant — fail safe.** If the app is not running, the socket is unavailable, no answer arrives in time, the answer is garbage, or the user pressed "Answer in agent window", the bridge **allows nothing**:
@@ -39,7 +40,8 @@ These paths are covered by tests first.
 - Unix socket: `~/Library/Application Support/AgentIsland/island.sock`, mode `0600`, folder `0700`. Only the current user can reach it; there is no network port.
 - Messages are JSON lines (one line = one message) with a `v` field (protocol version).
 - Bridge → app: `{"v":1,"id":"<uuid>","agent":"claude","event":"PermissionRequest","needsReply":true,"payload":{…the agent's original JSON…},"origin":{…}}`.
-- App → bridge: `{"v":1,"id":"<uuid>","decision":"allow"|"deny"|"defer","message":"…","remember":false}`. `defer` means "answer in agent window"; the bridge turns it into the fail-safe path above.
+- App → bridge, first: `{"v":1,"id":"<uuid>","type":"accepted"}` once the request is in the queue. If it does not arrive within 2 s (the app is frozen), the bridge takes the fail-safe path instead of holding the agent for minutes.
+- App → bridge, then: `{"v":1,"id":"<uuid>","type":"decision","decision":"allow"|"deny"|"defer","message":"…"}`. An answer goes back over the connection its request came from, never by looking up an id. A closed connection means the request is gone, and the panel drops it. `defer` means "answer in agent window"; the bridge turns it into the fail-safe path above.
 - The agent's JSON is parsed in the app (adapters below); the bridge stays small and dumb.
 
 ### 3. AgentIsland.app (SwiftUI + AppKit)
@@ -52,7 +54,7 @@ These paths are covered by tests first.
 - **RequestQueue** — the request queue, one on screen at a time.
 - **DisplayModeResolver** — picks the mode per screen: is there a system Dynamic Island (macOS 27.3+ and a PROLED display; the exact signal to be confirmed on real hardware), is there a notch (`NSScreen.safeAreaInsets.top > 0` / `auxiliaryTopLeftArea`), is Alcove or a similar app running (by bundle id from a list). Recomputes on `didChangeScreenParametersNotification` and on app launch/quit. A manual choice in Settings wins over detection.
 - **NotchPanel** — a borderless `NSPanel` that does not take focus (`nonactivatingPanel`), window level 2147483631 (the system maximum): Alcove keeps its notch windows at 2147483628–2147483629 whether collapsed or expanded. Three shapes: a panel at the notch (Mac with a notch), a pill below the menu bar (no notch, external display), a panel below the system island (PROLED, if Live Activity buttons do not work).
-- **LiveActivityPresenter** (macOS 27.3+) — for the PROLED mode: requests and status as a Live Activity via ActivityKit. A separate target — a widget extension with `ActivityConfiguration` and `DynamicIsland` presentations (compact, minimal, expanded). Buttons are `Button(intent:)` with plain `AppIntent`s that run in the sandboxed widget extension and post a Darwin notification naming the request; the app hears it and answers the bridge. The notification name only points at a request the app is already showing (unguessable id) and never approves anything by itself. (`LiveActivityIntent` buttons did not fire with local signing; retest with Developer ID. A `widgetURL` tap did not open the app.) The app ends its activities on quit: activities left by a killed process stay on screen and cannot be ended by the relaunched app. If the user turned Live Activities off for the app (`ActivityAuthorizationInfo`) or they are unavailable — fall back to NotchPanel. Documented limits: an activity lives up to 8 hours, data up to 4 KB.
+- **LiveActivityPresenter** (macOS 27.3+) — for the PROLED mode: requests and status as a Live Activity via ActivityKit. A separate target — a widget extension with `ActivityConfiguration` and `DynamicIsland` presentations (compact, minimal, expanded). Buttons are `Button(intent:)` with plain `AppIntent`s that run in the sandboxed widget extension and post a Darwin notification naming the request; the app hears it and answers the bridge. The notification name only points at a request the app is already showing (unguessable id) and never approves anything by itself. (`LiveActivityIntent` buttons did not fire with local signing; retest with Developer ID. A `widgetURL` tap did not open the app.) The app ends its activities on quit: activities left by a killed process stay on screen, so the app also ends leftovers at launch. If the user turned Live Activities off for the app (`ActivityAuthorizationInfo`) or they are unavailable — fall back to NotchPanel. Documented limits: an activity lives up to 8 hours, data up to 4 KB.
 - **Overview** — the agent list: from the icon's menu, and in the notch panel via a global hotkey (configurable, default ⌃⌥I; registered via Carbon `RegisterEventHotKey` or the KeyboardShortcuts library).
 - **Notifier** — `UNUserNotificationCenter` for "task done" and quiet-mode reminders.
 - **WindowFocuser** — uses `origin` to bring the right app forward (Terminal, iTerm, Ghostty, Zed's terminal, Antigravity, Claude Desktop, ChatGPT) via `NSRunningApplication`; jumping to the exact terminal tab is best effort.
@@ -60,7 +62,7 @@ These paths are covered by tests first.
   - `~/.claude/settings.json` → `hooks` (Claude Code);
   - `~/.codex/hooks.json` (Codex);
   - `~/.gemini/config/hooks.json` (Antigravity).
-  Never touches other hooks; marks its own entries and can remove them. Validates Antigravity's file before writing (one invalid entry silently disables the whole file). Tells the user that Codex asks to trust hooks again whenever our entries change.
+  Never touches other hooks; marks its own entries and can remove them. Status events are installed with `"async": true` for Claude Code and Codex, so they never slow the agent down. For Antigravity the `PreToolUse` matcher lists only tools that change something, and the hook command has a shell fallback that prints `force_ask` if the bridge is missing or crashes. Validates Antigravity's file before writing (one invalid entry silently disables the whole file). Tells the user that Codex asks to trust hooks again whenever our entries change.
 - **Settings** — UserDefaults: hotkeys, quiet mode, notifications, the dangerous-command list, which agents are enabled, display mode.
 
 ### 4. Where status and task come from
