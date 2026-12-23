@@ -27,6 +27,33 @@ enum UnixSocket {
         }
     }
 
+    /// Only the current user can connect. A socket file that is already there is replaced.
+    static func listen(path: String) throws -> FileDescriptor {
+        let descriptor = try open()
+        do {
+            try withAddress(of: path) { address, length in
+                var info = stat()
+                if lstat(path, &info) == 0, info.st_mode & S_IFMT == S_IFSOCK { unlink(path) }
+                guard bind(descriptor.rawValue, address, length) == 0,
+                      // Before `listen`, so that nobody gets in while the mode is still the default one.
+                      chmod(path, 0o600) == 0,
+                      Darwin.listen(descriptor.rawValue, 64) == 0 else { throw SocketError.last }
+            }
+            return descriptor
+        } catch {
+            try? descriptor.close()
+            throw error
+        }
+    }
+
+    /// - Returns: `nil` when nobody is waiting to connect.
+    static func accept(on listener: FileDescriptor) -> FileDescriptor? {
+        let raw = Darwin.accept(listener.rawValue, nil, nil)
+        guard raw >= 0 else { return nil }
+        configure(raw)
+        return FileDescriptor(rawValue: raw)
+    }
+
     static func write(_ data: Data, to descriptor: FileDescriptor, deadline: ContinuousClock.Instant) throws {
         var rest = data[...]
         while !rest.isEmpty {
