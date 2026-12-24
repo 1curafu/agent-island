@@ -124,7 +124,7 @@ struct DangerTests {
         "GIT_EDITOR=true git rebase main", "EDITOR=vim git commit", "ls | xargs", "ls | xargs -n 1 echo", "ls | xargs git add", "ls *.(js|ts)", "awk '$1 > 5 || $2' x", "awk '{ print | \"sort\" }' x", "sed 's/w .zshrc/x/' y", "node --version", "source x.sh",
         "A=1; B=2; if t; then A=3; fi; echo $A$B", "L='a b'; for f in $L; do echo $f; done", "xargs -I {} cp {} x < y", "ls | xargs -I {} sh -c 'echo {}'", "for a in 1 2 3 4 5 6 7 8 9; do for b in 1 2 3 4 5 6 7 8 9; do echo $a-$b > $a.$b; done; done", "echo x > \"$name.json\"", "echo x > \"$D/config\"",
         "git -c color.ui=always -c core.quotePath=off -c user.email=\"$X\" log", "git clone -c core.autocrlf=false x", "git log --oneline --exclude=rm", "sed 's/show/rm/' x", "sed -n '/w/p' .zshrc", "cp x/hooks.json y", "cd a && ls && cd .. && ls > b", "parallel echo ::: rm x", "rsync -avz -e ssh a b:", "ssh -o StrictHostKeyChecking=no host ls",
-        "echo {1..20} > x", "A=1 ls; echo $A > \"$A.log\"", "[ -f a ] && ls", "CC=clang make; X=ls; $X -la", "git -c protocol.ext.allow=never fetch", "git clone --template= y", "git init", "sed 's/a/b/' new.envrc", "sed -i '' 's/a/b/' new.envrc", "python3 -c \"open('a','w')\"", "cd src && python3 -c \"open('config','w')\"", "cat x | env -S 'sort -u'",
+        "echo {1..20} > x", "a[1]=b; ls", "[[ a[1] = b ]]", "echo a[1]=b", "A=1 ls; echo $A > \"$A.log\"", "[ -f a ] && ls", "CC=clang make; X=ls; $X -la", "git -c protocol.ext.allow=never fetch", "git clone --template= y", "git init", "sed 's/a/b/' new.envrc", "sed -i '' 's/a/b/' new.envrc", "python3 -c \"open('a','w')\"", "cd src && python3 -c \"open('config','w')\"", "cat x | env -S 'sort -u'",
         "parallel -I % echo % ::: rm", "echo x > src/$X.json", "awk '$1 > 5' x", "timeout \"$T\" npm test", "GIT_CONFIG_GLOBAL=/dev/null git log", "bash \"$script\"", "for i in {1..9}; do echo $i > \"out$i.txt\"; done", "cat > Dockerfile <<EOF\nRUN a \\\n  && rm b\nEOF",
         "cd a && ls > x; cd ../b && ls > x; cd ../c && ls > x; cd ../d && ls > x; cd ../e && ls > x; cd ../f && ls > x; cd ../g && ls > x", "touch {a,b,c}/{d,e,f}/{1,2,3}.txt", "mv $X* a/", "f=$(mktemp); ls > \"$f\"", "eval a=1",
     ])
@@ -179,6 +179,8 @@ struct DangerTests {
         ("cat <<$'E'\na\n$E\nr''m x\nE", .unknownProgram), ("cat <<$'E'\na\nE\nr''m x\n$E", .deletes), ("arch -arm64 -e A=1 rm x", .deletes),
         ("parallel -I rm -I % rm -rf % ::: x", .deletes), ("parallel -I sh -I % 'sh -c \"rm %\"' ::: x", .deletes),
         ("nohup /tmp/a=b/../../bin/rm x", .deletes), ("timeout 5 a=b/rm x", .deletes), ("command a=b/rm x", .deletes), ("nice a.b=c/rm x", .deletes),
+        ("nocorrect A=1 rm x", .deletes), ("repeat 3 A=1 rm x", .deletes), ("A[1]=/x rm y", .deletes), ("time A[1]+=/x rm y", .deletes),
+        ("A[1]=rm; $A x", .unknownProgram), ("parallel -I r -I % r% x ::: m", .deletes),
         ("time a.b=c/rm x", .deletes), ("time A=b rm x", .deletes), ("sudo A=b rm x", .deletes), ("sudo a-b=c rm x", .deletes),
         // Not understood, but the name is there
         ("echo 'a; echo x > ~/.zshrc", .specialFile), ("echo 'a; git -C ../x push", .publishes),
@@ -204,13 +206,20 @@ struct DangerTests {
         #expect(try danger(nested("rm x", 8))?.reason == .deletes)
         #expect(try danger(nested("rm x", 30))?.reason == .deletes)
         #expect(try danger(nested("ls x", 8)) == nil)
-        #expect(try danger(nested("ls x", 30)) == nil)
+        #expect(try danger(nested("ls x", 30))?.reason == .unknownProgram)
         // Must not use up the stack either.
         for part in ["(", "{ ", "echo $(", "echo ${a:-", "echo `", "((", "echo $((", "[[ ", "if ", "a=(", "echo \"$(", "case a in a) ", "a | ", "a && ", "if { ( ", "echo $( { if (", "eval "] {
-            #expect(try danger(String(repeating: part, count: 999)) == nil, "\(part)")
+            #expect(try danger(String(repeating: part, count: 999))?.reason != .deletes, "\(part)")
             #expect(try danger(String(repeating: part, count: 999) + " rm x")?.reason == .deletes, "\(part)")
         }
         #expect(try danger(String(repeating: "find . -exec ", count: 999) + " rm x") != nil)
+        // Deeper than it is followed, and nothing there is called "rm".
+        func quoted(_ text: String) -> String { "'" + text.replacing("'", with: "'\\''") + "'" }
+        var hidden = "A=r; ${A}m x"
+        for shell in ["env -S 'bash -c' ", "X=", "zsh -lc ", "env -S 'bash -c' ", "sh <<< ", "env -S 'bash -c' ", "sh -c "] {
+            hidden = shell + quoted(hidden) + (shell == "X=" ? "; eval \"$X\"" : "")
+            #expect(try danger(hidden) != nil, "\(shell)")
+        }
     }
 
     // MARK: Files

@@ -274,6 +274,10 @@ private struct DangerSearch {
             search(bytes, places: places, isCode: false)
             searchNames(in: bytes, places: places)
         }
+        if parser.isTooDeep {
+            let places = places ?? Array(bytes.indices)
+            if let first = places.min(), let last = places.max() { add(.unknownProgram, [first..<last + 1]) }
+        }
     }
 
     mutating func finish(_ count: Int) {
@@ -611,15 +615,15 @@ private struct DangerSearch {
         var items = rest[end...].filter { !$0.text.hasPrefix(":::") }
         if end == rest.count || rest[end...].contains(where: { $0.text.hasPrefix("::::") }) { items.append(Self.items(for: program)) }
         // Of several signs only the last one counts, and "-I rm" would hide what is run.
-        if marks.count > 1 { run(rest[..<end], level: level) }
-        for item in items where !isExhausted {
-            let replaced = command.map { Self.replace(marks, in: $0, with: item) }
-            let isReplaced = replaced.contains { $0 != nil }
-            let words = isReplaced ? zip(command, replaced).map { $1 ?? $0 } : command + [item]
-            run(words[...], level: level)
-            look(atText: words, by: program, level: level)
+        for marks in marks.count > 1 ? [marks, []] + marks.map({ [$0] }) : [marks] {
+            for item in items where !isExhausted {
+                let replaced = command.map { Self.replace(marks, in: $0, with: item) }
+                let isReplaced = replaced.contains { $0 != nil }
+                let words = isReplaced ? zip(command, replaced).map { $1 ?? $0 } : command + [item]
+                run(words[...], level: level)
+                look(atText: words, by: program, level: level)
+            }
         }
-        if marks.count > 1 { look(atText: command, by: program, level: level) }
     }
 
     /// - Returns: `nil` when it depends on something that is not known.
@@ -1037,7 +1041,8 @@ private struct Helper {
             "timeout": .init(short: "sk", long: ["signal", "kill-after"], others: 1),
             "caffeinate": .init(short: "tw", long: []),
             "arch": .init(short: "", long: ["arch", "d", "e"]),
-            "repeat": .init(short: "", long: [], others: 1),
+            "repeat": .init(short: "", long: [], others: 1, takes: .valid),
+            "nocorrect": .init(short: "", long: [], takes: .valid),
             "xcrun": .init(short: "", long: ["sdk", "toolchain"]),
             "sandbox-exec": .init(short: "fnpD", long: []),
             "script": .init(short: "tTF", long: [], others: 1),
@@ -1053,7 +1058,7 @@ private struct Helper {
             "parallel": .init(short: "jIknNLsaSC", long: ["jobs", "arg-file", "delay", "timeout", "colsep"], takesText: true),
             "eval": .init(short: "", long: [], takesText: true),
         ]
-        for name in ["command", "builtin", "nohup", "setsid", "noglob", "nocorrect", "unbuffer", "busybox", "-"] {
+        for name in ["command", "builtin", "nohup", "setsid", "noglob", "unbuffer", "busybox", "-"] {
             all[name] = .init(short: "", long: [])
         }
         // As Homebrew calls them.
@@ -1081,7 +1086,7 @@ private struct Helper {
                     values.append(index)
                     index += 1
                 }
-            } else if takes != .none, let (name, value, _) = word.textAssignment {
+            } else if let (name, value, _) = variable(in: word) {
                 assignments.append((name, value))
             } else if takes == .any, let end = word.bytes.firstIndex(of: UInt8(ascii: "=")), end > 0,
                 !word.bytes[..<end].contains(where: ShellWord.Unknown.contains) {
@@ -1092,7 +1097,20 @@ private struct Helper {
             }
         }
         values += index..<index + others
-        return (Array(arguments.dropFirst(index + others)), values.filter { $0 < arguments.count }, assignments)
+        index += others
+        while others > 0, index < arguments.count, let (name, value, _) = variable(in: arguments[index]) {
+            assignments.append((name, value))
+            index += 1
+        }
+        return (Array(arguments.dropFirst(index)), values.filter { $0 < arguments.count }, assignments)
+    }
+
+    private func variable(in word: ShellWord) -> (name: String, value: ShellWord, isAddition: Bool)? {
+        switch takes {
+        case .none: nil
+        case .valid: word.assignment
+        case .any: word.textAssignment
+        }
     }
 }
 

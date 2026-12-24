@@ -166,9 +166,19 @@ struct ShellWord {
         variables.append(Variable(name: name, isQuoted: isQuoted))
     }
 
-    /// "NAME=" or "NAME+=" and what follows, where a shell looks for it.
+    /// "NAME=" or "NAME+=" and what follows, where a shell looks for it. Of "NAME[…]=" only the name is known.
     var assignment: (name: String, value: ShellWord, isAddition: Bool)? {
-        guard let equals = bytes.firstIndex(of: UInt8(ascii: "=")), equals <= firstQuoted ?? equals else { return nil }
+        guard let equals = bytes.firstIndex(of: UInt8(ascii: "=")) else { return nil }
+        if let bracket = bytes[..<equals].firstIndex(of: UInt8(ascii: "[")), bracket <= firstQuoted ?? bracket,
+            let end = bytes[bracket...].firstIndex(of: UInt8(ascii: "]")),
+            bytes[(end + 1)...].starts(with: Array("=".utf8)) || bytes[(end + 1)...].starts(with: Array("+=".utf8)) {
+            let name = bytes[..<bracket]
+            guard let first = name.first, !first.isDigit, name.allSatisfy(\.isNamePart) else { return nil }
+            var value = ShellWord()
+            value.append(unknown: Unknown.output, isQuoted: false, at: places.first ?? 0)
+            return (String(decoding: name, as: UTF8.self), value, false)
+        }
+        guard equals <= firstQuoted ?? equals else { return nil }
         return textAssignment
     }
 
@@ -214,6 +224,8 @@ struct ShellParser {
     private(set) var commands: [ShellCommand] = []
     /// `false` after an open quote, too many levels and the like. `commands` then holds what came before.
     private(set) var isUnderstood = true
+    /// There is more inside of each other than is followed.
+    private(set) var isTooDeep = false
 
     static let maxLevel = 8
 
@@ -235,7 +247,7 @@ struct ShellParser {
     }
 
     mutating func parse() {
-        if level > Self.maxLevel { return giveUp() }
+        if level > Self.maxLevel { return giveUp(isTooDeep: true) }
         list(until: .end, input: .none)
     }
 
@@ -714,6 +726,7 @@ struct ShellParser {
         parser.parse()
         commands += parser.commands
         if !parser.isUnderstood { isUnderstood = false }
+        if parser.isTooDeep { isTooDeep = true }
         word.append(unknown: ShellWord.Unknown.output, isQuoted: isQuoted, at: place(start))
     }
 
@@ -830,7 +843,7 @@ struct ShellParser {
         let (start, count) = (index, commands.count)
         guard failedSums < 4 else { return false }
         guard level < Self.maxLevel else {
-            giveUp()
+            giveUp(isTooDeep: true)
             return true
         }
         level += 1
@@ -867,7 +880,7 @@ struct ShellParser {
     // MARK: Helpers
 
     private mutating func nested(_ body: (inout Self) -> Void) {
-        guard level < Self.maxLevel else { return giveUp() }
+        guard level < Self.maxLevel else { return giveUp(isTooDeep: true) }
         level += 1
         body(&self)
         level -= 1
@@ -875,14 +888,15 @@ struct ShellParser {
 
     /// Loops and the like are not counted as levels, but must not use up the stack.
     private mutating func block(_ body: (inout Self) -> Void) {
-        guard blocks < 20 else { return giveUp() }
+        guard blocks < 20 else { return giveUp(isTooDeep: true) }
         blocks += 1
         body(&self)
         blocks -= 1
     }
 
-    private mutating func giveUp() {
+    private mutating func giveUp(isTooDeep: Bool = false) {
         isUnderstood = false
+        if isTooDeep { self.isTooDeep = true }
         index = limit
     }
 
