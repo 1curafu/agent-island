@@ -713,7 +713,7 @@ public struct DisplayMode: Sendable, Equatable {
 - [x] **Step 1: Find the signal:** with the owner, start the screen saver without a lock and write down what the system itself says while it runs (processes, windows at the saver's level). `com.apple.screensaver.didstart` alone is not enough: any program can post it. If there is no such signal, a report of the saver counts for 10 s, as a report of a lock does. Found: `SACScreenSaverIsRunning` in the private `login.framework`. Added: a display that is asleep counts as well, because the click that wakes it could hit "Allow" where the lock comes later.
 - [x] **Step 2: Failing tests:** locked, no session, another user's session in front (`kCGSSessionOnConsoleKey` is false) or the saver running → away, and while away `.allow` and `.deny` return `false`; the half second starts again afterwards. Without a display every request, waiting or new, is handed back at once: Codex shows nothing in its terminal while a hook waits.
 - [x] **Step 3:** run → fails. **Step 4: Implement**, with the session notifications of `NSWorkspace`; `PanelController` starts without a screen and shows itself when one appears.
-- [ ] **Step 5: By hand:** saver with a request open and arriving; switch to another user and back; start with no display (virtual displays of the test stand).
+- [x] **Step 5: By hand:** saver with a request open and arriving; switch to another user and back; start with no display (virtual displays of the test stand). Switching users could not be tried: the Mac has one account.
 - [x] **Step 6: Commit** `Hold requests back while nobody can see them`.
 
 ### Task 10: Quiet mode
