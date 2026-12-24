@@ -10,7 +10,7 @@ struct IslandServerTests {
 
     private func bridge(_ agent: AgentKind = .claude, input: String? = nil) throws -> BridgeProcess {
         try BridgeProcess(
-            arguments: ["--agent", agent.rawValue, "--socket", path], input: .text(input ?? Sample.request(agent))
+            arguments: ["--agent", agent.rawValue, "--socket", path, "--deadline", "20"], input: .text(input ?? Sample.request(agent))
         )
     }
 
@@ -170,7 +170,13 @@ struct IslandServerTests {
         #expect(throws: ServerError.pathTooLong) { try server.start() }
     }
 
-    @Test(arguments: ["garbage\n", "{\"v\":1", "", "\n\n\n", #"{"v":2,"id":"x"}"# + "\n"])
+    /// The server works on a thread with a small stack.
+    private static func nested(_ depth: Int) -> String {
+        let payload = String(repeating: #"{"a":"#, count: depth) + "1" + String(repeating: "}", count: depth)
+        return #"{"v":1,"id":"\#(UUID())","agent":"claude","event":"Stop","needsReply":false,"origin":{"parentPIDs":[]},"payload":\#(payload)}"# + "\n"
+    }
+
+    @Test(arguments: ["garbage\n", "{\"v\":1", "", "\n\n\n", #"{"v":2,"id":"x"}"# + "\n", nested(400), nested(100_000)])
     func `a broken client does not disturb the others`(text: String) async throws {
         let server = IslandServer(socketPath: path)
         let events = try server.start()

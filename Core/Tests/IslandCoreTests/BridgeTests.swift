@@ -6,10 +6,9 @@ import Testing
 @Suite(.timeLimit(.minutes(1)))
 struct BridgeTests {
     private func run(
-        _ agent: AgentKind, socket: String, input: BridgeProcess.Input? = nil, deadline: Int? = nil
+        _ agent: AgentKind, socket: String, input: BridgeProcess.Input? = nil, deadline: Int = 20
     ) async throws -> BridgeProcess.Result {
-        var arguments = ["--agent", agent.rawValue, "--socket", socket]
-        if let deadline { arguments += ["--deadline", String(deadline)] }
+        let arguments = ["--agent", agent.rawValue, "--socket", socket, "--deadline", String(deadline)]
         return try await BridgeProcess(arguments: arguments, input: input ?? .text(Sample.request(agent))).result()
     }
 
@@ -64,6 +63,11 @@ struct BridgeTests {
         #expect(result.output == Sample.failSafe(agent))
         #expect(result.status == 0)
         #expect((3...4).contains(result.seconds))
+    }
+
+    /// Agents end a hook after 600 s, and for Antigravity a hook that was ended means "allow".
+    @Test func `the bridge is done before the agent's own timeout`() {
+        #expect(BridgeRunner.defaultDeadline < .seconds(600))
     }
 
     // MARK: Wrong answers
@@ -136,7 +140,7 @@ struct BridgeTests {
             if let message = peer.readMessage() { continuation.yield(message) }
         }
         let bridge = try BridgeProcess(
-            arguments: ["--agent", agent.rawValue, "--socket", listener.path], input: .text(Sample.request(agent))
+            arguments: ["--agent", agent.rawValue, "--socket", listener.path, "--deadline", "20"], input: .text(Sample.request(agent))
         )
         _ = await bridge.result()
         continuation.finish()

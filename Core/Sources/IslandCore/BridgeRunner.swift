@@ -5,6 +5,9 @@ import System
 ///
 /// The one rule: whatever goes wrong here allows nothing. Every early return is the agent's own prompt.
 public enum BridgeRunner {
+    /// Hooks are installed with a timeout of 600 s, and we have to be done before it.
+    public static let defaultDeadline = Duration.seconds(590)
+
     /// - Returns: what to print, `nil` for nothing.
     public static func run(arguments: [String], input: FileDescriptor, output: FileDescriptor) -> String? {
         let start = ContinuousClock.now
@@ -79,8 +82,7 @@ public enum BridgeRunner {
 private struct Options {
     var agent: AgentKind?
     var socketPath = Wire.socketPath
-    /// Hooks are installed with a timeout of 600 s, and we have to be done before it.
-    var deadline = Duration.seconds(590)
+    var deadline = BridgeRunner.defaultDeadline
 
     init(_ arguments: [String]) {
         var rest = arguments[...]

@@ -60,4 +60,15 @@ struct HookEventTests {
         #expect(event.payload["b"] == .number(1))
         #expect(event.payload["c"] == .null)
     }
+
+    /// Results can be huge and come from outside; nothing here needs them.
+    @Test func `what a tool returned is left out`() throws {
+        let deep = String(repeating: "[", count: 400) + String(repeating: "]", count: 400)
+        let json = #"{"hook_event_name":"PostToolUse","session_id":"s","tool_input":{"command":"ls"},"tool_response":\#(deep),"tool_calls":[{"tool_response":\#(deep)}]}"#
+        let event = try HookEvent(agent: .claude, json: Data(json.utf8))
+        #expect(event.payload["tool_response"] == nil)
+        #expect(event.payload["tool_calls"] == nil)
+        #expect(event.payload["tool_input"]?["command"] == "ls")
+        #expect(event.sessionID == "s")
+    }
 }
