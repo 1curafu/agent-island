@@ -20,6 +20,9 @@ final class QuietMode: NSObject {
     @ObservationIgnored private let holders: () -> [[Int32]]
     @ObservationIgnored private let fullScreenApp: (String) -> Int32?
     @ObservationIgnored private var looking: Task<Void, Never>?
+    /// The app you are in.
+    @ObservationIgnored private var appInFront = NSWorkspace.shared.frontmostApplication
+    @ObservationIgnored private var isNotificationClicked = false
 
     init(
         queue: RequestQueue, reminder: Reminder = Reminder(),
@@ -31,11 +34,19 @@ final class QuietMode: NSObject {
         self.fullScreenApp = fullScreenApp
         self.holders = holders
         super.init()
-        reminder.onClick = { [queue] in queue.open() }
+        reminder.onClick = { [weak self] in
+            queue.open()
+            self?.isNotificationClicked = true
+            self?.giveKeyboardBack()
+        }
         let center = NSWorkspace.shared.notificationCenter
         for name in [NSWorkspace.activeSpaceDidChangeNotification, NSWorkspace.didActivateApplicationNotification] {
             center.addObserver(self, selector: #selector(look), name: name, object: nil)
         }
+        center.addObserver(self, selector: #selector(remember), name: NSWorkspace.didActivateApplicationNotification, object: nil)
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(giveKeyboardBack), name: NSApplication.didBecomeActiveNotification, object: nil
+        )
         track { queue.isHeldBack ? queue.items : [] } apply: { [weak self] in self?.remind(of: $0) }
     }
 
@@ -47,6 +58,23 @@ final class QuietMode: NSObject {
         queue.isQuiet = Quiet.reason(isSwitchedOn: isSwitchedOn, fullScreenApp: app, holders: app == nil ? [] : holders()) != nil
         guard queue.isHeldBack, let front = NSWorkspace.shared.frontmostApplication?.processIdentifier else { return }
         queue.handBack { AgentApp.running($0.origin)?.processIdentifier == front }
+    }
+
+    @objc private func remember(_ notification: Notification) {
+        let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+        guard let app, app != .current else { return }
+        appInFront = app
+        isNotificationClicked = false
+    }
+
+    /// macOS brings the app of a clicked notification to the front, before or after it tells of the click. The panel
+    /// needs no keyboard, and what you type next is not meant for it.
+    @objc private func giveKeyboardBack() {
+        guard isNotificationClicked, NSApp.isActive else { return }
+        isNotificationClicked = false
+        guard let appInFront else { return }
+        NSApp.yieldActivation(to: appInFront)
+        appInFront.activate(from: .current)
     }
 
     private func remind(of requests: [PermissionRequest]) {

@@ -745,8 +745,8 @@ extension RequestQueue {
 - [x] **Step 4: Signals.** Full screen on the panel's display: the type of its current space (`CGSCopyManagedDisplaySpaces`, private, only read, looked up at run time like `TopSpace`; missing → never quiet by itself). Public window lists cannot tell it from a large window on a notch display. What keeps the display awake: `IOPMCopyAssertionsByProcess`. Asked when a request arrives, when the space changes, and every 2 s while one is held back.
 - [x] **Step 5: What you see:** the icon fills up; where the mode lets it rest, the strip shows amber eyes and the number, and a click opens the request; the menu has "Quiet mode" with a check mark (kept in `UserDefaults`) and "Show request". One notification per request: "Claude Code is waiting" and the project, never the command, and no Allow in it; a click opens the panel. Permission for notifications is asked for when quiet mode first needs it; if it is refused, the icon and the strip remain. A held back request still goes back to the agent after ten minutes, like every other.
 - [x] **Step 6: Hand over,** only in quiet mode: when the app the agent runs in comes to the front, or is in front already, its requests go back to it.
-- [ ] **Step 7: By hand:** full-screen video in Safari and Chrome, a QuickTime film, a Keynote show, a call; Zed and a terminal in full screen (not quiet); the switch; a click on the notification, the strip and the menu; Codex and Claude Code after the hand-over; notifications refused.
-- [ ] **Step 8: Commit** `Add quiet mode`.
+- [x] **Step 7: By hand:** full-screen video in Safari and Chrome, a QuickTime film, a Keynote show, a call; Zed and a terminal in full screen (not quiet); the switch; a click on the notification, the strip and the menu; Codex and Claude Code after the hand-over; notifications refused.
+- [x] **Step 8: Commit** `Add quiet mode`.
 
 ### Task 11: Real agents, and the record
 
