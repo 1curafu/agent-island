@@ -174,21 +174,27 @@ enum SpecialFiles {
         let isPattern: Bool
         /// Nothing of it is known. It could be anything, and saying so each time would help nobody.
         let isUnknown: Bool
+        /// With "*" for everything that is not known.
+        private let whole: String
         private let flags: Int32
 
         init(_ text: String, isPattern: Bool) {
             guard text.utf8.contains(where: ShellWord.Unknown.contains) else {
                 // In a pattern "*" does not stand for the "." at the start.
-                (self.text, self.isPattern, isUnknown, flags) = (text, isPattern, false, FNM_NOESCAPE | FNM_PERIOD)
+                (self.text, whole, self.isPattern, isUnknown, flags) = (text, text, isPattern, false, FNM_NOESCAPE | FNM_PERIOD)
                 return
             }
             var bytes = Array(text.utf8)
             isUnknown = bytes.allSatisfy { ShellWord.Unknown.contains($0) || $0 == "*" || $0 == "?" }
+            func filled(_ bytes: [UInt8]) -> String {
+                String(decoding: bytes.map { ShellWord.Unknown.contains($0) ? UInt8(ascii: "*") : $0 }, as: UTF8.self)
+            }
+            whole = filled(bytes)
             // The same goes for "$name.json", which could be ".mcp.json". But without a name it is ".json".
             let rest = bytes.drop(while: ShellWord.Unknown.contains)
             if rest.first.map({ $0 == "." }) ?? false { bytes = Array(rest) }
             self.isPattern = isPattern || bytes.contains(where: ShellWord.Unknown.contains)
-            self.text = String(decoding: bytes.map { ShellWord.Unknown.contains($0) ? UInt8(ascii: "*") : $0 }, as: UTF8.self)
+            self.text = filled(bytes)
             flags = FNM_NOESCAPE
         }
 
@@ -196,6 +202,9 @@ enum SpecialFiles {
             if isUnknown { return false }
             return isPattern ? fnmatch(text, name, flags) == 0 : text == name
         }
+
+        /// In a folder like ".claude" it is worth saying that it could be this one.
+        func couldBe(_ name: String) -> Bool { isUnknown || matches(name) || flags & FNM_PERIOD == 0 && fnmatch(whole, name, flags) == 0 }
     }
 
     private static func isSpecial(_ parts: [Part]) -> Bool {
@@ -204,10 +213,10 @@ enum SpecialFiles {
         if first.matches("etc") || first.text == ".vol" || parts.count > 1 && first.matches("private") && parts[1].matches("etc") { return true }
         if parts.count > 1 {
             let parent = parts[parts.count - 2]
-            if files.contains(where: { parent.matches($0[0]) && (name.matches($0[1]) || name.isUnknown) }) { return true }
+            if files.contains(where: { parent.matches($0[0]) && name.couldBe($0[1]) }) { return true }
             if parent.matches(".claude") {
                 if name.text.hasPrefix("settings"), name.text.hasSuffix(".json") { return true }
-                if name.isUnknown || name.matches("settings.json") || name.matches("settings.local.json") { return true }
+                if name.couldBe("settings.json") || name.couldBe("settings.local.json") { return true }
             }
         }
         return folders.contains { folder in
@@ -272,6 +281,9 @@ private struct DangerSearch {
     }
 
     private mutating func look(at command: ShellCommand, level: Int) {
+        // "A=b program" sets it for that program only.
+        let new = command.words.isEmpty ? [] : command.assignments.map(\.name).filter { variables[$0] == nil }
+        defer { new.forEach { learn($0, nil) } }
         for (name, value) in command.assignments { set(name, to: value, level: level) }
         if let (name, values) = command.loop {
             for value in values {
@@ -285,11 +297,16 @@ private struct DangerSearch {
         for choice in choices(for: command.words + command.targets) where !isExhausted {
             steps += 1
             isUnsure = outer || choice == nil
-            var words: [ShellWord] = [], targets: [ShellWord] = []
-            for word in command.words { words += resolve(word, choice: choice) }
+            var words: [[ShellWord]] = [], targets: [ShellWord] = []
+            for word in command.words { words.append(resolve(word, choice: choice)) }
             for word in command.targets { targets += resolve(word, choice: choice) }
-            run(words, input: command.input, level: level)
+            run(words.flatMap(\.self), input: command.input, level: level)
             targets.forEach { write(to: $0) }
+            // "$A rm": whether A was really set is not known, and without it this is "rm".
+            for (index, word) in command.words.enumerated() {
+                guard !isExhausted, word.firstQuoted == nil, word.isUnknown, word.variables.allSatisfy({ $0.name != nil }) else { break }
+                run(words[(index + 1)...].flatMap(\.self), input: command.input, level: level)
+            }
         }
         isUnsure = outer
     }
@@ -493,7 +510,7 @@ private struct DangerSearch {
         case "apply_patch":
             var texts = arguments.map(\.text)
             if case .text(let text) = input { texts.append(text.text) }
-            if texts.flatMap(Danger.files(ofPatch:)).contains(where: { SpecialFiles.contain($0, from: folders) }) { add(.specialFile, program) }
+            for file in texts.flatMap(Danger.files(ofPatch:)) where contain(file, isPattern: false) { add(.specialFile, program) }
         default:
             if let language = Language(name) { return code(language, program, arguments, input: input) }
         }
@@ -513,11 +530,16 @@ private struct DangerSearch {
         let (rest, values, assignments) = helper.skip(in: arguments)
         // Should an option not be known here, what looks like its value is the program.
         for index in values where Self.name(of: arguments[index]) != nil { run(arguments[index...], level: level) }
-        if name == "parallel" { return parallel(rest, by: program, input: input, level: level) }
+        let options = Array(arguments.dropLast(rest.count))
+        if name == "parallel" {
+            let marks = marks(in: options, by: program) + [Array("{}".utf8)]
+            return parallel(rest, marks: marks, by: program, input: input, level: level)
+        }
         if helper.takesText { return rest.isEmpty ? read(input, by: program, level: level) : look(atText: rest, by: program, level: level) }
 
+        let new = assignments.map(\.name).filter { variables[$0] == nil }
+        defer { new.forEach { learn($0, nil) } }
         for (name, value) in assignments { set(name, to: value, level: level) }
-        let options = Array(arguments.dropLast(rest.count))
         switch name {
         case "env", "genv":
             Self.values(of: "C", long: "chdir", in: options).forEach { change(to: $0) }
@@ -525,7 +547,7 @@ private struct DangerSearch {
                 guard let text = Self.values(of: "S", long: "split-string", in: Array(arguments[index...].prefix(2))).first else { continue }
                 // Everything behind it belongs to the program in it, even "A=b".
                 let isNext = index + 1 < arguments.count && text.range == arguments[index + 1].range
-                return split(text, before: Array(arguments.dropFirst(index + (isNext ? 2 : 1))), by: program, level: level + 1)
+                return split(text, before: Array(arguments.dropFirst(index + (isNext ? 2 : 1))), by: program, input: input, level: level + 1)
             }
             run(rest, input: input, level: level)
         case "xargs", "gxargs":
@@ -536,28 +558,40 @@ private struct DangerSearch {
     }
 
     /// "env -S 'program option' argument".
-    private mutating func split(_ text: ShellWord, before rest: [ShellWord], by program: ShellWord, level: Int) {
+    private mutating func split(
+        _ text: ShellWord, before rest: [ShellWord], by program: ShellWord, input: ShellCommand.Input, level: Int
+    ) {
         var parser = ShellParser(text.bytes, places: text.places, level: level)
         parser.parse()
         guard parser.isUnderstood, parser.commands.count == 1, let command = parser.commands.first else {
             add(.unknownProgram, program, text)
             look(at: text.bytes, places: text.places, level: level)
-            return run(rest[...], level: level)
+            return run(rest, input: input, level: level)
         }
         command.words = [program] + command.words + rest
+        command.input = input
         look(at: command, level: level)
     }
 
     /// What "xargs" reads and puts behind its command, or in place of a sign. It can be anything.
     private mutating func withItems(_ rest: [ShellWord], options: [ShellWord], by program: ShellWord) -> [ShellWord] {
+        let marks = marks(in: options, by: program), items = Self.items(for: program)
+        return marks.isEmpty ? rest + [items] : rest.map { Self.replace(marks, in: $0, with: items) ?? $0 }
+    }
+
+    /// The signs that "xargs" and "parallel" put something else in place of.
+    private mutating func marks(in options: [ShellWord], by program: ShellWord) -> [[UInt8]] {
         var marks = (Self.values(of: "I", long: "replace", in: options) + Self.values(of: "J", in: options))
         if let mark = marks.first(where: { !$0.isKnown }) { add(.unknownProgram, program, mark) }
         marks += options.filter { $0.text.hasPrefix("-i") && $0.bytes.count > 2 }.map { $0.dropping(2) }
         var signs = marks.map(\.bytes)
         if options.contains(where: { $0.text == "-i" || $0.text == "--replace" }) { signs.append(Array("{}".utf8)) }
-        let items = Self.items(for: program)
-        guard !signs.isEmpty else { return rest + [items] }
-        return rest.map { word in signs.reduce(word) { $0.replacing($1, with: items) ?? $0 } }
+        return signs
+    }
+
+    /// - Returns: `nil` when there is nothing to replace.
+    private static func replace(_ marks: [[UInt8]], in word: ShellWord, with other: ShellWord) -> ShellWord? {
+        marks.reduce(nil) { ($0 ?? word).replacing($1, with: other) ?? $0 }
     }
 
     private static func items(for program: ShellWord) -> ShellWord {
@@ -568,14 +602,16 @@ private struct DangerSearch {
     }
 
     /// "parallel command ::: item item", or with items that are read.
-    private mutating func parallel(_ rest: [ShellWord], by program: ShellWord, input: ShellCommand.Input, level: Int) {
+    private mutating func parallel(
+        _ rest: [ShellWord], marks: [[UInt8]], by program: ShellWord, input: ShellCommand.Input, level: Int
+    ) {
         let end = rest.firstIndex { $0.text.hasPrefix(":::") } ?? rest.count
         let command = Array(rest[..<end])
         if command.isEmpty, end == rest.count { return read(input, by: program, level: level) }
         var items = rest[end...].filter { !$0.text.hasPrefix(":::") }
         if end == rest.count || rest[end...].contains(where: { $0.text.hasPrefix("::::") }) { items.append(Self.items(for: program)) }
         for item in items where !isExhausted {
-            let replaced = command.map { $0.replacing(Array("{}".utf8), with: item) }
+            let replaced = command.map { Self.replace(marks, in: $0, with: item) }
             let isReplaced = replaced.contains { $0 != nil }
             let words = isReplaced ? zip(command, replaced).map { $1 ?? $0 } : command + [item]
             run(words[...], level: level)
@@ -592,7 +628,8 @@ private struct DangerSearch {
         // To zsh "=rm" is the path of rm.
         if name.first == "=" { name = name.dropFirst() }
         if name.contains(where: ShellWord.Unknown.contains) { return nil }
-        if word.hasPattern, name.count > 1, name.contains(where: { $0 == "*" || $0 == "?" || $0 == "[" }) { return nil }
+        let isTest = name.count == 1 && name.first.map { $0 == "[" } ?? false
+        if word.hasPattern, !isTest, name.contains(where: { $0 == "*" || $0 == "?" || $0 == "[" }) { return nil }
         return SpecialFiles.fold(String(decoding: name, as: UTF8.self)[...])
     }
 
@@ -639,7 +676,10 @@ private struct DangerSearch {
         switch verb.text {
         case _ where !verb.isKnown || verb.hasPattern:
             add(.unknownProgram, program, verb)
-        case "clone":
+        case "init", "clone":
+            // It can bring hooks along.
+            let folders = Self.values(of: nil, long: "template", isShort: true, in: Array(options))
+            for word in folders where !["", "/dev/null"].contains(word.text) { add(.runsUnseen, program, word) }
             for word in Self.values(of: "c", long: "config", isShort: true, in: Array(options)) { gitSetting(word, by: program, level: level) }
         case "submodule":
             if let index = options.firstIndex(where: { $0.text == "foreach" }) {
@@ -678,7 +718,8 @@ private struct DangerSearch {
         if key.utf8.contains(where: ShellWord.Unknown.contains) {
             add(.unknownProgram, program, word)
         } else if isScript {
-            if !["", "/dev/null", "never"].contains(value.text) { add(.runsUnseen, program, word) }
+            let harmless = key.hasPrefix("protocol.") ? ["never"] : ["", "/dev/null"]
+            if !harmless.contains(value.text) { add(.runsUnseen, program, word) }
         } else if key.hasPrefix("alias."), !isShell {
             let place = value.places.first ?? word.range.lowerBound
             look(at: Array("git ".utf8) + value.bytes, places: [place, place, place, place] + value.places, level: level + 1)
@@ -818,18 +859,20 @@ private struct DangerSearch {
         if text.contains("write") || ["'w", "\"w", "'a'", "\"a\""].contains(where: text.contains) { judgeNames(in: code) }
     }
 
-    private mutating func judgeNames(in code: ShellWord) { searchNames(in: code.bytes, places: code.places) }
+    /// In code that writes: every name could be the file.
+    private mutating func judgeNames(in code: ShellWord) { searchNames(in: code.bytes, places: code.places, isWritten: true) }
 
     /// Looks for names of special files, whatever happens to them.
-    private mutating func searchNames(in bytes: [UInt8], places: [Int]?) {
+    private mutating func searchNames(in bytes: [UInt8], places: [Int]?, isWritten: Bool = false) {
         var count = 0
         let names = bytes.split { "\"'`()[]{}, \n\t;<>|&=".utf8.contains($0) }
-        for name in names where name.contains(where: { $0 == "." || $0 == "/" }) {
+        for name in names where isWritten || name.contains(where: { $0 == "." || $0 == "/" }) {
             count += 1
             let range = Self.range(name.startIndex..<name.endIndex, in: places)
             guard count <= 5000 else { return add(.unknownProgram, [range]) }
             let text = String(decoding: name, as: UTF8.self)
-            if SpecialFiles.contain(text, from: Array(folders.prefix(4))) { add(.specialFile, [range]) }
+            let isSpecial = isWritten ? contain(text, isPattern: false) : SpecialFiles.contain(text, from: Array(folders.prefix(4)))
+            if isSpecial { add(.specialFile, [range]) }
         }
     }
 
@@ -929,7 +972,12 @@ private struct DangerSearch {
                 files.forEach { write(to: $0) }
             }
             var scripts = Self.values(of: "e", long: "expression", in: arguments)
-            if scripts.isEmpty, let script = files.first(where: { !$0.bytes.isEmpty }) { scripts = [script] }
+            if scripts.isEmpty, let index = arguments.firstIndex(where: { $0.bytes.first != "-" }) {
+                scripts.append(arguments[index])
+                // "-i .bak" and "-l 5": the first one may only be the value of an option.
+                let mayBeValue = index > 0 && "iIl".contains(arguments[index - 1].text.last ?? " ")
+                if mayBeValue { scripts += files.dropFirst().prefix(1) }
+            }
             scripts.forEach { sed($0) }
         case "curl", "sort", "gsort":
             Self.values(of: "o", long: "output", in: arguments).forEach { write(to: $0) }
@@ -955,6 +1003,8 @@ private struct DangerSearch {
 }
 
 private extension ShellWord {
+    /// Nothing of it is known.
+    var isUnknown: Bool { !bytes.isEmpty && bytes.allSatisfy(Unknown.contains) }
     /// "-" and its longer names.
     var isInput: Bool { ["-", "/dev/stdin", "/dev/fd/0"].contains(text) }
 }
@@ -968,8 +1018,6 @@ private struct Helper {
     var others = 0
     /// Puts its words together and gives them to a shell.
     var takesText = false
-    /// The program can read what comes through a pipe.
-    var passesInput = true
 
     static let all: [String: Helper] = {
         var all: [String: Helper] = [
@@ -992,8 +1040,7 @@ private struct Helper {
             "doas": .init(short: "Cau", long: []),
             "su": .init(short: "", long: [], takesText: true),
             "xargs": .init(
-                short: "IJELnPRSsda", long: ["arg-file", "delimiter", "max-lines", "max-args", "max-procs", "max-chars", "process-slot-var"],
-                passesInput: false
+                short: "IJELnPRSsda", long: ["arg-file", "delimiter", "max-lines", "max-args", "max-procs", "max-chars", "process-slot-var"]
             ),
             "watch": .init(short: "n", long: ["interval"], takesText: true),
             "parallel": .init(short: "jIknNLsaSC", long: ["jobs", "arg-file", "delay", "timeout", "colsep"], takesText: true),
@@ -1027,8 +1074,10 @@ private struct Helper {
                     values.append(index)
                     index += 1
                 }
-            } else if !takesText, let (name, value, _) = word.textAssignment {
-                assignments.append((name, value))
+            } else if !takesText, let end = word.bytes.firstIndex(of: UInt8(ascii: "=")), end > 0,
+                !word.bytes[..<end].contains(where: ShellWord.Unknown.contains) {
+                // "env" takes any name, also one that no shell would.
+                if let (name, value, _) = word.textAssignment { assignments.append((name, value)) }
             } else if text != "-" {
                 index -= 1
                 break

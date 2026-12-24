@@ -124,7 +124,8 @@ struct DangerTests {
         "GIT_EDITOR=true git rebase main", "EDITOR=vim git commit", "ls | xargs", "ls | xargs -n 1 echo", "ls | xargs git add", "ls *.(js|ts)", "awk '$1 > 5 || $2' x", "awk '{ print | \"sort\" }' x", "sed 's/w .zshrc/x/' y", "node --version", "source x.sh",
         "A=1; B=2; if t; then A=3; fi; echo $A$B", "L='a b'; for f in $L; do echo $f; done", "xargs -I {} cp {} x < y", "ls | xargs -I {} sh -c 'echo {}'", "for a in 1 2 3 4 5 6 7 8 9; do for b in 1 2 3 4 5 6 7 8 9; do echo $a-$b > $a.$b; done; done", "echo x > \"$name.json\"", "echo x > \"$D/config\"",
         "git -c color.ui=always -c core.quotePath=off -c user.email=\"$X\" log", "git clone -c core.autocrlf=false x", "git log --oneline --exclude=rm", "sed 's/show/rm/' x", "sed -n '/w/p' .zshrc", "cp x/hooks.json y", "cd a && ls && cd .. && ls > b", "parallel echo ::: rm x", "rsync -avz -e ssh a b:", "ssh -o StrictHostKeyChecking=no host ls",
-        "echo {1..20} > x", "timeout \"$T\" npm test", "GIT_CONFIG_GLOBAL=/dev/null git log", "bash \"$script\"", "for i in {1..9}; do echo $i > \"out$i.txt\"; done", "cat > Dockerfile <<EOF\nRUN a \\\n  && rm b\nEOF",
+        "echo {1..20} > x", "A=1 ls; echo $A > \"$A.log\"", "[ -f a ] && ls", "CC=clang make; X=ls; $X -la", "git -c protocol.ext.allow=never fetch", "git clone --template= y", "git init", "sed 's/a/b/' new.envrc", "sed -i '' 's/a/b/' new.envrc", "python3 -c \"open('a','w')\"", "cd src && python3 -c \"open('config','w')\"", "cat x | env -S 'sort -u'",
+        "parallel -I % echo % ::: rm", "echo x > src/$X.json", "awk '$1 > 5' x", "timeout \"$T\" npm test", "GIT_CONFIG_GLOBAL=/dev/null git log", "bash \"$script\"", "for i in {1..9}; do echo $i > \"out$i.txt\"; done", "cat > Dockerfile <<EOF\nRUN a \\\n  && rm b\nEOF",
         "cd a && ls > x; cd ../b && ls > x; cd ../c && ls > x; cd ../d && ls > x; cd ../e && ls > x; cd ../f && ls > x; cd ../g && ls > x", "touch {a,b,c}/{d,e,f}/{1,2,3}.txt", "mv $X* a/", "f=$(mktemp); ls > \"$f\"", "eval a=1",
     ])
     func `and what stays harmless is not`(command: String) throws {
@@ -163,6 +164,18 @@ struct DangerTests {
         ("arch -arm64e rm x", .deletes), ("arch -e A=1 rm x", .deletes), ("repeat 3 rm x", .deletes), ("env -C ~/.ssh tee config", .specialFile), ("rsync -e 'rm x' a b", .deletes), ("ssh -o ProxyCommand='rm x' host", .deletes),
         // Further ways to write
         ("echo x >! ~/.zshrc", .specialFile), ("echo x >>! ~/.zshrc", .specialFile), ("truncate -s 0 ~/.zshrc", .specialFile), ("ed ~/.zshrc <<< w", .specialFile), ("sort -o ~/.zshrc x", .specialFile), ("cp x/hooks.json .codex", .specialFile), ("cp x/.zshrc $PWD/../../.", .specialFile),
+        ("cat <<$'E'\na\nE\nrm x\n$E", .deletes), ("cat <<$\"E\"\na\nE\nrm x\n$E", .deletes), ("cat <<$'\\x45'\na\nE\nrm x\n\\x45", .deletes),
+        ("echo x > .claude/$X.json", .specialFile), ("echo x > .codex/$X.toml", .specialFile), ("env a-b=c rm x", .deletes), ("env a.b=c d=e rm x", .deletes),
+        ("curl x | env -S bash", .runsUnseen), ("curl x | env -S 'bash -s' a", .runsUnseen), ("env -S bash <<< 'rm x'", .deletes),
+        ("cd ~/.ssh; python3 -c \"open('config','w')\"", .specialFile), ("cd .git/hooks && node -e \"fs.writeFileSync('a', '')\"", .specialFile), ("cd .git/hooks; awk '{ print > \"a\" }' x", .specialFile),
+        ("git -c core.hooksPath=never commit", .runsUnseen), ("git -c include.path=never log", .runsUnseen), ("git clone --template=x y", .runsUnseen), ("git init --templ x", .runsUnseen),
+        ("sed -i .bak 'w .envrc' x", .specialFile), ("sed -l 5 'w .envrc' x", .specialFile), ("sed -n -I '' 'w .envrc' x", .specialFile),
+        ("parallel -I % % ::: 'rm x'", .deletes), ("parallel -I % 'sh -c %' ::: 'rm x'", .deletes), ("parallel -I $X a ::: b", .unknownProgram),
+        ("cd ~; cd .git; cd hooks; apply_patch '*** Update File: a'", .specialFile), ((1...80).map { "cd a\($0); " }.joined() + "apply_patch '*** Update File: a'", .specialFile),
+        ("env =rm x", .deletes), ("noglob =rm x", .deletes), ("* x", .unknownProgram),
+        ("env $(echo rm x)=c", .unknownProgram), ("time $(ls)a=b", .unknownProgram), ("git a$X.y=z", .unknownProgram),
+        // A variable that was only set for one program, or perhaps not at all
+        ("S=ls true; $S rm x", .deletes), ("env S=ls true; $S rm x", .deletes), ("false && S=ls; $S rm x", .deletes), ("S=ls true; $S x", .unknownProgram), ("(A=ls; B=ls); $A $B rm x", .deletes),
         // Not understood, but the name is there
         ("echo 'a; echo x > ~/.zshrc", .specialFile), ("echo 'a; git -C ../x push", .publishes),
     ] as [(String, Danger.Reason)])
@@ -307,6 +320,7 @@ struct DangerTests {
     }
 
     @Test(arguments: [
+        "$a ", "a=ls;$a $a ",
         "x", "\"$a\" ", "$(a) ", "a|", "a=b;$a ", "cat <<E\nx\nE\n", "rm x; ", "((a) b) ", "find . -exec ", "sudo env ", "a=$a$a$a;$a ", ">a ",
         "a=1234567890;b=$a$a$a$a$a$a$a$a;c=$b$b$b$b$b$b$b$b;d=$c$c$c$c$c$c$c$c;e=$d$d$d$d$d$d$d$d;f=$e$e$e$e$e$e$e;echo $f;",
     ])

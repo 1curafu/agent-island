@@ -500,7 +500,11 @@ struct ShellParser {
             command.input = .text(word)
         case "<<":
             command.input = .file
-            documents.append((command, withoutQuotes(wordStart..<index), isIndented, word.firstQuoted != nil))
+            let written = bytes[wordStart..<index]
+            // Shells do not agree where "<<$'E'" ends.
+            let isOdd = zip(written, written.dropFirst()).contains { $0 == "$" && ($1 == "'" || $1 == "\"") }
+            if isOdd { isUnderstood = false }
+            documents.append((command, isOdd ? word.bytes : withoutQuotes(wordStart..<index), isIndented, word.firstQuoted != nil))
         case "<":
             command.input = word.bytes.contains(ShellWord.Unknown.process) ? .pipe(nil) : .file
         default:
