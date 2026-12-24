@@ -13,10 +13,11 @@ final class Hotkeys: NSObject {
     /// Presses made earlier (in seconds since the Mac started) but delivered late, because the app was busy.
     @ObservationIgnored var ignoresPressesBefore: TimeInterval = 0
     @ObservationIgnored private var wanted: [Shortcut] = []
-    @ObservationIgnored private var registered: [UInt32: (shortcut: Shortcut, code: UInt32, key: EventHotKeyRef)] = [:]
+    @ObservationIgnored private var registered: [UInt32: (shortcut: Shortcut, key: EventHotKeyRef)] = [:]
     @ObservationIgnored private var count: UInt32 = 0
-    @ObservationIgnored private var chords: [Shortcut: Chord] = [:]
-    @ObservationIgnored private var waiting: Task<Void, Never>?
+    /// Reported as pressed and not yet as let go.
+    @ObservationIgnored private var down: Set<UInt32> = []
+    @ObservationIgnored private var isRenewalDue = false
     @ObservationIgnored private let onPress: (Shortcut) -> Void
     @ObservationIgnored private let onRelease: (Shortcut) -> Void
 
@@ -53,34 +54,18 @@ final class Hotkeys: NSObject {
             == [.maskControl, .maskAlternate]
     }
 
-    /// The whole shortcut is held right now, whatever has been reported.
+    /// The whole shortcut is held right now. The letter is known only from the reports: asked whether a key other than ⌃⌥⇧⌘ is
+    /// down, the system tells an app in the background "no", always.
     func isHeld(_ shortcut: Shortcut) -> Bool {
-        Self.areModifiersDown && registered.values.contains { $0.shortcut == shortcut && Self.isDown($0.code) }
-    }
-
-    private static func isDown(_ code: UInt32) -> Bool { CGEventSource.keyState(.combinedSessionState, key: CGKeyCode(code)) }
-
-    /// To be called every 30 ms or so while a request is open: finds presses that are no hot key to the system.
-    func look() {
-        let areModifiersDown = Self.areModifiersDown, now = ContinuousClock.now
-        for (shortcut, code, _) in registered.values
-        where chords[shortcut, default: Chord()].look(isKeyDown: Self.isDown(code), areModifiersDown: areModifiersDown, at: now) {
-            onPress(shortcut)
-        }
+        Self.areModifiersDown && down.contains { registered[$0]?.shortcut == shortcut }
     }
 
     /// The letters can be on other keys now.
     @objc private func renew() {
-        waiting?.cancel()
         // A key that is down stays until it is let go: its repeats would all go to the app in front, and nobody would hear
         // when it is let go.
-        guard !registered.values.contains(where: { Self.isDown($0.code) }) else {
-            waiting = Task {
-                try? await Task.sleep(for: .milliseconds(20))
-                if !Task.isCancelled { renew() }
-            }
-            return
-        }
+        isRenewalDue = !down.isEmpty
+        guard !isRenewalDue else { return }
         registered.values.forEach { UnregisterEventHotKey($0.key) }
         registered = [:]
         for shortcut in wanted {
@@ -92,7 +77,7 @@ final class Hotkeys: NSObject {
                 code, UInt32(controlKey | optionKey), EventHotKeyID(signature: Self.signature, id: count), GetEventDispatcherTarget(),
                 OptionBits(kEventHotKeyExclusive), &key
             )
-            if status == noErr, let key { registered[count] = (shortcut, code, key) }
+            if status == noErr, let key { registered[count] = (shortcut, key) }
         }
         let active = Set(registered.values.map(\.shortcut))
         if active != self.active { self.active = active }
@@ -107,9 +92,12 @@ final class Hotkeys: NSObject {
             return OSStatus(eventNotHandledErr)
         }
         if GetEventKind(event) == UInt32(kEventHotKeyReleased) {
+            down.remove(id.id)
             onRelease(shortcut)
-        } else if chords[shortcut, default: Chord()].press(at: .now), GetEventTime(event) >= ignoresPressesBefore {
-            onPress(shortcut)
+            if isRenewalDue { renew() }
+        } else {
+            down.insert(id.id)
+            if GetEventTime(event) >= ignoresPressesBefore { onPress(shortcut) }
         }
         return noErr
     }

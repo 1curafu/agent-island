@@ -382,7 +382,7 @@ Each is looked at first in its task, before anything is built on it. None of the
 | Assumption | Seen so far | If it is wrong |
 |---|---|---|
 | The transcript names a started command within a second (1) | CLI: yes, timed once. Claude Desktop: the line is there, not timed | Milestone 1's behaviour: the request leaves when the command ends |
-| ⌃⌥ can be read without a permission, and letting go of ⌃ or ⌥ first ends a hold (5) | Yes, with real keys; the letter's key can be read too | Keys always shown on the buttons; no hold by key, only by mouse |
+| ⌃⌥ can be read without a permission, and letting go of ⌃ or ⌥ first ends a hold (5) | Yes, with real keys. The letter's key cannot: an app in the background is told that it is up | Keys always shown on the buttons; no hold by key, only by mouse |
 | The bridge may read a project in Documents without a question from macOS (7) | Not tried | No line numbers |
 | The system says itself that the screen saver runs (9) | Not tried | A report counts for 10 s |
 | A full-screen film, show or call keeps the display awake under its own name (10) | Only for other programs | Quiet mode by the switch alone |
