@@ -13,6 +13,8 @@ public struct PermissionRequest: Sendable, Equatable, Identifiable {
     public let note: String
     /// Set when this has to be held to be allowed.
     public let danger: Danger?
+    /// What "Don't ask again" would tell the agent, if it can be offered.
+    public let lastingRule: LastingRule?
     /// Where the agent runs, to find the app to answer in.
     public let origin: Origin
     /// Where Claude Code writes down that this call has started. Only the main agent's calls are found there.
@@ -47,6 +49,7 @@ public struct PermissionRequest: Sendable, Equatable, Identifiable {
         case .unreadable: Danger(unreadable: shown)
         case .other: nil
         }
+        lastingRule = LastingRule.offered(agent: message.agent, payload: message.payload, danger: danger)
         origin = message.origin
         self.call = call
         turn = Turn(message)

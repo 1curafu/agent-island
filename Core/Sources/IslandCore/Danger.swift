@@ -78,6 +78,58 @@ extension Danger {
         excerpt = headline.shortened(keepingEnd: false)
     }
 
+    static func isFound(in command: String, folder: String?) -> Bool {
+        Danger(command: command, in: folder, headline: command) { $0 } != nil
+    }
+
+    /// Whether a command that starts like this could be a dangerous one, or start any program. What is not known counts as that.
+    static func couldFollow(prefix: String) -> Bool {
+        let words = prefix.split(separator: " ", omittingEmptySubsequences: false)
+        // One word stands for all a program can do. An option in front of the subcommand hides which one it is, and one at the
+        // end takes what follows for itself.
+        guard words.count > 1, words.allSatisfy({ !$0.isEmpty && $0.utf8.allSatisfy(isPlain) }), !words[0].contains("="),
+              !words[1].hasPrefix("-"), words.last?.hasPrefix("-") == false else { return true }
+
+        let program = SpecialFiles.fold(words[0].split(separator: "/").last ?? "")
+        if Helper.all[program] != nil { return true }
+        // "pip3.13" is "pip".
+        if let verbs = launchers[program] ?? launchers[String(program.prefix { !$0.isNumber })] {
+            let rest = words.dropFirst(["compose", "container"].contains(words[1]) ? 2 : 1)
+            guard !verbs.isEmpty, let verb = rest.first, !verb.hasPrefix("-"), !verbs.contains(String(verb)) else { return true }
+        }
+        return ([""] + tails).contains { isFound(in: "\(prefix) \($0)", folder: nil) }
+    }
+
+    private static func isPlain(_ byte: UInt8) -> Bool { byte.isNamePart || "./:@%+=,-".utf8.contains(byte) }
+
+    /// Programs that start any other one, or fetch one and start it: always, or after one of these words.
+    private static let launchers: [String: Set<String>] = [
+        "npx": [], "pnpx": [], "bunx": [], "uvx": [], "pipx": ["run", "install"],
+        "npm": ["exec", "x", "install", "i", "add"], "pnpm": ["exec", "dlx", "install", "i", "add"], "yarn": ["exec", "dlx", "install", "add"],
+        "bun": ["x", "exec", "install", "i", "add"], "uv": ["run", "tool", "pip", "add"], "pip": ["install"], "poetry": ["run", "add"],
+        "pipenv": ["run", "install"], "pdm": ["run", "add"], "rye": ["run", "add"], "hatch": ["run"], "conda": ["run", "install"],
+        "mamba": ["run", "install"], "brew": ["install", "reinstall", "tap"], "cargo": ["install", "run"], "gem": ["install"],
+        "bundle": ["exec", "add"], "go": ["run", "install", "get"], "swift": ["run"], "deno": ["run", "x", "serve", "install"],
+        "gh": ["alias", "extension"], "rbenv": ["exec"], "pyenv": ["exec"], "nvm": ["exec", "run"], "fnm": ["exec"], "volta": ["run"],
+        "mise": ["exec", "x"], "asdf": ["exec"], "devbox": ["run"], "direnv": ["exec"], "nix": ["run", "shell", "develop"], "nix-shell": [],
+        "docker": ["run", "exec"], "podman": ["run", "exec"], "kubectl": ["run", "exec", "debug"], "op": ["run"], "doppler": ["run"],
+        "dotenv": [], "cross-env": [], "concurrently": [], "nodemon": [], "entr": [], "watchexec": [], "flock": [], "tmux": [], "screen": [],
+        "expect": [], "osascript": [], "open": [], "at": [], "crontab": [], "launchctl": [], "gdb": [], "lldb": [], "chroot": [], "strace": [],
+        "dtruss": [], "source": [], ".": [], "function": [],
+        // Through an option.
+        "make": [], "gmake": [], "tar": [], "bsdtar": [], "gtar": [], "zip": [], "sqlite": [], "man": [], "less": [], "more": [], "vi": [],
+        "vim": [], "nvim": [], "ex": [], "view": [], "emacs": [], "nano": [], "psql": [], "mysql": [], "ftp": [], "sftp": [],
+    ]
+
+    /// Ends that make a command dangerous, one for each way it is recognized above.
+    private static let tails = [
+        "rm x", "'rm x'", "'; rm x'", "-c 'rm x'", "-e 'rm x'", "-x 'rm x'", "-x rm", "-exec rm x ;", "-delete", "--exec 'rm x'",
+        "--upload-pack 'rm x'", "-u 'rm x'", "-O 'rm x'", "-S 'rm x'", "-oProxyCommand='rm x'", "run rm x", "foreach 'rm x'",
+        "push", "--hard", "clean", "x y", "a='rm x'", "'system(\"rm x\")'", "eraseDisk x", "$x",
+        "~/.zshrc", "-i ~/.zshrc", "-o ~/.zshrc", "--output=~/.zshrc", "-O ~/.zshrc", "-e 'w ~/.zshrc'", "'print > \"~/.zshrc\"'",
+        "-c core.hookspath=x", "--template x", "<<< 'rm x'",
+    ]
+
     /// The files a patch in the format of Codex changes.
     static func files(ofPatch patch: String) -> [String] {
         patch.split(whereSeparator: \.isNewline).compactMap { line in
@@ -666,6 +718,12 @@ private struct DangerSearch {
         "push": (nil, ["receive-pack", "exec"]),
     ]
 
+    /// Commands of git that write to the file after "--output", and after which letter.
+    private static let gitWriters: [String: Character?] = [
+        "diff": nil, "log": nil, "show": nil, "stash": nil, "reflog": nil, "whatchanged": nil, "range-diff": nil, "diff-tree": nil,
+        "diff-index": nil, "diff-files": nil, "archive": "o", "format-patch": "o",
+    ]
+
     private mutating func git(_ program: ShellWord, _ arguments: [ShellWord], level: Int) {
         let ownOptions = Helper(short: "Cc", long: ["git-dir", "work-tree", "namespace", "super-prefix", "config-env", "attr-source"])
         let rest = ownOptions.skip(in: arguments).rest
@@ -679,6 +737,9 @@ private struct DangerSearch {
             for text in long.flatMap({ Self.values(of: letter, long: $0, isShort: true, in: Array(options)) }) {
                 look(atText: [text], by: program, level: level)
             }
+        }
+        if let letter = Self.gitWriters[verb.text] {
+            Self.values(of: letter, long: "output", isShort: true, in: Array(options)).forEach { write(to: $0) }
         }
         switch verb.text {
         case _ where !verb.isKnown || verb.hasPattern:

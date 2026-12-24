@@ -22,6 +22,13 @@ struct RequestView: View {
                     .arriving(hasArrived, after: 0.06)
                 explanation
                     .arriving(hasArrived, after: 0.09)
+                if let rule = request.lastingRule {
+                    LastingRuleToggle(rule: rule, isKeyShown: shown(.always) != nil, isOn: Binding { isForGood } set: { model.ticked = $0 ? item.id : nil })
+                        .padding(.top, 4)
+                        // Like the buttons: a click meant for another window must not tick it.
+                        .allowsHitTesting(model.isArmed)
+                        .arriving(hasArrived, after: 0.12)
+                }
             }
             .frame(minHeight: 42, alignment: .top)
             .padding(.top, 14)
@@ -134,7 +141,7 @@ struct RequestView: View {
                 }
                     .frame(width: holdWidth)
             } else {
-                Button { _ = model.answer(item.id, .allow) } label: { KeyLabel(text: "Allow", key: shown(.allow)) }
+                Button { _ = model.answer(item.id, .allow) } label: { KeyLabel(text: isForGood ? "Always allow" : "Allow", key: shown(.allow)) }
                     .buttonStyle(PanelButtonStyle(fill: .white, text: .black, corner: .trailing))
             }
         }
@@ -144,6 +151,8 @@ struct RequestView: View {
         // accident, it would pull another app to the front while you type.
         .allowsHitTesting(model.isArmed)
     }
+
+    private var isForGood: Bool { model.ticked == item.id }
 
     private func shown(_ key: Shortcut) -> Shortcut? { model.showsKeys && model.keys.contains(key) ? key : nil }
 

@@ -12,6 +12,8 @@ struct KeyLabel: View {
     var body: some View {
         HStack(spacing: 0) {
             Text(text)
+                .contentTransition(.opacity)
+                .animation(.easeOut(duration: 0.16), value: text)
             if let key {
                 Text(key.title)
                     .font(.system(size: 13, weight: .medium))

@@ -17,7 +17,7 @@ public enum BridgeRunner {
 
         guard let json = try? readToEnd(input, deadline: start + min(options.deadline, .seconds(5))),
               let event = try? HookEvent(agent: agent, json: json) else {
-            return HookReply.output(agent: agent, isPermissionRequest: true, decision: .deferToAgent)
+            return HookReply.failSafe(for: agent)
         }
 
         let message = BridgeMessage(
@@ -29,7 +29,7 @@ public enum BridgeRunner {
             return nil
         }
         let decision = try? ask(message, options: options, deadline: start + options.deadline, output: output)
-        return HookReply.output(agent: agent, isPermissionRequest: true, decision: decision ?? .deferToAgent)
+        return HookReply.output(for: event, decision: decision ?? .deferToAgent)
     }
 
     /// The app has two seconds to take the request and until the deadline to answer it.

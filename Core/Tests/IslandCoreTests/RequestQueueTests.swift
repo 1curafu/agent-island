@@ -492,6 +492,64 @@ struct RequestQueueTests {
         #expect(answers.all.isEmpty)
     }
 
+    // MARK: "Don't ask again"
+
+    /// "touch x", for which the suggestion with the number 1 can be offered.
+    @discardableResult
+    private func addWithRule() throws -> UUID {
+        let id = UUID()
+        let event = try HookEvent(agent: .claude, json: Data(Sample.withSuggestions().utf8))
+        let message = BridgeMessage(id: UUID(), agent: .claude, event: event.name, needsReply: true, payload: event.payload, origin: Origin())
+        queue.enqueue(PermissionRequest(message: message, connectionID: id)!, reply: answers.record("touch"))
+        show()
+        return id
+    }
+
+    @Test func `"always" waits like a plain "allow"`() throws {
+        let id = try addWithRule()
+        #expect(!queue.answer(id, .allowAlways(rule: 1)), "not in the first half second")
+        clock.advance(.milliseconds(500))
+        queue.isPaused = true
+        #expect(!queue.answer(id, .allowAlways(rule: 1)), "not while the screen is locked")
+        queue.isPaused = false
+        show()
+        #expect(!queue.answer(id, .allowAlways(rule: 1)), "and not right after")
+        clock.advance(.milliseconds(500))
+        #expect(queue.answer(id, .allowAlways(rule: 1)))
+        #expect(answers.all == ["touch: allowAlways(rule: 1)"])
+    }
+
+    @Test func `only the rule that is shown can be meant`() throws {
+        let id = try addWithRule()
+        clock.advance(.milliseconds(500))
+        for rule in [0, 2, -1] { #expect(!queue.answer(id, .allowAlways(rule: rule))) }
+        #expect(answers.all.isEmpty)
+        #expect(queue.answer(id, .allow))
+        let plain = add("ls")
+        clock.advance(.milliseconds(500))
+        #expect(!queue.answer(plain, .allowAlways(rule: 0)))
+    }
+
+    @Test func `never for a dangerous request, however long it is held`() {
+        let id = add("rm x")
+        clock.advance(.milliseconds(500))
+        #expect(queue.startHold(id))
+        for _ in 0..<20 {
+            clock.advance(.milliseconds(100))
+            _ = queue.keepHold()
+        }
+        #expect(!queue.answer(id, .allowAlways(rule: 0)))
+        #expect(answers.all.isEmpty)
+    }
+
+    @Test func `a call allowed for good is known when it starts, too`() throws {
+        let first = try addWithRule(), second = try addWithRule()
+        clock.advance(.milliseconds(500))
+        #expect(queue.answer(first, .allowAlways(rule: 1)))
+        queue.started(started("touch x", id: "1"))
+        #expect(queue.items.map(\.id) == [second], "it was the one allowed here, not the one that still waits")
+    }
+
     @Test func `the other answers need no hold`() {
         let first = addDangerous()
         #expect(queue.answer(first, .deny(message: nil)))

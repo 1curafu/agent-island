@@ -104,6 +104,17 @@ enum Sample {
         return #"{"\#(key)":"Stop","text":"\#(String(repeating: "x", count: padding))"}"#
     }
 
+    /// A command with what Claude Code suggests for it. Only the entry with the number 1 may be offered.
+    static func withSuggestions(_ agent: AgentKind = .claude) -> String {
+        String(request(agent, command: "touch x").dropLast()) + #","permission_suggestions":[\#(wide),\#(rule)]}"#
+    }
+    static let wide = #"{"type":"addRules","rules":[{"toolName":"Bash","ruleContent":"git *"}],"behavior":"allow","destination":"localSettings"}"#
+    static let rule = #"{"type":"addRules","rules":[{"toolName":"Bash","ruleContent":"touch x"}],"behavior":"allow","destination":"localSettings"}"#
+
+    static func reply(_ agent: AgentKind, _ decision: HookDecision) throws -> String? {
+        HookReply.output(for: try HookEvent(agent: agent, json: Data(request(agent).utf8)), decision: decision)
+    }
+
     /// What the agent sees when nothing was decided: it asks in its own window.
     static func failSafe(_ agent: AgentKind) -> String {
         agent == .antigravity ? #"{"decision":"force_ask"}"# : ""

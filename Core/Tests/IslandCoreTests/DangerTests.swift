@@ -230,6 +230,7 @@ struct DangerTests {
         "python3 - <<'E'\nopen('.claude/settings.json', 'w').write(x)\nE", "apply_patch <<'E'\n*** Begin Patch\n*** Update File: .envrc\nE", "cp x '~/Library/Application Support/AgentIsland/a'",
         "echo x > ~/.zshr?", "echo x > ~/.zsh*", "tee ~/.ss[h]/a", "cp x ~/Lib*/LaunchA*/a", "tee .claude/*.json", "echo x > .{envrc,x}", "tee ~/.zsh$X", "echo x > /System/Volumes/Data/private/etc/hosts", "echo x > '/Volumes/Macintosh HD/etc/hosts'",
         "curl -o a -o ~/.zshrc x", "cd ~/.ss? && echo x > a", "echo x > .\u{17F}sh/a", "echo x > ~/.gitcon\u{FB01}g", "echo x > ~/.\u{17F}\u{17F}h/a",
+        "git diff --output=~/.zshrc", "git -C a log -p --output ~/.zshrc", "git show --outp=.envrc", "git archive -o ~/.zshrc HEAD", "git stash show -p --output=.envrc", "git format-patch -o .git/hooks x",
     ])
     func `a command that writes to a special file is held`(command: String) throws {
         #expect(try danger(command)?.reason == .specialFile)
@@ -238,6 +239,7 @@ struct DangerTests {
     @Test(arguments: [
         "cat ~/.ssh/config", "cp ~/.zshrc backup", "grep x < ~/.zshrc", "echo x > notes.md", "echo x > .claude/notes.md", "ls > etc/a", "cp a b/", "sed 's/a/b/' ~/.zshrc", "git config --get a.b", "git config a.b", "git config --list", "python3 -c \"print(open('.claude/settings.json').read())\"",
         "cat .git/config", "echo x > .github/hooks", "cd .git && ls", "echo x > *.json", "echo x > a/*", "mv * a/", "echo x > $f", "echo x > \"$a.log\"",
+        "git diff --output=a.patch", "git log --oneline ~/.zshrc", "git grep -o a ~/.zshrc", "git archive -o a.zip HEAD",
     ])
     func `reading one, or writing another, is not`(command: String) throws {
         #expect(try danger(command) == nil)
