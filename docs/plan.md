@@ -222,7 +222,7 @@ public struct PermissionRequest: Sendable, Equatable, Identifiable {
     public let headline: String    // what is being decided: the command, path or address
     public let body: String?       // longer content below it
     public let note: String        // one line of explanation
-    public let lineCount: Int      // headline and body together
+    static func length(of: [String]) -> Length   // .lines or .characters, for text that scrolls
     public init?(message: BridgeMessage, connectionID: UUID)   // nil: not a yes/no request, the caller defers
 }
 @MainActor @Observable public final class RequestQueue {
@@ -321,3 +321,7 @@ Values (the reasons are in `docs/design.md`):
 - `RequestQueue.settle(by:)`: Claude Code leaves the hook waiting when it is answered in the terminal, so its later events take the request off the panel. The step above that expected no prompt in the terminal was wrong for Claude Code.
 - An edit shows its old and new text, and arguments that change what a command does are listed: nothing an approval covers is hidden.
 - A long command allowed in the terminal stays on the panel until it ends. To solve in milestone 2.
+- Every line is drawn left to right (`String.leftToRight`): Hebrew or Arabic letters would otherwise turn the text around them and a command could read as another one. The price: words in these scripts appear letter by letter from the left, as in many terminals.
+- A gap of more than 80 blanks or 5 line breaks shows as `⟨1500 blank characters⟩`, so that it cannot push the rest out of sight.
+- "N lines" counts only the text that scrolls, and gives way to "N characters" when a line is longer than 120.
+- "Answer in the agent's window" waits for the half second too: hit by accident, it would bring another app to the front.

@@ -44,7 +44,7 @@ struct RequestView: View {
                 .foregroundStyle(.white)
                 .frame(maxWidth: model.geometry.nameWidth, alignment: .leading)
             Spacer(minLength: 0)
-            Text(request.project)
+            Text(request.project.leftToRight)
                 .foregroundStyle(Color.dim)
                 .frame(maxWidth: model.geometry.nameWidth, alignment: .trailing)
         }
@@ -80,12 +80,14 @@ struct RequestView: View {
         CodeText.size(of: request.body ?? "", width: model.geometry.width - 2 * PanelGeometry.padding, upTo: .small)
     }
 
-    /// Says how much there is to read when not all of it is in sight.
+    /// Says how much there is to read where not all of it is in sight.
     private var length: String? {
-        guard headlineSize == .scrolling || bodySize == .scrolling else { return nil }
-        let characters = request.headline.count + (request.body?.count ?? 0)
-        return request.lineCount > 3
-            ? String(localized: "\(request.lineCount) lines") : String(localized: "\(characters) characters")
+        let scrolling = [(request.headline, headlineSize), (request.body ?? "", bodySize)].filter { $0.1 == .scrolling }
+        guard !scrolling.isEmpty else { return nil }
+        return switch PermissionRequest.length(of: scrolling.map(\.0)) {
+        case .lines(let count): String(localized: "\(count) lines")
+        case .characters(let count): String(localized: "\(count) characters")
+        }
     }
 
     private var buttons: some View {
@@ -104,17 +106,16 @@ struct RequestView: View {
             .help(answerElsewhere)
             .accessibilityLabel(answerElsewhere)
 
-            Group {
-                Button("Deny") { _ = model.answer(item.id, .deny(message: nil)) }
-                    .buttonStyle(PanelButtonStyle(fill: .fill, text: .white, corner: nil))
-                Button("Allow") { _ = model.answer(item.id, .allow) }
-                    .buttonStyle(PanelButtonStyle(fill: .white, text: .black, corner: .trailing))
-            }
-            .opacity(model.isArmed ? 1 : 0.4)
-            .animation(.easeOut(duration: 0.15), value: model.isArmed)
-            // A press that began too early must not count when it ends.
-            .allowsHitTesting(model.isArmed)
+            Button("Deny") { _ = model.answer(item.id, .deny(message: nil)) }
+                .buttonStyle(PanelButtonStyle(fill: .fill, text: .white, corner: nil))
+            Button("Allow") { _ = model.answer(item.id, .allow) }
+                .buttonStyle(PanelButtonStyle(fill: .white, text: .black, corner: .trailing))
         }
+        .opacity(model.isArmed ? 1 : 0.4)
+        .animation(.easeOut(duration: 0.15), value: model.isArmed)
+        // A press that began too early must not count when it ends. The first button counts as well: hit by
+        // accident, it would pull another app to the front while you type.
+        .allowsHitTesting(model.isArmed)
     }
 
     private var answerElsewhere: String {
@@ -139,7 +140,7 @@ private struct CodeText: View {
         guard text.utf8.count <= 2000 else { return .scrolling }
         func height(_ font: NSFont) -> CGFloat {
             let size = CGSize(width: width, height: .greatestFiniteMagnitude)
-            return (text as NSString).boundingRect(with: size, options: .usesLineFragmentOrigin, attributes: [.font: font]).height
+            return (drawn(text) as NSString).boundingRect(with: size, options: .usesLineFragmentOrigin, attributes: [.font: font]).height
         }
         if largest == .large, height(large) < lineHeight(large) * 3.5 { return .large }
         return height(small) <= maxHeight ? .small : .scrolling
@@ -168,9 +169,13 @@ private struct CodeText: View {
         }
     }
 
+    /// A line may not end inside "--filter"; the joiner is invisible and only there for the layout.
+    private static func drawn(_ text: String) -> String {
+        text.replacing("-", with: "-\u{2060}").leftToRight
+    }
+
     private func code(_ font: NSFont) -> some View {
-        // A line may not end inside "--filter"; the joiner is invisible and only there for the layout.
-        Text(text.replacing("-", with: "-\u{2060}"))
+        Text(Self.drawn(text))
             .font(Font(font))
             .foregroundStyle(.white)
             .fixedSize(horizontal: false, vertical: true)
