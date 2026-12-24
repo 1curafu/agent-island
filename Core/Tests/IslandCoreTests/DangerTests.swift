@@ -11,11 +11,8 @@ struct DangerTests {
         let call: [String: JSONValue] = agent == .antigravity
             ? ["toolCall": .object(["name": .string(tool), "args": .object(input)])]
             : ["tool_name": .string(tool), "tool_input": .object(input)]
-        let message = BridgeMessage(
-            id: UUID(), agent: agent, event: "PermissionRequest", needsReply: true,
-            payload: .object(call.merging(["cwd": .string(cwd)]) { $1 }), origin: Origin(),
-            files: real.map { [FileFacts(path: "notes.md", realPath: $0, exists: true, line: nil, matches: nil)] }
-        )
+        let facts = real.map { [FileFacts(path: "notes.md", realPath: $0, exists: true, lines: [], matches: nil)] }
+        let message = BridgeMessage(asking: agent, call.merging(["cwd": .string(cwd)]) { $1 }, files: facts)
         return try #require(PermissionRequest(message: message, connectionID: UUID()))
     }
 
@@ -249,7 +246,7 @@ struct DangerTests {
     @Test func `edits of special files are held`() throws {
         for path in [
             "\(home)/.zshrc", "/work/app/.claude/settings.local.json", ".claude/settings.json", "x/../.git/hooks/a", "/work/app/.GIT/Hooks/a", "/etc/hosts", "\(home)/.ssh/config", "/work/app/.mcp.json", "~/.gitconfig",
-            "\(home)/Library/LaunchAgents/a.plist", ".codex/config.toml", ".agents/hooks.json", ".gemini/a/b", ".git/config", "\(home)/Library/Application Support/AgentIsland/bin/island-hook",
+            "\(home)/Library/LaunchAgents/a.plist", "\(home)/Library/LaunchAgents/\u{301}a.plist", ".codex/config.toml", ".agents/hooks.json", ".gemini/a/b", ".git/config", "\(home)/Library/Application Support/AgentIsland/bin/island-hook",
         ] {
             let edit = try request("Edit", ["file_path": .string(path), "old_string": "a", "new_string": "b"])
             #expect(edit.danger?.reason == .specialFile, "\(path)")
@@ -278,6 +275,27 @@ struct DangerTests {
         }
         #expect(try request("Edit", ["file_path": "notes.md", "old_string": "a", "new_string": "b"], leadingTo: "/work/other/notes.md").danger == nil)
         #expect(try #require(try request("Edit", ["file_path": ".envrc", "old_string": "a"], leadingTo: "/etc/x").danger).isOutOfSight == false)
+    }
+
+    /// The bridge had no time, could not follow the path, or has not looked at all.
+    @Test func `a file is held when it is not known where it leads`() throws {
+        func danger(_ tool: String, _ input: [String: JSONValue], _ files: [FileFacts], agent: AgentKind = .claude) throws -> Danger? {
+            let message = BridgeMessage(asking: agent, ["cwd": "/work/app", "tool_name": .string(tool), "tool_input": .object(input)], files: files)
+            return try #require(PermissionRequest(message: message, connectionID: UUID())).danger
+        }
+        func fact(_ path: String, _ real: String?) -> FileFacts { FileFacts(path: path, realPath: real, exists: nil, lines: [], matches: nil) }
+        let edit: [String: JSONValue] = ["file_path": "a.md", "old_string": "a", "new_string": "b"]
+        for files in [[], [fact("a.md", nil)], [fact("b.md", "/work/app/b.md")]] {
+            let danger = try #require(try danger("Edit", edit, files))
+            #expect(danger.reason == .unknownFile && danger.excerpt == "a.md" && !danger.isOutOfSight)
+        }
+        #expect(try danger("Edit", edit, [fact("a.md", "/work/app/a.md")]) == nil)
+
+        let patch: [String: JSONValue] = ["command": "*** Begin Patch\n*** Delete File: a.md\n*** Delete File: b.md \n*** End Patch"]
+        let missing = try #require(try danger("apply_patch", patch, [fact("a.md", "/work/app/a.md")], agent: .codex))
+        #expect(missing.reason == .unknownFile && missing.isOutOfSight)
+        #expect(try danger("apply_patch", patch, [fact("a.md", "/a.md"), fact("b.md", "/b.md"), fact("b.md ", "/work/app/.zshrc")], agent: .codex)?.reason == .specialFile)
+        #expect(try danger("apply_patch", patch, [fact("a.md", "/a.md"), fact("b.md", "/b.md"), fact("b.md ", "/b.md ")], agent: .codex) == nil)
     }
 
     @Test func `one special file among ten in a patch is enough`() throws {

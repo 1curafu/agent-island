@@ -7,7 +7,7 @@ import Foundation
 public struct Danger: Sendable, Equatable {
     /// The worst first.
     public enum Reason: Int, Sendable, CaseIterable {
-        case wipesDisk, deletes, discards, runsUnseen, administrator, publishes, specialFile, rights, unknownProgram
+        case wipesDisk, deletes, discards, runsUnseen, administrator, publishes, specialFile, rights, unknownProgram, unknownFile
     }
 
     public let reason: Reason
@@ -31,6 +31,7 @@ extension Danger.Reason {
         case .wipesDisk: "Can wipe a disk"
         case .runsUnseen: "Runs a script nobody has looked at"
         case .unknownProgram: "Hides which program runs"
+        case .unknownFile: "Could not check where this file leads"
         case .specialFile: "Changes a file that runs by itself or gives agents more rights"
         }
     }
@@ -62,13 +63,20 @@ extension Danger {
         }
     }
 
-    /// - Parameter real: where the files are when links are followed
-    init?(editing files: [String], isPatch: Bool, leadingTo real: [String], in folder: String?, headline: String) {
+    /// A file nobody could follow to where it leads is held like a special one.
+    init?(editing files: [String], isPatch: Bool, facts: [FileFacts], in folder: String?, headline: String) {
         func special(_ files: [String]) -> String? { files.first { SpecialFiles.contain($0, from: [folder]) } }
-        let named = special(files)
-        guard let file = named ?? special(real) else { return nil }
-        reason = .specialFile
-        isOutOfSight = isPatch || named == nil
+        let followed = Set(facts.filter { $0.realPath != nil }.map(\.path))
+        let file: String
+        if let named = special(files) {
+            (reason, file, isOutOfSight) = (.specialFile, named, isPatch)
+        } else if let real = special(facts.compactMap(\.realPath)) {
+            (reason, file, isOutOfSight) = (.specialFile, real, true)
+        } else if let unknown = files.first(where: { !followed.contains($0) }) {
+            (reason, file, isOutOfSight) = (.unknownFile, unknown, isPatch)
+        } else {
+            return nil
+        }
         parts = [headline.startIndex..<headline.endIndex]
         excerpt = file.visibleLine.shortened(keepingEnd: true)
     }
@@ -103,17 +111,6 @@ extension Danger {
     private static let harmlessStarts: [String: Set<String>] = [
         "npm": ["run", "test"], "pnpm": ["run", "test"], "yarn": ["test"], "swift": ["build", "test"], "git": ["add", "commit"],
     ]
-
-    /// The files a patch in the format of Codex changes.
-    static func files(ofPatch patch: String) -> [String] {
-        patch.split(whereSeparator: \.isNewline).compactMap { line in
-            let line = line.drop(while: \.isWhitespace)
-            for mark in ["*** Update File: ", "*** Add File: ", "*** Delete File: ", "*** Move to: "] where line.hasPrefix(mark) {
-                return line.dropFirst(mark.count).trimmingCharacters(in: .whitespaces)
-            }
-            return nil
-        }
-    }
 }
 
 private extension String {
@@ -180,7 +177,8 @@ enum SpecialFiles {
             full = folder + "/" + path
         }
         var parts: [String] = []
-        for part in full.split(separator: "/") where part != "." {
+        // By byte: with an accent after it, "/" is another character to Swift.
+        for part in full.utf8.split(separator: UInt8(ascii: "/")).map(Substring.init) where part != "." {
             if part == ".." { _ = parts.popLast() } else { parts.append(fold(part)) }
         }
         // The same disk under its other names.
@@ -540,7 +538,7 @@ private struct DangerSearch {
         case "apply_patch":
             var texts = arguments.map(\.text)
             if case .text(let text) = input { texts.append(text.text) }
-            for file in texts.flatMap(Danger.files(ofPatch:)) where contain(file, isPattern: false) { add(.specialFile, program) }
+            for file in texts.flatMap(Patch.possibleFiles(in:)) where contain(file, isPattern: false) { add(.specialFile, program) }
         default:
             if let language = Language(name) { return code(language, program, arguments, input: input) }
         }

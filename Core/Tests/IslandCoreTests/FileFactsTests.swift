@@ -52,8 +52,8 @@ final class FileFactsTests {
         #expect(try edit("f", "b").matches == nil)
         #expect(try edit("f", "b", everywhere: true).matches == 4)
         #expect(try edit("f", "bb", everywhere: true).matches == 1)
-        #expect(try edit("f", "d", everywhere: true) == FileFacts(path: folder + "/f", realPath: folder + "/f", exists: true, line: nil, matches: nil))
-        #expect(try edit("f", "").line == nil)
+        #expect(try edit("f", "d", everywhere: true) == FileFacts(path: folder + "/f", realPath: folder + "/f", exists: true, lines: [], matches: nil))
+        #expect(try edit("f", "").lines == [])
     }
 
     @Test func `line breaks of Windows do not matter`() throws {
@@ -81,10 +81,11 @@ final class FileFactsTests {
 
     @Test func `a path that does not start at the root starts in the project`() throws {
         try write("a", to: "f")
-        #expect(try facts("Write", ["file_path": "f", "content": "x"]) == [FileFacts(path: "f", realPath: folder + "/f", exists: true, line: nil, matches: nil)])
+        #expect(try facts("Write", ["file_path": "f", "content": "x"]) == [FileFacts(path: "f", realPath: folder + "/f", exists: true, lines: [], matches: nil)])
         // Which home folder the agent takes is not known here.
-        #expect(try facts("Write", ["file_path": "~/f", "content": "x"]).isEmpty)
-        #expect(try facts("write_file", ["Path": "f", "Content": "x"], agent: .antigravity).isEmpty, "it does not say where it works")
+        let unknown = { FileFacts(path: $0, realPath: nil, exists: nil, lines: [], matches: nil) }
+        #expect(try facts("Write", ["file_path": "~/f", "content": "x"]) == [unknown("~/f")])
+        #expect(try facts("write_file", ["Path": "f", "Content": "x"], agent: .antigravity) == [unknown("f")], "it does not say where it works")
     }
 
     // MARK: Links
@@ -102,7 +103,16 @@ final class FileFactsTests {
         #expect(try edit("new", "a").exists == false)
         #expect(try edit("here/here/sub/deep/file", "a").realPath == folder + "/sub/deep/file")
         #expect(try edit("here/../x", "a").realPath != folder + "/x", "the folder above the one the link leads to")
-        _ = try edit("round", "a")
+        #expect(try edit("round", "a").realPath == nil)
+    }
+
+    /// The same file under two names has no link to follow.
+    @Test func `a file with a second name could be any`() throws {
+        try write("a", to: "f")
+        #expect(Darwin.link(folder + "/f", folder + "/g") == 0)
+        let fact = try edit("g", "a")
+        #expect(fact.realPath == nil)
+        #expect(fact.line == 1)
     }
 
     // MARK: Anything but a file
@@ -117,14 +127,15 @@ final class FileFactsTests {
         let start = ContinuousClock.now
         for name in ["pipe", "sub", "locked", "huge", "zero"] {
             let fact = try edit(name, "a", everywhere: true)
-            #expect(fact.exists && fact.line == nil && fact.matches == nil, "\(name)")
+            #expect(fact.exists == true && fact.line == nil && fact.matches == nil, "\(name)")
         }
         #expect(ContinuousClock.now - start < .seconds(2))
     }
 
     @Test func `there is an end to the waiting`() throws {
         try write("a", to: "f")
-        #expect(try facts("Write", ["file_path": .string(folder + "/f"), "content": "x"], within: .zero).count <= 1)
+        let fact = try #require(try facts("Write", ["file_path": .string(folder + "/f"), "content": "x"], within: .zero).first)
+        #expect(fact.path == folder + "/f", "what was not looked at is named all the same")
     }
 
     // MARK: Patches
@@ -135,14 +146,14 @@ final class FileFactsTests {
 
     @Test func `every part of a patch is found after the one before it`() throws {
         try write("a\nb\nc\na\nb\nclass X\na\nb\n", to: "f")
-        #expect(try patch("*** Update File: f", "@@", " a", "-b", "+x").map(\.line) == [1])
-        #expect(try patch("*** Update File: f", "@@", "-a", "@@", "-a", "@@", "-a").map(\.line) == [1, 4, 7])
-        #expect(try patch("*** Update File: f", "@@ class X", " a", "-b").map(\.line) == [7])
-        #expect(try patch("*** Update File: f", "@@", " a", "-b", "*** End of File").map(\.line) == [7])
-        #expect(try patch("*** Update File: f", "@@", "-B", "@@", "-c").map(\.line) == [nil, 3])
-        #expect(try patch("*** Update File: f", "@@ class Y", "-a").map(\.line) == [nil])
-        #expect(try patch("*** Update File: f", "@@", "+new").map(\.line) == [nil], "only Codex knows where that goes")
-        #expect(try patch("*** Update File: f", "@@", " a", "-b", " c", " a", " b", " class X", " a", " b", " c").map(\.line) == [nil])
+        #expect(try patch("*** Update File: f", "@@", " a", "-b", "+x").map(\.lines) == [[1]])
+        #expect(try patch("*** Update File: f", "@@", "-a", "@@", "-a", "@@", "-a").map(\.lines) == [[1, 4, 7]])
+        #expect(try patch("*** Update File: f", "@@ class X", " a", "-b").map(\.lines) == [[7]])
+        #expect(try patch("*** Update File: f", "@@", " a", "-b", "*** End of File").map(\.lines) == [[7]])
+        #expect(try patch("*** Update File: f", "@@", "-B", "@@", "-c").map(\.lines) == [[nil, 3]])
+        #expect(try patch("*** Update File: f", "@@ class Y", "-a").map(\.lines) == [[nil]])
+        #expect(try patch("*** Update File: f", "@@", "+new").map(\.lines) == [[nil]], "only Codex knows where that goes")
+        #expect(try patch("*** Update File: f", "@@", " a", "-b", " c", " a", " b", " class X", " a", " b", " c").map(\.lines) == [[nil]])
     }
 
     @Test func `a patch of several files`() throws {
@@ -153,11 +164,11 @@ final class FileFactsTests {
             "*** Update File: f", "@@", "-b", "*** Add File: new", "+b", "*** Delete File: g",
             "*** Update File: g", "*** Move to: target", "@@", "-a", "@@", "-b", "*** Update File: f", "@@", "-a"
         )
-        try #require(facts.count == 7)
-        #expect(facts.map(\.path) == ["f", "new", "g", "g", "g", "target", "f"])
-        #expect(facts.map(\.line) == [2, nil, nil, 1, 2, nil, 1])
-        #expect(facts.map(\.exists) == [true, false, true, true, true, false, true])
-        #expect(facts[5].realPath == folder + "/.envrc")
+        try #require(facts.count == 6)
+        #expect(facts.map(\.path) == ["f", "new", "g", "g", "target", "f"])
+        #expect(facts.map(\.lines) == [[2], [], [], [1, 2], [], [1]])
+        #expect(facts.map(\.exists) == [true, false, true, true, false, true])
+        #expect(facts[4].realPath == folder + "/.envrc")
     }
 
     @Test func `the numbers land on the lines they were found for`() throws {
@@ -168,10 +179,24 @@ final class FileFactsTests {
         #expect(lines.filter { $0.kind == .removed }.map(\.number) == [2, 1, 2])
     }
 
-    @Test func `beyond fifty files nothing is looked up`() throws {
+    /// Codex forgives more than the panel can show line by line.
+    @Test func `the files of a patch that cannot be read are known all the same`() throws {
+        try link("a", to: ".zshrc")
+        for header in ["*** Update File: a ", "  *** Update File: a", "*** Update File: a\t\r", "*** Update File:a", "*** Update File: a\n@@\n*x"] {
+            #expect(try patch(header, "@@", "-x").contains { $0.path == "a" && $0.realPath == folder + "/.zshrc" }, "\(header)")
+        }
+        try link(" b", to: ".zshrc")
+        try link("\u{301}c", to: ".zshrc")
+        #expect(try patch("*** Update File:  b", "@@", "-x").contains { $0.realPath == folder + "/.zshrc" })
+        #expect(try patch("*** Update File: \u{301}c", "@@", "-x").contains { $0.realPath == folder + "/.zshrc" })
+    }
+
+    @Test func `beyond fifty files no lines are looked up, but where they lead`() throws {
         try write("a\n", to: "f")
         let many = (0..<60).flatMap { ["*** Delete File: \($0)"] }
-        #expect(try patch((many + ["*** Update File: f", "@@", "-a"]).joined(separator: "\n")).count == 50)
-        #expect(try patch((["*** Update File: f"] + (0..<60).flatMap { _ in ["@@", "-b"] }).joined(separator: "\n")).count == 60)
+        let facts = try patch((many + ["*** Update File: f", "@@", "-a"]).joined(separator: "\n"))
+        #expect(facts.count == 61)
+        #expect(facts.last == FileFacts(path: "f", realPath: folder + "/f", exists: true, lines: [], matches: nil))
+        #expect(try patch((["*** Update File: f"] + (0..<60).flatMap { _ in ["@@", "-b"] }).joined(separator: "\n")).map(\.lines.count) == [60])
     }
 }

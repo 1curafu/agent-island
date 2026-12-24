@@ -93,7 +93,7 @@ struct BridgeTests {
         let path = NSTemporaryDirectory() + UUID().uuidString
         try Data("a\nb\n".utf8).write(to: URL(filePath: path))
         defer { unlink(path) }
-        #expect(try await message(editing: path).message?.files?.map(\.line) == [2])
+        #expect(try await message(editing: path).message?.files?.map(\.lines) == [[2]])
     }
 
     @Test func `a file that never answers does not keep the request`() async throws {
@@ -101,7 +101,7 @@ struct BridgeTests {
         #expect(mkfifo(path, 0o600) == 0)
         defer { unlink(path) }
         let (message, result) = try await message(editing: path)
-        #expect(message?.files?.map(\.line) == [nil])
+        #expect(message?.files?.map(\.lines) == [[]])
         #expect(result.seconds < 1)
     }
 

@@ -45,7 +45,7 @@ public struct PermissionRequest: Sendable, Equatable, Identifiable {
     }
 
     /// Beyond this nobody reviews anything on a panel, and laying it out would freeze the app.
-    private static let maxBytes = 100_000
+    static let maxBytes = 100_000
 
     /// - Returns: `nil` when this cannot be decided with yes or no here; the caller leaves it to the agent.
     public init?(message: BridgeMessage, connectionID: UUID) {
@@ -66,9 +66,8 @@ public struct PermissionRequest: Sendable, Equatable, Identifiable {
         self.note = note
         danger = switch subject {
         case .command(let command): Danger(command: command, in: cwd, headline: shown) { headline.visible(locating: $0).places }
-        case .file(let file): Danger(editing: [file], isPatch: false, leadingTo: files.compactMap(\.realPath), in: cwd, headline: shown)
-        case .patch(let patch):
-            Danger(editing: Danger.files(ofPatch: patch), isPatch: true, leadingTo: files.compactMap(\.realPath), in: cwd, headline: shown)
+        case .file(let file): Danger(editing: [file], isPatch: false, facts: files, in: cwd, headline: shown)
+        case .patch(let patch): Danger(editing: Patch.possibleFiles(in: patch), isPatch: true, facts: files, in: cwd, headline: shown)
         case .unreadable: Danger(unreadable: shown)
         case .other: nil
         }

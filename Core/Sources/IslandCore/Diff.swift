@@ -45,16 +45,19 @@ public enum Diff {
     public static func lines(patch: String, facts: [FileFacts]) -> [DiffLine]? {
         guard let patch = Patch(patch) else { return nil }
         var facts = facts[...]
+        // By place, and only if it is about the same file.
+        func nextLines(_ path: String) -> [Int?] { facts.popFirst().flatMap { $0.path == path ? $0.lines : nil } ?? [] }
         var rows: [DiffLine] = []
         func remark(_ text: String) { rows.append(DiffLine(kind: .remark, number: nil, text: text)) }
         for file in patch.files {
             rows.append(DiffLine(kind: .file, number: nil, text: "\(file.action.rawValue) \(file.path.visibleLine)"))
             if let target = file.target { rows.append(DiffLine(kind: .file, number: nil, text: "Move to \(target.visibleLine)")) }
+            let starts = nextLines(file.path)
+            if let target = file.target { _ = nextLines(target) }
             // How much longer the hunks before this one make the file.
             var growth = 0
-            for hunk in file.hunks {
-                let fact = file.action == .update ? facts.popFirst() : nil
-                var place = file.action == .add ? 1 : fact?.path == file.path ? fact?.line : nil
+            for (index, hunk) in file.hunks.enumerated() {
+                var place = file.action == .add ? 1 : starts.indices.contains(index) ? starts[index] : nil
                 // The panel has a sign of its own for a gap.
                 if let header = hunk.header { remark(String(header.dropFirst(3))) }
                 var added = 0
@@ -71,8 +74,6 @@ public enum Diff {
                 if hunk.isAtEnd { remark("End of the file") }
                 growth += hunk.growth
             }
-            if file.action != .update || file.hunks.isEmpty { facts = facts.dropFirst() }
-            if file.target != nil { facts = facts.dropFirst() }
         }
         return shown(rows)
     }

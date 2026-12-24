@@ -171,8 +171,8 @@ struct DiffTests {
     … End of the file
     """
 
-    private func fact(_ path: String, _ line: Int?) -> FileFacts {
-        FileFacts(path: path, realPath: nil, exists: true, line: line, matches: nil)
+    private func fact(_ path: String, _ lines: Int?...) -> FileFacts {
+        FileFacts(path: path, realPath: nil, exists: true, lines: lines, matches: nil)
     }
 
     @Test func `a patch keeps every line`() throws {
@@ -183,18 +183,20 @@ struct DiffTests {
     }
 
     @Test func `a patch with what the bridge has found has numbers`() throws {
-        let facts = [fact("src/a.swift", 10), fact("src/a.swift", 50), fact("b.txt", nil), fact("c.txt", nil), fact("d.txt", 7)]
+        let facts = [fact("src/a.swift", 10, 50), fact("b.txt"), fact("c.txt"), fact("d.txt", 7), fact("e.txt")]
         let lines = try #require(Diff.lines(patch: patch, facts: facts))
         #expect(numbers(lines) == [nil, nil, 10, 11, 11, 12, 12, nil, 50, nil, 1, 2, nil, nil, nil, nil, 7, 7, nil])
         // Facts about something else are no facts.
-        let wrong = try #require(Diff.lines(patch: patch, facts: [fact("other", 10)] + facts.dropFirst()))
-        #expect(numbers(wrong).prefix(7).allSatisfy { $0 == nil })
-        #expect(numbers(wrong)[8] == 50)
+        let wrong = try #require(Diff.lines(patch: patch, facts: [fact("other", 10, 50)] + facts.dropFirst()))
+        #expect(numbers(wrong).prefix(9).allSatisfy { $0 == nil })
+        #expect(numbers(wrong)[16] == 7)
+        let half = try #require(Diff.lines(patch: patch, facts: [fact("src/a.swift", nil, 50)]))
+        #expect(numbers(half).prefix(9) == [nil, nil, nil, nil, nil, nil, nil, nil, 50])
     }
 
     @Test func `later changes are counted with the earlier ones made`() throws {
         let patch = "*** Begin Patch\n*** Update File: a\n@@\n+x\n+y\n b\n@@\n-c\n+d\n*** End Patch"
-        let lines = try #require(Diff.lines(patch: patch, facts: [fact("a", 3), fact("a", 20)]))
+        let lines = try #require(Diff.lines(patch: patch, facts: [fact("a", 3, 20)]))
         #expect(numbers(lines) == [nil, nil, 3, 4, 3, nil, 20, 22])
     }
 
@@ -203,7 +205,7 @@ struct DiffTests {
         "*** Begin Patch\n*** Rename File: a\n*** End Patch", "*** Begin Patch\n*** Add File: a\nx\n*** End Patch",
         "*** Begin Patch\n*** Delete File: a\n-x\n*** End Patch", "*** Begin Patch\n*** Update File: a\n@@\n-x\n*** End Patch\nrm x",
         "echo\n*** Begin Patch\n*** Delete File: a\n*** End Patch", "*** Begin Patch\n*** Update File: a\n@@\n*x\n*** End Patch",
-        "*** Begin Patch\n  *** Delete File: a\n*** End Patch",
+        "*** Begin Patch\n  *** Delete File: a\n*** End Patch", "*** Begin Patch\n*** Delete File: a \n*** End Patch", "*** Begin Patch\n*** Delete File:  a\n*** End Patch",
     ])
     func `what is not read is not made up`(patch: String) {
         #expect(Diff.lines(patch: patch, facts: []) == nil)

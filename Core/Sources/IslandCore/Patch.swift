@@ -1,3 +1,5 @@
+import Foundation
+
 /// A patch in the format of Codex.
 struct Patch {
     enum Action: String { case update = "Update", add = "Add", delete = "Delete" }
@@ -31,7 +33,7 @@ struct Patch {
 
         while let line = lines.popFirst() {
             guard var file = Self.start(of: line) else { return nil }
-            if file.action == .update, let target = lines.first?.rest(after: "*** Move to: ") {
+            if file.action == .update, let target = lines.first?.rest(after: "*** Move to: "), !target.isEmpty, target == target.trimmed {
                 file.target = target
                 lines.removeFirst()
             }
@@ -44,9 +46,26 @@ struct Patch {
         if files.isEmpty { return nil }
     }
 
+    /// Every file that could be meant, also in a patch that is not understood. What Codex cuts off a name is not known,
+    /// so there may be several ways to read one.
+    static func possibleFiles(in text: String) -> [String] {
+        var files: [String] = []
+        // By scalar again: an accent at the start of a name would swallow the space before it.
+        for line in text.unicodeScalars.split(separator: "\n") {
+            let line = line.drop { $0.properties.isWhitespace }
+            for mark in ["*** Update File:", "*** Add File:", "*** Delete File:", "*** Move to:"] where line.starts(with: mark.unicodeScalars) {
+                let rest = line.dropFirst(mark.unicodeScalars.count)
+                let name = String(rest.first == " " ? rest.dropFirst() : rest)
+                for name in [name.trimmed, name] where !name.isEmpty && !files.suffix(1).contains(name) { files.append(name) }
+            }
+        }
+        return files
+    }
+
     private static func start(of line: String) -> File? {
         for action in [Action.update, .add, .delete] {
-            if let path = line.rest(after: "*** \(action.rawValue) File: "), !path.isEmpty { return File(action: action, path: path) }
+            // Codex may trim it, so what the name is would be a guess.
+            if let path = line.rest(after: "*** \(action.rawValue) File: "), !path.isEmpty, path == path.trimmed { return File(action: action, path: path) }
         }
         return nil
     }
@@ -77,5 +96,6 @@ private extension Patch.File {
 }
 
 private extension String {
+    var trimmed: String { trimmingCharacters(in: .whitespacesAndNewlines) }
     func rest(after start: String) -> String? { hasPrefix(start) ? String(dropFirst(start.count)) : nil }
 }

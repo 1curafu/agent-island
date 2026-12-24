@@ -1,47 +1,68 @@
 import Foundation
 import os
 
-/// What the bridge found out about a file that a request changes, or about one part of a change to it.
+/// What the bridge found out about a file that a request changes.
 public struct FileFacts: Codable, Sendable, Equatable {
     /// As the request has it.
     public let path: String
-    /// Where writing to it really goes, links followed.
-    public let realPath: String?
-    public let exists: Bool
-    /// Where the old text starts, counted from 1.
-    public let line: Int?
+    /// Where writing to it really goes, links followed. `nil` when that is not known, and then it could be any file.
+    public internal(set) var realPath: String?
+    public internal(set) var exists: Bool?
+    /// Where the old text starts, counted from 1. In a patch one for every part of the change to this file.
+    public internal(set) var lines: [Int?]
     /// How often the old text is there, when all of them are replaced.
-    public let matches: Int?
+    public internal(set) var matches: Int?
 
-    public init(path: String, realPath: String?, exists: Bool, line: Int?, matches: Int?) {
+    public var line: Int? { lines.first ?? nil }
+
+    public init(path: String, realPath: String?, exists: Bool?, lines: [Int?], matches: Int?) {
         self.path = path
         self.realPath = realPath
         self.exists = exists
-        self.line = line
+        self.lines = lines
         self.matches = matches
     }
 }
 
 extension FileFacts {
-    private static let maxFiles = 50
+    /// Reading more of them would take longer than the request may wait.
+    private static let maxRead = 50
 
-    /// In the order of the request: one for a file, and in a patch one for every part of an update instead and one more
-    /// for the name it moves to. `Diff.lines(patch:facts:)` counts on it.
+    /// In the order of the request; for a file of a patch that moves, one more for its new name. `Diff.lines(patch:facts:)`
+    /// counts on it.
     ///
-    /// The time is a promise. A file can be on a disk that no longer answers, and the request must not wait for it.
+    /// The time is a promise. A file can be on a disk that no longer answers, and the request must not wait for it. Every
+    /// file is named all the same, so that the app can tell what is not known from what is harmless.
     public static func gather(for event: HookEvent, within time: Duration = .milliseconds(200)) -> [FileFacts] {
         let places = places(in: event)
         guard !places.isEmpty else { return [] }
-        let found = OSAllocatedUnfairLock(initialState: [FileFacts]())
+        let found = OSAllocatedUnfairLock(initialState: places.map { place in
+            FileFacts(path: place.path, realPath: nil, exists: nil, lines: [], matches: nil)
+        })
         let isDone = DispatchSemaphore(value: 0)
         let folder = event.cwd
         Thread.detachNewThread {
             // A file that is only in the cloud stays there.
             setiopolicy_np(IOPOL_TYPE_VFS_MATERIALIZE_DATALESS_FILES, IOPOL_SCOPE_THREAD, IOPOL_MATERIALIZE_DATALESS_FILES_OFF)
-            for place in places.prefix(maxFiles) {
-                guard let path = absolute(place.path, in: folder) else { break }
-                let facts = look(at: place, path: path)
-                found.withLock { $0 += facts }
+            // Where a change goes decides whether it is dangerous. The numbers are only good to have.
+            for (index, place) in places.enumerated() {
+                guard let path = absolute(place.path, in: folder) else { continue }
+                var info = stat()
+                let exists = stat(path, &info) == 0
+                // A file with several names is known under this one only.
+                let hasOtherNames = exists && info.st_mode & S_IFMT == S_IFREG && info.st_nlink > 1
+                let real = hasOtherNames ? nil : destination(of: path)
+                found.withLock {
+                    $0[index].exists = exists
+                    $0[index].realPath = real
+                }
+            }
+            for (index, place) in places.enumerated().prefix(maxRead) {
+                guard let path = absolute(place.path, in: folder), let (lines, matches) = look(for: place.wanted, in: path) else { continue }
+                found.withLock {
+                    $0[index].lines = lines
+                    $0[index].matches = matches
+                }
             }
             isDone.signal()
         }
@@ -66,11 +87,14 @@ extension FileFacts {
         let call = ToolCall(agent: event.agent, payload: event.payload)
         guard let tool = call.name, let input = call.input else { return [] }
         if event.agent == .codex, tool == "apply_patch" {
-            guard let patch = input["command"]?.string.flatMap(Patch.init) else { return [] }
-            return patch.files.flatMap { file in
-                let place = Place(path: file.path, wanted: file.hunks.isEmpty || file.action != .update ? .nothing : .hunks(file.hunks))
-                return [place] + (file.target.map { [Place(path: $0)] } ?? [])
-            }
+            // The app does not show longer ones.
+            guard let text = input["command"]?.string, text.utf8.count <= PermissionRequest.maxBytes else { return [] }
+            let places = Patch(text)?.files.flatMap { file in
+                [Place(path: file.path, wanted: .hunks(file.hunks))] + (file.target.map { [Place(path: $0)] } ?? [])
+            } ?? []
+            // Those that Codex may see in it and we do not.
+            let known = Set(places.map(\.path))
+            return places + Patch.possibleFiles(in: text).filter { !known.contains($0) }.map { Place(path: $0) }
         }
         guard let edit = EditTool(tool, of: event.agent), let path = input[edit.path]?.string else { return [] }
         guard let old = edit.old.flatMap({ input[$0]?.string }), !old.isEmpty else { return [Place(path: path)] }
@@ -79,40 +103,32 @@ extension FileFacts {
 
     /// - Returns: `nil` for "~" as well: which home folder the agent means is not known.
     private static func absolute(_ path: String, in folder: String?) -> String? {
-        if path.hasPrefix("/") { return path }
-        guard let folder, folder.hasPrefix("/"), !path.isEmpty, !path.hasPrefix("~") else { return nil }
+        if path.startsAtRoot { return path }
+        guard let folder, folder.startsAtRoot, !path.isEmpty, !path.hasPrefix("~") else { return nil }
         return folder + "/" + path
     }
 
     // MARK: Looking
 
-    private static func look(at place: Place, path: String) -> [FileFacts] {
-        let real = destination(of: path)
-        var info = stat()
-        let exists = stat(path, &info) == 0
-        func fact(line: Int? = nil, matches: Int? = nil) -> FileFacts {
-            FileFacts(path: place.path, realPath: real, exists: exists, line: line, matches: matches)
-        }
-        switch place.wanted {
+    private static func look(for wanted: Place.Wanted, in path: String) -> (lines: [Int?], matches: Int?)? {
+        switch wanted {
         case .nothing:
-            return [fact()]
+            return nil
         case .text(let old, let isEverywhere):
-            guard let text = contents(of: path) else { return [fact()] }
+            guard let text = contents(of: path) else { return nil }
             let (line, count) = find(withoutReturns(Array(old.utf8)), in: text, countingAll: isEverywhere)
-            return [fact(line: line, matches: isEverywhere && count > 0 ? count : nil)]
+            return line.map { ([$0], isEverywhere ? count : nil) }
         case .hunks(let hunks):
-            let lines = contents(of: path).map { text in
-                var lines = text.split(separator: UInt8(ascii: "\n"), omittingEmptySubsequences: false)
-                if lines.last?.isEmpty == true { lines.removeLast() }
-                return lines
-            }
-            guard let lines else { return hunks.map { _ in fact() } }
+            guard !hunks.isEmpty, let text = contents(of: path) else { return nil }
+            var lines = text.split(separator: UInt8(ascii: "\n"), omittingEmptySubsequences: false)
+            if lines.last?.isEmpty == true { lines.removeLast() }
             var start = 0
-            return hunks.map { hunk in
-                guard let place = find(hunk, in: lines, from: start) else { return fact() }
+            let found = hunks.map { hunk -> Int? in
+                guard let place = find(hunk, in: lines, from: start) else { return nil }
                 start = place + hunk.old.count
-                return fact(line: place + 1)
+                return place + 1
             }
+            return (found, nil)
         }
     }
 
@@ -122,11 +138,11 @@ extension FileFacts {
             defer { free(known) }
             return String(cString: known)
         }
-        guard depth < 32, let slash = path.lastIndex(of: "/") else { return nil }
+        guard depth < 32, let slash = path.utf8.lastIndex(of: UInt8(ascii: "/")) else { return nil }
         let parent = slash == path.startIndex ? "/" : String(path[..<slash])
-        let name = String(path[path.index(after: slash)...])
+        let name = String(path[path.utf8.index(after: slash)...])
         if let target = try? FileManager.default.destinationOfSymbolicLink(atPath: path) {
-            return destination(of: target.hasPrefix("/") ? target : parent + "/" + target, depth: depth + 1)
+            return destination(of: target.startsAtRoot ? target : parent + "/" + target, depth: depth + 1)
         }
         guard path != "/", let folder = destination(of: parent, depth: depth + 1) else { return nil }
         return name.isEmpty ? folder : (folder == "/" ? "" : folder) + "/" + name
@@ -191,4 +207,9 @@ extension FileFacts {
         let old = hunk.old
         return find(old, from: hunk.isAtEnd ? max(start, lines.count - old.count) : start)
     }
+}
+
+private extension String {
+    /// By byte: with an accent after it, "/" is another character to Swift.
+    var startsAtRoot: Bool { utf8.first == UInt8(ascii: "/") }
 }

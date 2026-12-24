@@ -15,14 +15,12 @@ struct PermissionRequestTests {
         case .antigravity:
             payload["toolCall"] = .object(["args": input].merging(tool.map { ["name": .string($0)] } ?? [:]) { $1 })
         }
-        let message = BridgeMessage(
-            id: UUID(), agent: agent, event: "PermissionRequest", needsReply: true, payload: .object(payload), origin: Origin(), files: files
-        )
+        let message = BridgeMessage(asking: agent, payload, files: files)
         return PermissionRequest(message: message, connectionID: connectionID)
     }
 
     private func fact(_ path: String = "/a", exists: Bool = true, line: Int? = nil, matches: Int? = nil) -> FileFacts {
-        FileFacts(path: path, realPath: path, exists: exists, line: line, matches: matches)
+        FileFacts(path: path, realPath: path, exists: exists, lines: line.map { [$0] } ?? [], matches: matches)
     }
 
     /// What is below the headline, a change as `text(of:)` writes it.
@@ -91,8 +89,8 @@ struct PermissionRequestTests {
             return lines.map(\.number)
         }
         #expect(try numbers([fact(line: 41)]) == [41, 42, 42])
-        #expect(try numbers(nil) == [nil, nil, nil])
-        #expect(try numbers([fact("/b", line: 41)]) == [nil, nil, nil], "about another file")
+        #expect(try numbers([fact()]) == [nil, nil, nil])
+        #expect(try numbers([fact("/b", line: 41)]) == [nil, nil, nil, nil], "about another file, so this one is held and starts with the note")
         #expect(request("Edit", input, files: [fact(line: 41, matches: 3)])?.note == "Edit a file, 3 places")
         #expect(request("Edit", input, files: [fact(line: 41, matches: 1)])?.note == "Edit a file")
     }
@@ -101,10 +99,10 @@ struct PermissionRequestTests {
         let input = JSONValue.object(["file_path": "/a", "content": "x\ny"])
         #expect(request("Write", input, files: [fact(exists: true)])?.note == "Replace the whole file")
         #expect(request("Write", input, files: [fact(exists: false)])?.note == "Create a file")
-        #expect(request("Write", input)?.note == "Write a file")
+        #expect(request("Write", input, files: [])?.note == "Write a file")
         let new = JSONValue.object(["file_path": "/a", "old_string": "", "new_string": "x"])
         #expect(request("Edit", new, files: [fact(exists: false)])?.note == "Create a file")
-        guard case .diff(let lines, nil) = try #require(request("Write", input)).content else { return #expect(Bool(false)) }
+        guard case .diff(let lines, nil) = try #require(request("Write", input, files: [fact()])).content else { return #expect(Bool(false)) }
         #expect(lines.map(\.number) == [1, 2])
     }
 
