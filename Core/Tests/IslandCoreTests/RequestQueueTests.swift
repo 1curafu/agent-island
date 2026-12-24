@@ -217,6 +217,38 @@ struct RequestQueueTests {
         #expect(queue.items.map(\.id) == [second])
     }
 
+    /// Two agents' helpers or one impatient agent can ask for the same thing twice.
+    @Test func `the tool allowed here does not settle its twin`() {
+        let first = add("a")
+        let second = add("a")
+        clock.advance(.milliseconds(500))
+        #expect(queue.answer(first, .allow))
+        queue.settle(by: message("PostToolUse", "a"))
+        #expect(queue.items.map(\.id) == [second], "this was the first one running")
+        queue.settle(by: message("PostToolUse", "a"))
+        #expect(queue.items.isEmpty, "and this the second, allowed in the terminal")
+    }
+
+    @Test func `what was allowed here is forgotten when the turn ends`() {
+        let first = add("a")
+        clock.advance(.milliseconds(500))
+        #expect(queue.answer(first, .allow))
+        queue.settle(by: message("Stop", nil, session: "other"))
+        queue.settle(by: message("Stop", nil))
+        add("a")
+        queue.settle(by: message("PostToolUse", "a"))
+        #expect(queue.items.isEmpty)
+    }
+
+    @Test func `a denied tool is not expected to run`() {
+        let first = add("a")
+        clock.advance(.milliseconds(500))
+        #expect(queue.answer(first, .deny(message: nil)))
+        add("a")
+        queue.settle(by: message("PostToolUse", "a"))
+        #expect(queue.items.isEmpty)
+    }
+
     @Test(arguments: ["PostToolBatch", "Stop", "SubagentStop"])
     func `the end of a turn settles everything the agent asked in it`(event: String) {
         add("a")

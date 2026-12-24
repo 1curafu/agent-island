@@ -17,6 +17,8 @@ public final class RequestQueue {
         didSet { if isPaused != oldValue { armsAt = nil } }
     }
 
+    /// Allowed here, and the agent has not said yet that they have run.
+    @ObservationIgnored private var running: [PermissionRequest] = []
     @ObservationIgnored private var replies: [UUID: (HookDecision) -> Void] = [:]
     @ObservationIgnored private let armDelay: Duration
     @ObservationIgnored private let now: () -> ContinuousClock.Instant
@@ -43,7 +45,10 @@ public final class RequestQueue {
         if decision != .deferToAgent {
             guard id == current?.id, let armsAt, now() >= armsAt else { return false }
         }
+        let request = items.first { $0.id == id }
         guard let reply = remove(id) else { return false }
+        // Not every agent reports the end of a tool, so the oldest are dropped at some point.
+        if decision == .allow, let request { running = running.suffix(19) + [request] }
         reply(decision)
         return true
     }
@@ -57,8 +62,31 @@ public final class RequestQueue {
     /// same time and leaves our hook waiting when it is answered; only its later events give it away.
     public func settle(by event: BridgeMessage) {
         let settled = items.filter { $0.isSettled(by: event) }
-        for request in event.isAboutOneTool ? settled.prefix(1) : settled[...] {
-            answer(request.id, .deferToAgent)
+        if event.isAboutOneTool {
+            // The same command may be waiting a second time. The one allowed here is the one that has run.
+            if let own = running.firstIndex(where: { $0.isSettled(by: event) }) {
+                running.remove(at: own)
+            } else if let request = settled.first {
+                answer(request.id, .deferToAgent)
+            }
+        } else {
+            running.removeAll { $0.isSettled(by: event) }
+            for request in settled { answer(request.id, .deferToAgent) }
+        }
+    }
+
+    /// Keeps the queue in step with what the bridges send.
+    public func handle(_ event: ServerEvent) {
+        switch event {
+        case .message(let message, let connection):
+            guard message.needsReply else { return settle(by: message) }
+            guard let request = PermissionRequest(message: message, connectionID: connection.id) else {
+                return connection.reply(.deferToAgent)
+            }
+            enqueue(request) { connection.reply($0) }
+            connection.accept()
+        case .closed(let id):
+            withdraw(id)
         }
     }
 
