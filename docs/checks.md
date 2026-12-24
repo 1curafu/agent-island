@@ -93,4 +93,8 @@ Claude Code 2.1.357 and Codex CLI 0.172, driven in a terminal against the real s
 - **Hooks Claude Code needs besides `PermissionRequest`:** `PostToolUse`, `PostToolUseFailure`, `PostToolBatch`, `Stop`, `SubagentStop`. Without them a request answered in the terminal stays on the panel.
 - Known gap: a long command allowed in the terminal keeps its request on the panel until it finishes.
 - The panel on a real notch: above Alcove's windows, over a full-screen window, never takes the keyboard, clicks beside it reach the windows below. A 95 KB command opens in 0.18 s.
-- Not checked yet: Alcove expanded, the real lock screen, an external display, other display scales, Codex in the ChatGPT app.
+- **Codex in the ChatGPT app:** allow, deny and handing back work. Requests reach the panel in the "Approve for me" mode too. There, a request handed back goes to Codex's own automatic review, which may allow it without asking anybody.
+- **A real mouse:** Allow, Deny and the window icon each answer the right request. A click next to the panel reaches the window behind it, and the app in front stays in front.
+- **Displays,** with a virtual second display, not a physical one: with a notch the panel stays there when a display is plugged in or unplugged while a request is open. Without a notch (simulated) it appears on the display of the app in front, at 1920 × 1080 @2x, 2560 × 1440 @1x and 1280 × 720 @1x, and moves over when that display is unplugged.
+- **Release builds:** a library that says "allow", injected with `DYLD_INSERT_LIBRARIES`, takes over a debug build of the bridge started directly, but not a release build, whether signed ad hoc or with a certificate. Xcode gave release builds the `get-task-allow` entitlement, which lets a debugger attach; it is now left out.
+- Not checked yet: Alcove expanded, the real lock screen, a physical external display.

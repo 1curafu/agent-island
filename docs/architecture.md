@@ -33,7 +33,7 @@ Agents do not know about the app. They call their usual hook — a small command
 
 These paths are covered by tests first.
 
-**Who is on the other end.** The socket is reachable only by the current user, but another program of the same user could replace it and answer "allow". Once releases are signed with a Developer ID, the bridge checks that the process on the other end carries our signature and otherwise takes the fail-safe path. Unsigned local builds skip this check.
+**Who is on the other end.** The socket is reachable only by the current user, but another program of the same user could replace it and answer "allow". Once releases are signed with a Developer ID, the bridge checks that the process on the other end carries our signature and otherwise takes the fail-safe path. Unsigned local builds skip this check. Release builds use the hardened runtime and leave out `get-task-allow`, so other programs can neither load code into them nor attach a debugger.
 
 **Timeouts.** The bridge waits less than the agent's hook timeout: Claude Code and Codex default to 600 s, Antigravity to 30 s. In the Antigravity config we raise `timeout`, and the bridge itself returns `force_ask` a few seconds before it expires — a hook that times out counts as allow.
 
