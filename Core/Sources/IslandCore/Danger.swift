@@ -82,52 +82,23 @@ extension Danger {
         Danger(command: command, in: folder, headline: command) { $0 } != nil
     }
 
-    /// Whether a command that starts like this could be a dangerous one, or start any program. What is not known counts as that.
+    /// Whether a command that starts like this could be a dangerous one, or start any program.
+    ///
+    /// There is no end to the options and subcommands that do, so it is the other way round: what is not known not to counts as that.
     static func couldFollow(prefix: String) -> Bool {
-        let words = prefix.split(separator: " ", omittingEmptySubsequences: false)
-        // One word stands for all a program can do. An option in front of the subcommand hides which one it is, and one at the
-        // end takes what follows for itself.
-        guard words.count > 1, words.allSatisfy({ !$0.isEmpty && $0.utf8.allSatisfy(isPlain) }), !words[0].contains("="),
-              !words[1].hasPrefix("-"), words.last?.hasPrefix("-") == false else { return true }
-
-        let program = SpecialFiles.fold(words[0].split(separator: "/").last ?? "")
-        if Helper.all[program] != nil { return true }
-        // "pip3.13" is "pip".
-        if let verbs = launchers[program] ?? launchers[String(program.prefix { !$0.isNumber })] {
-            let rest = words.dropFirst(["compose", "container"].contains(words[1]) ? 2 : 1)
-            guard !verbs.isEmpty, let verb = rest.first, !verb.hasPrefix("-"), !verbs.contains(String(verb)) else { return true }
-        }
-        return ([""] + tails).contains { isFound(in: "\(prefix) \($0)", folder: nil) }
+        let words = prefix.split(separator: " ", omittingEmptySubsequences: false).map(String.init)
+        guard words.count > 1, words.allSatisfy({ !$0.isEmpty && !$0.hasPrefix("-") && $0.utf8.allSatisfy(isPlain) }),
+              harmlessStarts[words[0]]?.contains(words[1]) == true else { return true }
+        return isFound(in: prefix, folder: nil)
     }
 
     private static func isPlain(_ byte: UInt8) -> Bool { byte.isNamePart || "./:@%+=,-".utf8.contains(byte) }
 
-    /// Programs that start any other one, or fetch one and start it: always, or after one of these words.
-    private static let launchers: [String: Set<String>] = [
-        "npx": [], "pnpx": [], "bunx": [], "uvx": [], "pipx": ["run", "install"],
-        "npm": ["exec", "x", "install", "i", "add"], "pnpm": ["exec", "dlx", "install", "i", "add"], "yarn": ["exec", "dlx", "install", "add"],
-        "bun": ["x", "exec", "install", "i", "add"], "uv": ["run", "tool", "pip", "add"], "pip": ["install"], "poetry": ["run", "add"],
-        "pipenv": ["run", "install"], "pdm": ["run", "add"], "rye": ["run", "add"], "hatch": ["run"], "conda": ["run", "install"],
-        "mamba": ["run", "install"], "brew": ["install", "reinstall", "tap"], "cargo": ["install", "run"], "gem": ["install"],
-        "bundle": ["exec", "add"], "go": ["run", "install", "get"], "swift": ["run"], "deno": ["run", "x", "serve", "install"],
-        "gh": ["alias", "extension"], "rbenv": ["exec"], "pyenv": ["exec"], "nvm": ["exec", "run"], "fnm": ["exec"], "volta": ["run"],
-        "mise": ["exec", "x"], "asdf": ["exec"], "devbox": ["run"], "direnv": ["exec"], "nix": ["run", "shell", "develop"], "nix-shell": [],
-        "docker": ["run", "exec"], "podman": ["run", "exec"], "kubectl": ["run", "exec", "debug"], "op": ["run"], "doppler": ["run"],
-        "dotenv": [], "cross-env": [], "concurrently": [], "nodemon": [], "entr": [], "watchexec": [], "flock": [], "tmux": [], "screen": [],
-        "expect": [], "osascript": [], "open": [], "at": [], "crontab": [], "launchctl": [], "gdb": [], "lldb": [], "chroot": [], "strace": [],
-        "dtruss": [], "source": [], ".": [], "function": [],
-        // Through an option.
-        "make": [], "gmake": [], "tar": [], "bsdtar": [], "gtar": [], "zip": [], "sqlite": [], "man": [], "less": [], "more": [], "vi": [],
-        "vim": [], "nvim": [], "ex": [], "view": [], "emacs": [], "nano": [], "psql": [], "mysql": [], "ftp": [], "sftp": [],
-    ]
-
-    /// Ends that make a command dangerous, one for each way it is recognized above.
-    private static let tails = [
-        "rm x", "'rm x'", "'; rm x'", "-c 'rm x'", "-e 'rm x'", "-x 'rm x'", "-x rm", "-exec rm x ;", "-delete", "--exec 'rm x'",
-        "--upload-pack 'rm x'", "-u 'rm x'", "-O 'rm x'", "-S 'rm x'", "-oProxyCommand='rm x'", "run rm x", "foreach 'rm x'",
-        "push", "--hard", "clean", "x y", "a='rm x'", "'system(\"rm x\")'", "eraseDisk x", "$x",
-        "~/.zshrc", "-i ~/.zshrc", "-o ~/.zshrc", "--output=~/.zshrc", "-O ~/.zshrc", "-e 'w ~/.zshrc'", "'print > \"~/.zshrc\"'",
-        "-c core.hookspath=x", "--template x", "<<< 'rm x'",
+    /// What may go on in any way. Scripts and tests of the project are its own code, which is read and changed in the project.
+    /// Not here for a reason: "yarn run" starts any installed program, "go test" and "cargo test" one named in an option,
+    /// "npm install" and "npm init" fetch one, "git log" writes to the file after "--output".
+    private static let harmlessStarts: [String: Set<String>] = [
+        "npm": ["run", "test"], "pnpm": ["run", "test"], "yarn": ["test"], "swift": ["build", "test"], "git": ["add", "commit"],
     ]
 
     /// The files a patch in the format of Codex changes.

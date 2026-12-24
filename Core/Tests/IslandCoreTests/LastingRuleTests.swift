@@ -45,8 +45,8 @@ struct LastingRuleTests {
     }
 
     @Test(arguments: [
-        "npm run *", "npm run:*", "npm test *", "pnpm run build *", "swift build *", "cargo test:*", "git commit *", "git add:*",
-        "python3 manage.py *", "docker compose up *", "npm run build:prod *",
+        "npm run *", "npm run:*", "npm test *", "npm run build:prod *", "pnpm run build *", "pnpm test:*", "yarn test *", "swift build *",
+        "swift test *", "git commit *", "git add:*",
     ])
     func `any end, where none of them is dangerous`(content: String) throws {
         #expect(try rule("[\(entry(bash(content)))]")?.texts == [content])
@@ -75,6 +75,12 @@ struct LastingRuleTests {
         // Would fetch any and start it.
         "npm install *", "npm i *", "pnpm add *", "yarn add *", "bun install *", "pip install *", "pip3 install:*", "uv pip *", "uv add *", "brew install *",
         "cargo install *", "gem install *", "go run *", "go install *", "deno run *", "gh extension *", "gh alias *", "swift run *", "cargo run *",
+        "npm init *", "npm create *", "npm it *", "npm install-test *", "npm ci *", "npm update *", "npm in *", "npm publish *", "pnpm create *",
+        "yarn create *", "yarn run *", "bun create *", "bun run *", "cargo r *",
+        // Takes a program in an option.
+        "go test *", "go build *", "go vet *", "go generate *", "cargo test:*", "cargo build *", "rg x *", "python3 manage.py *", "docker compose up *",
+        // Nobody has looked at it yet.
+        "some tool *", "./npm run *", "/tmp/npm run *", "NPM run *", "npm RUN *", "git status *", "npm run a --prefix b *",
         // The sign stands for anything, also in the middle.
         "cat src/*", "a * b", "ls*", "npm run*", "* --version", "npm run * *", "npm run *:*", "npm run:* x",
         // Not what it looks like.
