@@ -109,7 +109,7 @@ Claude Code 2.1.357 and Codex CLI 0.172, driven in a terminal against the real s
 
 Small probes on macOS 27.3 with Claude Code 2.1.358, a laptop with a notch and a monitor, and a look at the current hook documentation. No app code was involved.
 
-- **Allowed in the terminal:** Claude Code still leaves the hook waiting. About half a second after the answer it adds a line `{"type":"call-started","sessionId","toolUseId","name","input"}` to the session's transcript, whose path is in every event, and starts the shell. The line was seen for `Bash` and `Skill`, not for web searches or connected tools. The transcript is not a documented interface.
+- **Allowed in the terminal:** Claude Code still leaves the hook waiting. About half a second after the answer it adds a line `{"type":"call-started","sessionId","toolUseId","name","input"}` to the session's transcript, whose path is in every event, and starts the shell. In the CLI all 14 commands that were allowed and ran have the line, and none of the 13 that were refused. Commands that only read do not get one, nor do web searches and connected tools. Claude Desktop writes it as well; how soon after an answer there has not been measured. The transcript is not a documented interface.
 - **New events** (documentation): `Interrupt`, since 2.1.335, reports Esc. `PermissionRequest` still has no `tool_use_id`.
 - **Rules** (documentation): a command with `*` in it, saved as a rule, is read as a pattern and allows more than that command.
 - **Hotkeys:** ⌃⌥Y, N, A and I can be registered without any permission. Y is another physical key on a German layout than on a US one, and Cyrillic layouts have no such letter at all.

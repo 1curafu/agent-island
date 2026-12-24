@@ -361,8 +361,22 @@ Choices of this plan:
 | Do Not Disturb noticed by itself | Milestone 5: macOS tells only apps with an entitlement that needs a developer account (see `checks.md`). Until then quiet mode has a switch in the menu |
 | Open eyes and a number while agents work; the icon's "working" and "done" | Milestone 3: needs the list of sessions |
 | Sound, a reminder after some minutes, hold time, own keys, keys always shown, eyes that do not follow the pointer, own list of dangerous commands | Milestone 4, with the settings window. The values are constants until then |
-| A slow web page or connected tool allowed in the terminal | Stays on the panel until it ends: Claude Code writes `call-started` for commands, but not for these |
+| A slow web page or connected tool allowed in the terminal | Stays on the panel until it ends: Claude Code writes `call-started` for commands that can change something, but not for these |
+| What a script, a make target or an npm script does inside | One press, like today: the panel judges the command it shows, not the files behind it. The red colour is a help, not a guarantee |
 | `Write` over an existing file compared with the old content | The note says that the whole file is replaced; the agents use edits for small changes |
+
+### Not certain yet
+
+Each is looked at first in its task, before anything is built on it. None of the fallbacks allows anything.
+
+| Assumption | Seen so far | If it is wrong |
+|---|---|---|
+| The transcript names a started command within a second (1) | CLI: yes, timed once. Claude Desktop: the line is there, not timed | Milestone 1's behaviour: the request leaves when the command ends |
+| ⌃⌥ can be read without a permission, and letting go of ⌃ or ⌥ first ends a hold (5) | Only that reading is not refused | Keys always shown on the buttons; no hold by key, only by mouse |
+| The bridge may read a project in Documents without a question from macOS (7) | Not tried | No line numbers |
+| The system says itself that the screen saver runs (9) | Not tried | A report counts for 10 s |
+| A full-screen film, show or call keeps the display awake under its own name (10) | Only for other programs | Quiet mode by the switch alone |
+| The wing, the shadow and the blur hold 120 Hz (2) | Not tried | The shadow goes first, then the blur |
 
 ### Review focus
 
@@ -575,6 +589,7 @@ public struct Shortcut: Sendable, Equatable {                  // always with �
 @MainActor final class Hotkeys { init(onPress: @escaping (Shortcut) -> Void, onRelease: @escaping (Shortcut) -> Void); func set(_ active: [Shortcut]) }
 ```
 
+- [ ] **Step 0: Look first:** does `CGEventSource.flagsState` show ⌃⌥ held in another app, and does the release event come when ⌃ is let go before Y?
 - [ ] **Step 1: Failing tests:** Y is key 16 on `com.apple.keylayout.US` and 6 on `com.apple.keylayout.German`; a layout without Latin letters falls back to the last one that has them.
 - [ ] **Step 2: Implement** with `RegisterEventHotKey` (no permission needed): registered when a request is on screen, removed when it is gone, renewed when the layout changes. ⌃⌥A only while a rule is offered (Task 6). A key that another app holds is not shown on its button.
 - [ ] **Step 3:** the keys call the same queue functions as the buttons. For a dangerous request ⌃⌥Y starts the hold, and letting go of any of the three keys ends it: while held, the modifiers are checked as well.
@@ -644,6 +659,7 @@ public enum Diff {
 // PermissionRequest.body: String? becomes content: Content?, enum Content { case text(String), diff([DiffLine], rest: String?) }
 ```
 
+- [ ] **Step 0: Look first:** a bridge started by an agent in a terminal and in Claude Desktop opens a file in a project under Documents; macOS must not ask.
 - [ ] **Step 1: Failing tests for the diff:** `same` and `removed` lines together (with the folded ones) are the old text, `same` and `added` the new one, for 200 random pairs; unchanged runs are folded beyond 3 lines around a change, as "12 unchanged lines"; lines that differ only in blanks at the end or in `\r` say so; a missing last newline shows; over 2,000 lines there is no matching, all old lines come first; hidden characters are spelled out as everywhere. A Codex patch keeps every line, file headers included; one that cannot be read is shown as plain text.
 - [ ] **Step 2: Failing tests for the bridge:** the first line of `old_string`, and how often it occurs with `replace_all`; at most 2 MB per file, 50 files and 200 ms in all, regular files only; a FIFO, a folder, a missing or unreadable file → no facts, and the request goes out in time all the same.
 - [ ] **Step 3: Failing test:** a link that leads to a special file is dangerous like the file itself.
@@ -711,6 +727,7 @@ extension RequestQueue {
 }
 ```
 
+- [ ] **Step 0: Look first:** which process keeps the display awake for a full-screen video in Safari and Chrome, a QuickTime film, a Keynote show and a call.
 - [ ] **Step 1: Failing tests:** switched on → quiet; full screen alone → not; full screen and the app itself (or its helper) keeps the display awake → quiet; `caffeinate` or another app keeps it awake → not. In the queue: held back, `.allow` and `.deny` return `false`; `open()` and the end of quiet mode show it, with a new half second; `handBack` answers with `.deferToAgent` only; nothing in quiet mode ever allows.
 - [ ] **Step 2:** run → fails. **Step 3: Implement**; run → passes.
 - [ ] **Step 4: Signals.** Full screen on the panel's display: the type of its current space (`CGSCopyManagedDisplaySpaces`, private, only read, looked up at run time like `TopSpace`; missing → never quiet by itself). Public window lists cannot tell it from a large window on a notch display. What keeps the display awake: `IOPMCopyAssertionsByProcess`. Asked when a request arrives, when the space changes, and every 2 s while one is held back.
