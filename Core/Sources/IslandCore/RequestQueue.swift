@@ -21,9 +21,15 @@ public final class RequestQueue {
     /// How long Allow has to be held for a dangerous request.
     public let holdTime: Duration
 
-    /// The screen is locked: nobody can see what they would be allowing.
+    /// The screen is locked, for example: nobody can see what they would be allowing.
     public var isPaused = false {
         didSet { if isPaused != oldValue { armsAt = nil } }
+    }
+
+    /// Without one nobody can answer here, and Codex shows nothing in its terminal while our hook waits. So every request
+    /// goes back to its agent at once.
+    public var hasDisplay = true {
+        didSet { if !hasDisplay { deferAll() } }
     }
 
     /// Allowed here, and not seen to start or end yet.
@@ -48,6 +54,7 @@ public final class RequestQueue {
     }
 
     public func enqueue(_ request: PermissionRequest, reply: @escaping (HookDecision) -> Void) {
+        guard hasDisplay else { return reply(.deferToAgent) }
         replies[request.id] = reply
         items.append(request)
     }
