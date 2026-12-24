@@ -30,6 +30,70 @@ struct ShellWord {
     var text: String { String(decoding: bytes, as: UTF8.self) }
     var isKnown: Bool { !bytes.contains(where: Unknown.contains) }
 
+    /// These bytes, with the variables among them.
+    func part(_ range: Range<Int>) -> ShellWord {
+        var word = self
+        let before = bytes[..<range.lowerBound].count(where: Unknown.contains)
+        word.bytes = Array(bytes[range])
+        word.places = Array(places[range])
+        word.variables = Array(variables[before...].prefix(word.bytes.count(where: Unknown.contains)))
+        return word
+    }
+
+    func dropping(_ count: Int) -> ShellWord { part(min(count, bytes.count)..<bytes.count) }
+
+    static func + (first: ShellWord, second: ShellWord) -> ShellWord {
+        var word = first
+        word.bytes += second.bytes
+        word.places += second.places
+        word.variables += second.variables
+        return word
+    }
+
+    /// "a{b,c}" as "ab" and "ac". Whether a brace was quoted is not known here, so there may be more than a shell makes.
+    /// - Returns: `nil` when they are too many.
+    var withoutBraces: [ShellWord]? {
+        guard hasPattern, bytes.contains(where: { $0 == "{" }) else { return [self] }
+        guard bytes.count <= 300 else { return nil }
+        var waiting = [self], done: [ShellWord] = []
+        while let word = waiting.popLast() {
+            guard let (range, commas) = word.braces else {
+                done.append(word)
+                continue
+            }
+            let edges = [range.lowerBound] + commas + [range.upperBound - 1]
+            for (start, end) in zip(edges, edges.dropFirst()).reversed() {
+                waiting.append(word.part(0..<range.lowerBound) + word.part(start + 1..<end) + word.part(range.upperBound..<word.bytes.count))
+            }
+            guard waiting.count + done.count <= 64 else { return nil }
+        }
+        return done.map { word in
+            var word = word
+            word.hasPattern = word.bytes.contains { $0 == "*" || $0 == "?" || $0 == "[" || $0 == "{" }
+            return word
+        }
+    }
+
+    /// The first pair of braces with a comma in it.
+    private var braces: (range: Range<Int>, commas: [Int])? {
+        for start in bytes.indices where bytes[start] == "{" {
+            var depth = 0, commas: [Int] = []
+            for index in start..<bytes.count {
+                switch bytes[index] {
+                case "{": depth += 1
+                case "}": depth -= 1
+                case "," where depth == 1: commas.append(index)
+                default: break
+                }
+                if depth == 0 {
+                    if !commas.isEmpty { return (start..<index + 1, commas) }
+                    break
+                }
+            }
+        }
+        return nil
+    }
+
     mutating func quote() { firstQuoted = firstQuoted ?? bytes.count }
 
     mutating func append(unknown byte: UInt8, name: String? = nil, isQuoted: Bool = true, at place: Int) {
@@ -44,9 +108,7 @@ struct ShellWord {
         let isAddition = bytes[equals - 1] == UInt8(ascii: "+")
         let name = bytes[..<(isAddition ? equals - 1 : equals)]
         guard let first = name.first, !first.isDigit, name.allSatisfy(\.isNamePart) else { return nil }
-        var value = self
-        value.bytes.removeFirst(equals + 1)
-        value.places.removeFirst(equals + 1)
+        var value = dropping(equals + 1)
         value.firstQuoted = nil
         return (String(decoding: name, as: UTF8.self), value, isAddition)
     }
@@ -67,6 +129,8 @@ final class ShellCommand {
     var words: [ShellWord] = []
     /// `nil` when the value cannot be known.
     var assignments: [(name: String, value: ShellWord?)] = []
+    /// "for name in values".
+    var loop: (name: String, values: [ShellWord])?
     /// The files after ">".
     var targets: [ShellWord] = []
 
@@ -224,10 +288,12 @@ struct ShellParser {
         let start = index
         if nextWord()?.text == "in" {
             skipBlanks()
+            var values: [ShellWord] = []
             while let word = nextWord() {
-                command.assignments.append((name, word))
+                values.append(word)
                 skipBlanks()
             }
+            command.loop = (name, values)
         } else {
             index = start
             command.assignments.append((name, nil))
@@ -276,7 +342,7 @@ struct ShellParser {
         var next = first
         while true {
             if let word = next {
-                let isArray = peek() == "(" && word.bytes.last == "="
+                let isArray = peek() == "(" && word.bytes.last.map { $0 == "=" } ?? false
                 if isArray { array() }
                 if command.words.isEmpty, let (name, value, isAddition) = word.assignment {
                     command.assignments.append((name, isArray || isAddition ? nil : value))
@@ -311,7 +377,8 @@ struct ShellParser {
                     index += 1
                     return nil
                 }
-                // Not in a place where a shell expects it, so rather one command too many than one too few.
+                // Not in a place where a shell expects it. A pattern of zsh can even run something in there.
+                isUnderstood = false
                 nested { $0.list(until: .parenthesis, input: .none) }
             default:
                 next = nextWord()
@@ -403,6 +470,12 @@ struct ShellParser {
     private mutating func nextWord() -> ShellWord? {
         let start = index
         var word = ShellWord()
+        if peek() == "=", peek(1) == "(" {
+            // To zsh this is a file with the output of a command, like "<(…)".
+            index += 2
+            nested { $0.list(until: .parenthesis, input: .none) }
+            word.append(unknown: ShellWord.Unknown.process, at: place(start))
+        }
         loop: while index < limit {
             let byte = bytes[index]
             guard Self.isSpecial[Int(byte)] else {
@@ -567,6 +640,12 @@ struct ShellParser {
         if peek() == "}" {
             index += 1
             return String(decoding: bytes[start..<index - 1], as: UTF8.self)
+        }
+        if index > start, peek() == "=" || peek() == ":" && peek(1) == "=" {
+            // "${name:=value}" sets it, if it has no value yet.
+            let command = ShellCommand(input: .none)
+            command.assignments = [(String(decoding: bytes[start..<index], as: UTF8.self), nil)]
+            commands.append(command)
         }
         nested { parser in
             var rest = ShellWord()

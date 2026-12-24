@@ -127,15 +127,16 @@ enum SpecialFiles {
         ".ssh", ".config/fish", ".config/git", ".git/hooks", ".husky", ".claude/hooks", ".gemini", "library/launchagents", "library/launchdaemons",
         "application support/agentisland",
     ].map { $0.split(separator: "/").map(String.init) }
-    private static let files = [".git/config", ".codex/config.toml", ".codex/hooks.json", ".agents/hooks.json"]
+    private static let files = [[".git", "config"], [".codex", "config.toml"], [".codex", "hooks.json"], [".agents", "hooks.json"]]
 
-    /// - Parameter folders: where a path may start that does not start at the root.
-    static func contain(_ path: String, from starts: [String?]) -> Bool {
-        starts.contains { isSpecial(resolve(path, from: $0)) }
+    /// - Parameters:
+    ///   - starts: where a path may start that does not start at the root
+    ///   - isPattern: "*", "?" and "[…]" stand for something else
+    static func contain(_ path: String, from starts: [String?], isPattern: Bool = false) -> Bool {
+        starts.contains { isSpecial(resolve(path, from: $0).map { Part($0, isPattern: isPattern) }) }
     }
 
-    /// Without regard to case, like the disk of nearly every Mac.
-    static func resolve(_ path: String, from folder: String?) -> [String] {
+    private static func resolve(_ path: String, from folder: String?) -> [String] {
         var full = path
         if path == "~" || path.hasPrefix("~/") {
             full = NSHomeDirectory() + path.dropFirst()
@@ -144,20 +145,51 @@ enum SpecialFiles {
         }
         var parts: [String] = []
         for part in full.split(separator: "/") where part != "." {
-            if part == ".." { _ = parts.popLast() } else { parts.append(part.lowercased()) }
+            if part == ".." { _ = parts.popLast() } else { parts.append(fold(part)) }
         }
+        // The same disk under its other names.
+        if parts.starts(with: ["system", "volumes", "data"]) { parts.removeFirst(3) }
+        if parts.first == "volumes" { parts.removeFirst(min(2, parts.count)) }
         return parts
     }
 
-    private static func isSpecial(_ parts: [String]) -> Bool {
-        guard let name = parts.last else { return false }
-        if names.contains(name) || parts.first == "etc" || parts.starts(with: ["private", "etc"]) { return true }
+    /// Without regard to case, like the disk of nearly every Mac. To it "ſ" is an "s" and "ﬁ" is "fi".
+    private static func fold(_ name: Substring) -> String {
+        name.utf8.allSatisfy { $0 < 128 } ? name.lowercased() : name.folding(options: .caseInsensitive, locale: nil)
+    }
+
+    /// One name in a path, of which not all may be known.
+    private struct Part {
+        let text: String
+        var isPattern: Bool
+
+        init(_ text: String, isPattern: Bool) {
+            let isUnknown = text.utf8.contains(where: ShellWord.Unknown.contains)
+            // What is not known at all could be anything, and saying so each time would help nobody.
+            let hasRest = isUnknown && !text.utf8.allSatisfy(ShellWord.Unknown.contains)
+            self.text = hasRest ? String(decoding: text.utf8.map { ShellWord.Unknown.contains($0) ? UInt8(ascii: "*") : $0 }, as: UTF8.self) : text
+            self.isPattern = isPattern || hasRest
+        }
+
+        func matches(_ name: String) -> Bool { isPattern ? fnmatch(text, name, FNM_PERIOD | FNM_NOESCAPE) == 0 : text == name }
+    }
+
+    private static func isSpecial(_ parts: [Part]) -> Bool {
+        guard let first = parts.first, let name = parts.last else { return false }
+        if name.isPattern ? names.contains(where: name.matches) : names.contains(name.text) { return true }
+        if first.matches("etc") || first.text == ".vol" || parts.count > 1 && first.matches("private") && parts[1].matches("etc") { return true }
         if parts.count > 1 {
             let parent = parts[parts.count - 2]
-            if files.contains(parent + "/" + name) || parent == ".claude" && name.hasPrefix("settings") && name.hasSuffix(".json") { return true }
+            if files.contains(where: { parent.matches($0[0]) && name.matches($0[1]) }) { return true }
+            if parent.matches(".claude") {
+                if name.text.hasPrefix("settings"), name.text.hasSuffix(".json") { return true }
+                if name.matches("settings.json") || name.matches("settings.local.json") { return true }
+            }
         }
         return folders.contains { folder in
-            parts.indices.contains { parts[$0...].starts(with: folder) }
+            parts.indices.contains { start in
+                parts.count - start >= folder.count && zip(parts[start...], folder).allSatisfy { $0.matches($1) }
+            }
         }
     }
 }
@@ -171,6 +203,7 @@ private struct DangerSearch {
     private var variables: [String: [ShellWord?]] = [:]
     /// Where a path may start: the agent's folder and those the command changes to.
     private var folders: [String?]
+    private var foldersArePatterns = false
     /// Commands tried so far. A few hundred bytes can stand for a great many.
     private var steps = 0
     /// How many bytes variables may still put into words, for the same reason.
@@ -198,15 +231,15 @@ private struct DangerSearch {
     }
 
     private mutating func look(at command: ShellCommand, level: Int) {
-        for (name, value) in command.assignments {
-            // More of them than this nobody follows.
-            guard variables[name, default: []].count < 16 else { continue }
-            let known = value.map { resolve($0, choice: 0).first ?? ShellWord() }
-            variables[name, default: []].append(known)
+        for (name, value) in command.assignments { set(name, to: value, level: level) }
+        if let (name, values) = command.loop {
+            for value in values {
+                for choice in choices(for: [value]) {
+                    for word in resolve(value, choice: choice) { learn(name, word) }
+                }
+            }
         }
-        let words = command.words + command.targets
-        let choices = words.flatMap(\.variables).compactMap { $0.name.flatMap { variables[$0]?.count } }.max() ?? 1
-        for choice in 0..<choices where steps <= 20_000 {
+        for choice in choices(for: command.words + command.targets) where steps <= 20_000 {
             steps += 1
             var words: [ShellWord] = [], targets: [ShellWord] = []
             for word in command.words { words += resolve(word, choice: choice) }
@@ -216,15 +249,67 @@ private struct DangerSearch {
         }
     }
 
+    // MARK: Variables
+
+    /// Which of its values each variable has; `nil` when there are too many combinations to try.
+    private typealias Choice = [String: Int]?
+
+    private func choices(for words: [ShellWord]) -> [Choice] {
+        var names = Set<String>()
+        for word in words {
+            for variable in word.variables {
+                if let name = variable.name, let values = variables[name], values.count > 1 { names.insert(name) }
+            }
+        }
+        var choices: [[String: Int]] = [[:]]
+        for name in names {
+            let count = variables[name]?.count ?? 0
+            guard choices.count * count <= 64 else { return [nil] }
+            choices = choices.flatMap { choice in (0..<count).map { choice.merging([name: $0]) { $1 } } }
+        }
+        return choices
+    }
+
+    private mutating func set(_ name: String, to value: ShellWord?, level: Int) {
+        guard let value else { return learn(name, nil) }
+        for choice in choices(for: [value]) {
+            let word = resolve(value, choice: choice, splits: false).first ?? ShellWord()
+            learn(name, word)
+            // Programs that other programs start.
+            if Self.programVariables.contains(name) { look(at: word.bytes, places: word.places, level: level + 1) }
+            if name.hasPrefix("GIT_CONFIG_KEY") || name == "GIT_CONFIG_PARAMETERS" { add(.unknownProgram, word) }
+        }
+    }
+
+    private static let programVariables: Set<String> = [
+        "EDITOR", "VISUAL", "PAGER", "GIT_EDITOR", "GIT_SEQUENCE_EDITOR", "GIT_PAGER", "GIT_SSH", "GIT_SSH_COMMAND", "GIT_EXTERNAL_DIFF",
+        "GIT_ASKPASS", "SSH_ASKPASS", "PROMPT_COMMAND",
+    ]
+
+    private mutating func learn(_ name: String, _ value: ShellWord?) {
+        let known = variables[name, default: []]
+        // After so many of them nobody follows any more, and it can be anything.
+        guard known.count < 16 else { return }
+        guard !known.contains(where: { $0?.bytes == value?.bytes && $0?.hasPattern == value?.hasPattern }) else { return }
+        variables[name] = known + [known.count == 15 ? nil : value]
+    }
+
     /// Puts the values of variables in their place. Like in a shell, one without quotes can become several words or none.
-    private mutating func resolve(_ word: ShellWord, choice: Int) -> [ShellWord] {
+    private mutating func resolve(_ word: ShellWord, choice: Choice, splits: Bool = true) -> [ShellWord] {
+        guard splits else { return substitute(word, choice: choice, splits: false) }
+        guard let words = word.withoutBraces else {
+            add(.unknownProgram, word)
+            return [word]
+        }
+        return words.flatMap { substitute($0, choice: choice, splits: true) }
+    }
+
+    private mutating func substitute(_ word: ShellWord, choice: Choice, splits: Bool) -> [ShellWord] {
         guard word.variables.contains(where: { $0.name.map { variables[$0] != nil } ?? false }) else { return [word] }
         var result: [ShellWord] = []
         var current = word
-        current.bytes = []
-        current.places = []
-        current.variables = []
-        var isOpen = word.firstQuoted != nil
+        (current.bytes, current.places, current.variables) = ([], [], [])
+        var isOpen = word.firstQuoted != nil || !splits
         var variable = word.variables.makeIterator()
         for (byte, place) in zip(word.bytes, word.places) {
             guard ShellWord.Unknown.contains(byte), let known = variable.next() else {
@@ -233,23 +318,29 @@ private struct DangerSearch {
                 isOpen = true
                 continue
             }
-            guard let values = known.name.flatMap({ variables[$0] }), let value = values[min(choice, values.count - 1)],
-                  value.bytes.count <= budget else {
-                current.append(unknown: byte, isQuoted: known.isQuoted, at: place)
+            let values = known.name.flatMap { variables[$0] } ?? []
+            let index = values.count == 1 ? 0 : known.name.flatMap { choice?[$0] }
+            guard let index, let value = values[index], value.bytes.count <= budget else {
+                // One that is only known outside of this command keeps its name.
+                current.append(unknown: byte, name: values.isEmpty ? known.name : nil, isQuoted: known.isQuoted, at: place)
                 isOpen = true
                 continue
             }
             budget -= value.bytes.count
+            let isSplit = splits && !known.isQuoted
+            if value.hasPattern || isSplit && value.bytes.contains(where: { $0 == "*" || $0 == "?" || $0 == "[" }) { current.hasPattern = true }
             var inner = value.variables.makeIterator()
             for (byte, place) in zip(value.bytes, value.places) {
-                if byte.isBlank, !known.isQuoted {
+                if byte.isBlank, isSplit {
                     if isOpen { result.append(current) }
                     (current.bytes, current.places, current.variables, isOpen) = ([], [], [], false)
                     continue
                 }
                 current.bytes.append(byte)
                 current.places.append(place)
-                if ShellWord.Unknown.contains(byte), let next = inner.next() { current.variables.append(.init(name: nil, isQuoted: next.isQuoted)) }
+                if ShellWord.Unknown.contains(byte), let next = inner.next() {
+                    current.variables.append(.init(name: next.name, isQuoted: known.isQuoted))
+                }
                 isOpen = true
             }
         }
@@ -279,12 +370,22 @@ private struct DangerSearch {
         if let helper = Helper.all[name] {
             if name == "sudo" || name == "doas" || name == "su" { add(.administrator, program) }
             if name == "command", let option = arguments.first?.text, option.hasPrefix("-"), option.lowercased().contains("v") { return }
-            var rest = helper.skip(in: arguments)
-            if name == "env", let text = Self.value(of: "S", long: "split-string", in: arguments) {
-                return look(at: text.bytes, places: text.places, level: level + 1)
+            if name == "env" {
+                for text in Self.values(of: "S", long: "split-string", in: arguments) { look(at: text.bytes, places: text.places, level: level + 1) }
             }
-            if name == "su" { rest = Self.value(of: "c", long: "command", in: arguments).map { [$0] } ?? [] }
-            if helper.takesText { return look(atText: rest, by: program, level: level) }
+            if name == "su" {
+                return Self.values(of: "c", long: "command", in: arguments).forEach { look(atText: [$0], by: program, level: level) }
+            }
+            var (rest, assignments) = helper.skip(in: arguments)
+            if helper.takesText { return rest.isEmpty ? read(input, by: program, level: level) : look(atText: rest, by: program, level: level) }
+            for (name, value) in assignments { set(name, to: value, level: level) }
+            if name == "xargs" || name == "gxargs", !rest.isEmpty {
+                // What it reads comes last, and can be anything.
+                var items = ShellWord()
+                items.append(unknown: ShellWord.Unknown.output, at: program.range.lowerBound)
+                items.range = program.range
+                rest.append(items)
+            }
             return run(rest, input: helper.passesInput ? input : .none, level: level)
         }
 
@@ -303,9 +404,13 @@ private struct DangerSearch {
                 add(.wipesDisk, program, verb)
             }
         case "git":
-            git(program, arguments)
+            git(program, arguments, level: level)
         case "awk", "gawk", "mawk":
-            for word in arguments where word.text.contains("system") { judge(word) }
+            let texts = arguments.map(\.text)
+            if texts.contains(where: { $0.contains("system") || $0.contains("|") }) {
+                for word in arguments { search(word.bytes, places: word.places, isCode: true) }
+            }
+            for (word, text) in zip(arguments, texts) where text.contains(">") { judgeNames(in: word) }
         case "find", "gfind":
             if let option = arguments.first(where: { $0.text == "-delete" }) { add(.deletes, program, option) }
             var rest = arguments[...]
@@ -321,9 +426,9 @@ private struct DangerSearch {
         case "sh", "bash", "zsh", "dash", "ksh", "fish", "csh", "tcsh":
             shell(program, arguments, input: input, level: level)
         case "source", ".":
-            if let file = arguments.first, file.bytes.contains(ShellWord.Unknown.process) { add(.runsUnseen, program, file) }
+            if let file = arguments.first { script(file, by: program, input: input, level: level) }
         case "ssh":
-            let rest = Helper(short: "bBcDeEFiIJLlmoOpPQRSwW", long: []).skip(in: arguments).dropFirst()
+            let rest = Helper(short: "bBcDeEFiIJLlmoOpPQRSwW", long: []).skip(in: arguments).rest.dropFirst()
             if rest.isEmpty { return read(input, by: program, level: level) }
             look(atText: Array(rest), by: program, level: level)
         case "trap":
@@ -337,9 +442,13 @@ private struct DangerSearch {
             command.assignments = arguments.compactMap(\.assignment).map { ($0.name, $0.value) }
             look(at: command, level: level)
         case "read", "mapfile", "readarray":
-            for word in arguments where word.isKnown { variables[word.text, default: []].append(nil) }
+            for word in arguments where word.isKnown { learn(word.text, nil) }
+        case "printf":
+            for word in Self.values(of: "v", long: "", in: Array(arguments.prefix(2))) { learn(word.text, nil) }
         case "cd", "pushd":
-            if let folder = arguments.first(where: { $0.bytes.first != "-" })?.text, folders.count < 8 {
+            if let word = arguments.first(where: { $0.bytes.first != "-" }), folders.count < 8 {
+                let folder = word.text
+                if word.hasPattern { foldersArePatterns = true }
                 folders += folders.map { folder.hasPrefix("/") || folder.hasPrefix("~") ? folder : ($0.map { $0 + "/" } ?? "") + folder }
             }
         case "apply_patch":
@@ -356,38 +465,55 @@ private struct DangerSearch {
 
     /// - Returns: `nil` when it depends on something that is not known.
     private static func name(of word: ShellWord) -> String? {
+        // Several words, of which only the first is the program: braces that are still there, and output without quotes.
+        if word.hasPattern, word.bytes.count > 1, word.bytes.contains(where: { $0 == "{" }) { return nil }
+        if word.variables.contains(where: { $0.name == nil && !$0.isQuoted }) { return nil }
         var name = word.bytes.lastIndex { $0 == "/" }.map { word.bytes[($0 + 1)...] } ?? word.bytes[...]
         // To zsh "=rm" is the path of rm.
         if name.first == "=" { name = name.dropFirst() }
         if name.contains(where: ShellWord.Unknown.contains) { return nil }
-        if word.hasPattern, name.count > 1, name.contains(where: { $0 == "*" || $0 == "?" || $0 == "[" || $0 == "{" }) { return nil }
+        if word.hasPattern, name.count > 1, name.contains(where: { $0 == "*" || $0 == "?" || $0 == "[" }) { return nil }
         return String(decoding: name, as: UTF8.self).lowercased()
     }
 
-    /// "-c value", "-cvalue", "--long value" or "--long=value".
-    private static func value(of letter: Character, long: String, in arguments: [ShellWord]) -> ShellWord? {
+    /// "-c value", "-cvalue", "--long value" or "--long=value", each time it is given.
+    private static func values(of letter: Character, long: String, in arguments: [ShellWord]) -> [ShellWord] {
+        var result: [ShellWord] = []
         for (index, word) in arguments.enumerated() where word.bytes.first == "-" {
             let text = word.text
-            let next = index + 1 < arguments.count ? arguments[index + 1] : nil
-            if text == "--" + long { return next }
+            let next = index + 1 < arguments.count ? [arguments[index + 1]] : []
             if text.hasPrefix("--") {
-                if text.hasPrefix("--\(long)=") { return word.dropping(long.utf8.count + 3) }
-                continue
+                if text == "--" + long { result += next }
+                if text.hasPrefix("--\(long)=") { result.append(word.dropping(long.utf8.count + 3)) }
+            } else if let place = text.firstIndex(of: letter) {
+                result += text.index(after: place) == text.endIndex ? next : [word.dropping(text[...place].utf8.count)]
             }
-            guard let place = text.firstIndex(of: letter) else { continue }
-            return text.index(after: place) == text.endIndex ? next : word.dropping(text[...place].utf8.count)
         }
-        return nil
+        return result
     }
 
-    private mutating func git(_ program: ShellWord, _ arguments: [ShellWord]) {
-        let rest = Helper(short: "Cc", long: ["git-dir", "work-tree", "namespace", "super-prefix", "config-env", "attr-source"]).skip(in: arguments)
+    private mutating func git(_ program: ShellWord, _ arguments: [ShellWord], level: Int) {
+        let ownOptions = Helper(short: "Cc", long: ["git-dir", "work-tree", "namespace", "super-prefix", "config-env", "attr-source"])
+        let rest = ownOptions.skip(in: arguments).rest
+        let settings = arguments.dropLast(rest.count)
+        for word in Self.values(of: "c", long: "", in: Array(settings)) { gitSetting(word, by: program, level: level) }
+        if let word = settings.first(where: { $0.text.hasPrefix("--config-env") }) { add(.unknownProgram, program, word) }
         guard let verb = rest.first else { return }
         let options = rest.dropFirst()
         let verbAndOptions = [program.range, verb.range] + options.prefix { $0.bytes.first == "-" }.map(\.range)
         switch verb.text {
-        case _ where !verb.isKnown:
+        case _ where !verb.isKnown || verb.hasPattern:
             add(.unknownProgram, program, verb)
+        case "rebase":
+            for text in Self.values(of: "x", long: "exec", in: Array(options)) { look(atText: [text], by: program, level: level) }
+        case "submodule":
+            if let index = options.firstIndex(where: { $0.text == "foreach" }) {
+                look(atText: options[(index + 1)...].drop { $0.bytes.first == "-" }.map(\.self), by: program, level: level)
+            }
+        case "bisect":
+            if options.first?.text == "run" { run(options.dropFirst(), level: level) }
+        case "filter-branch":
+            for word in options { search(word.bytes, places: word.places, isCode: false) }
         case "push":
             add(.publishes, verbAndOptions)
         case "clean":
@@ -404,6 +530,27 @@ private struct DangerSearch {
             if !reads, texts.contains(where: changes.contains) || texts.filter({ !$0.hasPrefix("-") }).count > 1 { add(.specialFile, program, verb) }
         default:
             break
+        }
+    }
+
+    /// "-c key=value", which can name a program for git to start.
+    private mutating func gitSetting(_ word: ShellWord, by program: ShellWord, level: Int) {
+        let text = word.text
+        let key = text.prefix { $0 != "=" }.lowercased()
+        var value = word.dropping(key.utf8.count + 1)
+        let isShell = value.bytes.first == "!"
+        if isShell { value = value.dropping(1) }
+        if key.utf8.contains(where: ShellWord.Unknown.contains) {
+            add(.unknownProgram, program, word)
+        } else if key.hasPrefix("include") || key == "core.hookspath" && !["", "/dev/null"].contains(value.text) {
+            add(.runsUnseen, program, word)
+        } else if key.hasPrefix("alias."), !isShell {
+            let place = value.places.first ?? word.range.lowerBound
+            look(at: Array("git ".utf8) + value.bytes, places: [place, place, place, place] + value.places, level: level + 1)
+        } else if ["alias.", "pager.", "filter.", "credential.", "merge.", "mergetool.", "diff.", "difftool.", "gpg."].contains(where: key.hasPrefix)
+            || ["core.sshcommand", "core.pager", "core.editor", "core.askpass", "core.gitproxy", "core.fsmonitor", "sequence.editor",
+                "interactive.difffilter"].contains(key) {
+            look(at: value.bytes, places: value.places, level: level + 1)
         }
     }
 
@@ -439,7 +586,13 @@ private struct DangerSearch {
         }
         if hasText { return look(atText: Array(arguments.dropFirst(index).prefix(1)), by: program, level: level) }
         guard !readsInput, index < arguments.count, !arguments[index].isInput else { return read(input, by: program, level: level) }
-        if arguments[index].bytes.contains(ShellWord.Unknown.process) { add(.runsUnseen, program, arguments[index]) }
+        script(arguments[index], by: program, input: input, level: level)
+    }
+
+    private mutating func script(_ file: ShellWord, by program: ShellWord, input: ShellCommand.Input, level: Int) {
+        if file.isInput { return read(input, by: program, level: level) }
+        // Another command writes it, so there is nothing to look at yet.
+        if file.bytes.contains(ShellWord.Unknown.process) || file.text.hasPrefix("/dev/fd/") { add(.runsUnseen, program, file) }
     }
 
     /// A shell takes its commands from here.
@@ -462,14 +615,19 @@ private struct DangerSearch {
     }
 
     private mutating func code(_ language: Language, _ program: ShellWord, _ arguments: [ShellWord], input: ShellCommand.Input) {
+        if language.hasEval, arguments.first?.text == "eval" { return arguments.dropFirst().forEach { judge($0, by: program) } }
         var index = 0, hasCode = false, changesFiles = false
         options: while index < arguments.count, arguments[index].bytes.first == "-", arguments[index].bytes.count > 1 {
             let word = arguments[index], option = word.text
             index += 1
             if option.hasPrefix("--") {
-                if ["--eval", "--print", "--run"].contains(option), index < arguments.count {
+                let name = option.prefix { $0 != "=" }
+                if ["--eval", "--print", "--run"].contains(name), name != option {
                     hasCode = true
-                    judge(arguments[index])
+                    judge(word.dropping(name.utf8.count + 1), by: program)
+                } else if ["--eval", "--print", "--run"].contains(name), index < arguments.count {
+                    hasCode = true
+                    judge(arguments[index], by: program)
                     index += 1
                 } else if ["--require", "--import", "--loader"].contains(option) {
                     index += 1
@@ -488,7 +646,7 @@ private struct DangerSearch {
                     // "node -pe" wants its code after the last of them.
                     if !isLast, language.code.contains(option.last ?? " ") { continue }
                     hasCode = true
-                    if isLast, index < arguments.count { judge(arguments[index]) } else { judge(word) }
+                    if isLast, index < arguments.count { judge(arguments[index], by: program) } else { judge(word, by: program) }
                     index += isLast ? 1 : 0
                     break
                 }
@@ -501,23 +659,28 @@ private struct DangerSearch {
         if changesFiles { arguments.dropFirst(index).forEach { write(to: $0) } }
         guard !hasCode else { return }
         if index < arguments.count, !arguments[index].isInput {
-            if arguments[index].bytes.contains(ShellWord.Unknown.process) { add(.runsUnseen, program, arguments[index]) }
-            return
+            return script(arguments[index], by: program, input: input, level: 0)
         }
         switch input {
         case .none, .file: break
-        case .text(let text): judge(text)
+        case .text(let text): judge(text, by: program)
         case .pipe: add(.runsUnseen, program)
         }
     }
 
     /// Another language is not understood, but commands and names of files in it stand out.
-    private mutating func judge(_ code: ShellWord) {
+    private mutating func judge(_ code: ShellWord, by program: ShellWord) {
+        // All of it comes from somewhere else.
+        if let first = code.bytes.first(where: { !$0.isBlank }), ShellWord.Unknown.contains(first) {
+            return add(first == ShellWord.Unknown.variable ? .unknownProgram : .runsUnseen, program, code)
+        }
         search(code.bytes, places: code.places, isCode: true)
         let text = code.text
-        let writes = text.contains("write") || ["'w", "\"w", "'a'", "\"a\""].contains(where: text.contains)
-        guard writes else { return }
-        let names = text.split { "\"'`()[], \n\t".contains($0) }
+        if text.contains("write") || ["'w", "\"w", "'a'", "\"a\""].contains(where: text.contains) { judgeNames(in: code) }
+    }
+
+    private mutating func judgeNames(in code: ShellWord) {
+        let names = code.text.split { "\"'`()[], \n\t".contains($0) }
         if names.contains(where: { SpecialFiles.contain(String($0), from: folders) }) { add(.specialFile, code) }
     }
 
@@ -562,7 +725,11 @@ private struct DangerSearch {
     // MARK: Files
 
     private mutating func write(to word: ShellWord) {
-        if SpecialFiles.contain(word.text, from: folders) { add(.specialFile, word) }
+        if contain(word.text, isPattern: word.hasPattern) { add(.specialFile, word) }
+    }
+
+    private func contain(_ path: String, isPattern: Bool) -> Bool {
+        SpecialFiles.contain(path, from: folders, isPattern: isPattern || foldersArePatterns)
     }
 
     private mutating func writer(_ name: String, _ program: ShellWord, _ arguments: [ShellWord]) {
@@ -571,7 +738,7 @@ private struct DangerSearch {
         case "tee", "gtee":
             files.forEach { write(to: $0) }
         case "cp", "mv", "ln", "install", "rsync", "ditto", "gcp", "gmv", "ginstall":
-            let folder = Self.value(of: "t", long: "target-directory", in: name == "rsync" ? [] : arguments)
+            let folder = Self.values(of: "t", long: "target-directory", in: name == "rsync" ? [] : arguments).last
             guard let target = folder ?? files.last else { return }
             write(to: target)
             let isFolder = folder != nil || files.count > 2 || target.text.hasSuffix("/") || ["~", ".", ".."].contains(target.text)
@@ -580,17 +747,19 @@ private struct DangerSearch {
                 if name == "mv" || name == "gmv" { write(to: source) }
                 guard isFolder else { continue }
                 let copy = target.text + "/" + (source.text.split(separator: "/").last ?? "")
-                if SpecialFiles.contain(copy, from: folders) { add(.specialFile, source, target) }
+                if contain(copy, isPattern: source.hasPattern || target.hasPattern) { add(.specialFile, source, target) }
             }
         case "sed", "gsed":
             let options = arguments.map(\.text).filter { $0.hasPrefix("-") }
             if options.contains(where: { $0.hasPrefix("--in-place") || !$0.hasPrefix("--") && $0.lowercased().contains("i") }) {
                 files.forEach { write(to: $0) }
             }
+            // "w file" is a command of its own.
+            for word in arguments where word.text.contains("w ") { judgeNames(in: word) }
         case "curl":
-            if let file = Self.value(of: "o", long: "output", in: arguments) { write(to: file) }
+            Self.values(of: "o", long: "output", in: arguments).forEach { write(to: $0) }
         case "wget":
-            if let file = Self.value(of: "O", long: "output-document", in: arguments) { write(to: file) }
+            Self.values(of: "O", long: "output-document", in: arguments).forEach { write(to: $0) }
         case "patch":
             if let file = files.first { write(to: file) }
         default:
@@ -602,15 +771,6 @@ private struct DangerSearch {
 private extension ShellWord {
     /// "-" and its longer names.
     var isInput: Bool { ["-", "/dev/stdin", "/dev/fd/0"].contains(text) }
-
-    func dropping(_ count: Int) -> ShellWord {
-        var word = self
-        let count = min(count, bytes.count)
-        word.variables.removeFirst(bytes[..<count].count(where: Unknown.contains))
-        word.bytes.removeFirst(count)
-        word.places.removeFirst(count)
-        return word
-    }
 }
 
 /// A program that starts the one named after its own options.
@@ -660,8 +820,10 @@ private struct Helper {
         return all
     }()
 
-    func skip(in arguments: [ShellWord]) -> [ShellWord] {
+    /// - Returns: the program with what it is given, and the variables set before it.
+    func skip(in arguments: [ShellWord]) -> (rest: [ShellWord], assignments: [(name: String, value: ShellWord)]) {
         var index = 0
+        var assignments: [(name: String, value: ShellWord)] = []
         while index < arguments.count {
             let word = arguments[index], text = word.text
             if text == "--" {
@@ -680,13 +842,14 @@ private struct Helper {
                 } else {
                     index += 1
                 }
-            } else if word.assignment != nil {
+            } else if !takesText, let (name, value, _) = word.assignment {
+                assignments.append((name, value))
                 index += 1
             } else {
                 break
             }
         }
-        return Array(arguments.dropFirst(index + others))
+        return (Array(arguments.dropFirst(index + others)), assignments)
     }
 }
 
@@ -697,6 +860,8 @@ private struct Language {
     /// Options with another value.
     let values: String
     var hasModules = false
+    /// "deno eval …".
+    var hasEval = false
     var changesFiles = false
 
     init?(_ name: String) {
@@ -705,7 +870,8 @@ private struct Language {
         case "python", "pythonw", "pypy": (code, values, hasModules) = ("c", "WX", true)
         case "perl": (code, values, changesFiles) = ("eE", "IMmF", true)
         case "ruby": (code, values, changesFiles) = ("e", "rICEF", true)
-        case "node", "bun", "deno": (code, values) = ("ep", "r")
+        case "node", "bun": (code, values) = ("ep", "r")
+        case "deno": (code, values, hasEval) = ("", "", true)
         case "php": (code, values) = ("rBE", "dfcz")
         case "osascript": (code, values) = ("e", "ls")
         case "lua", "luajit", "rscript": (code, values) = ("e", "l")

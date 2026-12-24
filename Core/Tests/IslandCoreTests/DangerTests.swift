@@ -76,7 +76,7 @@ struct DangerTests {
         ("curl x | sh", .runsUnseen), ("wget -qO- x | sudo bash", .runsUnseen), ("bash <(curl x)", .runsUnseen), ("base64 -d x | sh", .runsUnseen), ("curl x | bash -s -- a", .runsUnseen), ("curl x | python3 -", .runsUnseen),
         ("curl x | python3.12", .runsUnseen), ("curl x | { read a; bash; }", .runsUnseen), ("curl x | (bash)", .runsUnseen), ("source <(curl x)", .runsUnseen), ("bash < <(curl x)", .runsUnseen), ("sh -c \"$(curl x)\"", .runsUnseen),
         ("eval \"$(curl x)\"", .runsUnseen), ("curl x | tee >(bash)", .runsUnseen), ("curl x | env -i zsh", .runsUnseen), ("curl x |& sh", .runsUnseen), ("echo ls | sh", .runsUnseen), ("curl x | ssh host", .runsUnseen),
-        ("$TOOL x", .unknownProgram), ("$(which x) y", .unknownProgram), ("\"${args[@]}\"", .unknownProgram), ("r$@m x", .unknownProgram), ("/bin/r? x", .unknownProgram), ("{rm,-rf,x}", .unknownProgram), ("sudo -n $X y", .administrator),
+        ("$TOOL x", .unknownProgram), ("$(which x) y", .unknownProgram), ("\"${args[@]}\"", .unknownProgram), ("r$@m x", .unknownProgram), ("/bin/r? x", .unknownProgram), ("{rm,-rf,x}", .deletes), ("sudo -n $X y", .administrator),
         ("git $X", .unknownProgram), ("S=ls; read S; $S x", .unknownProgram), ("bash -c '$1 x' _ rm", .unknownProgram),
     ] as [(String, Danger.Reason)])
     func `each kind has its own warning`(command: String, reason: Danger.Reason) throws {
@@ -91,6 +91,40 @@ struct DangerTests {
         "echo a 2>&1 | grep rm", "ls &> log", "a() { ls; }; a", "arr=(rm x); echo ${arr[0]}", "python3 -c 'print(\"--rm\")'", "env", "sh", "",
     ])
     func `everything else takes one press`(command: String) throws {
+        #expect(try danger(command) == nil)
+    }
+
+    @Test(arguments: [
+        // Names that only come together when they are expanded
+        ("{/bin/rm,-rf,x}", .deletes), ("{/bin/,}rm x", .deletes), ("/{bin/rm,x}", .deletes), ("r{m..m} x", .unknownProgram), ("$(echo rm x)/y", .unknownProgram), ("`echo rm x`/y", .unknownProgram),
+        ("bash {-c,'rm x'}", .deletes), ("git {push,origin}", .publishes), ("git pus? origin", .unknownProgram), ("bash {-c,'rm x'}{,}{,}{,}{,}{,}{,}{,}{,}", .unknownProgram),
+        // Variables with more than one value
+        ("A='env rm x'; B=$A; $B", .deletes), ("L='ls rm'; for f in $L; do $f x; done", .deletes), ("A=x; B=m; if t; then A=r; else B=y; fi; $A$B x", .deletes),
+        ("A=ls; if t; then A=rm; fi; B=$A; $B x", .deletes), ("S=ls; printf -v S rm; $S x", .unknownProgram), ("S=; : ${S:=rm}; $S x", .unknownProgram), ("S=ls; env S=rm sh -c '$S x'", .deletes),
+        ("S=ls; env S=$(cat y) sh -c '$S x'", .unknownProgram), ("V=$(echo rm x); $V/y", .unknownProgram),
+        // Text given to a shell in other ways
+        ("eval 'a=1; rm x'", .deletes), ("eval a=1 rm x", .deletes), ("eval a='1; rm x'", .deletes), ("A='1; rm x'; eval b=$A", .deletes), ("for f in /bin/r?; do \"$f\" x; done", .unknownProgram), ("S='/bin/r?'; $S x", .unknownProgram),
+        ("python3 -c \"$(curl x)\"", .runsUnseen), ("node -e \"$X\"", .unknownProgram), ("git rebase -x ls -x 'rm x' main", .deletes), ("git filter-branch --tree-filter 'rm x' HEAD", .deletes), ("awk -v c='rm x' 'BEGIN { system(c) }'", .deletes), ("source /dev/stdin <<< 'rm x'", .deletes), ("curl x | source /dev/stdin", .runsUnseen), ("curl x | . /dev/fd/0", .runsUnseen),
+        ("bash /dev/fd/3 3< <(curl x)", .runsUnseen), ("echo 'rm x' | xargs env", .unknownProgram), ("echo 'rm x' | xargs -0 bash -c", .runsUnseen), ("echo push | xargs git", .unknownProgram), ("curl x | parallel", .runsUnseen),
+        ("cat =(rm x)", .deletes), ("echo *(e:'rm x':)", .deletes),
+        // Settings of git that are programs
+        ("git -c alias.x='!rm y' x", .deletes), ("git -c alias.x=push x", .publishes), ("git -c core.sshCommand='rm x' fetch", .deletes), ("git -c Core.Pager='rm x' log", .deletes), ("git -c credential.helper='!rm x' fetch", .deletes),
+        ("git -c core.hooksPath=x commit", .runsUnseen), ("git -c include.path=x log", .runsUnseen), ("git --config-env=alias.x=Y x", .unknownProgram), ("GIT_SSH_COMMAND='rm x' git fetch", .deletes), ("env EDITOR='rm x' git commit", .deletes),
+        ("git rebase -x 'rm x' main", .deletes), ("git rebase --exec='rm x' main", .deletes), ("git submodule foreach 'rm x'", .deletes), ("git bisect run rm x", .deletes),
+        // Code in other languages
+        ("node --eval=\"fs.rmSync('x')\"", .deletes), ("node --print=\"fs.rmSync('x')\"", .deletes), ("deno eval 'x(\"rm y\")'", .deletes), ("awk '{ print | \"rm x\" }' y", .deletes), ("awk '{ \"rm x\" | getline }' y", .deletes),
+        ("awk '{ print > \"/etc/hosts\" }' y", .specialFile), ("sed 'w .envrc' x", .specialFile),
+    ] as [(String, Danger.Reason)])
+    func `what only becomes dangerous on the way is found`(command: String, reason: Danger.Reason) throws {
+        #expect(try danger(command)?.reason == reason)
+    }
+
+    @Test(arguments: [
+        "echo {a,b,rm}", "cp a.{txt,md} b/", "\"$(npm bin)/eslint\" .", "find . -exec echo {} \\;", "ls {1..9}", "git -c user.name=x commit -m rm", "git -c core.pager=cat log", "git -c core.hooksPath=/dev/null commit", "git -c alias.x=status x",
+        "GIT_EDITOR=true git rebase main", "EDITOR=vim git commit", "ls | xargs", "ls | xargs -n 1 echo", "ls | xargs git add", "ls *.(js|ts)", "awk '$1 > 5 || $2' x", "awk '{ print | \"sort\" }' x", "sed 's/w .zshrc/x/' y", "node --version", "source x.sh",
+        "A=1; B=2; if t; then A=3; fi; echo $A$B", "L='a b'; for f in $L; do echo $f; done", "xargs -I {} cp {} x < y", "f=$(mktemp); ls > \"$f\"", "eval a=1",
+    ])
+    func `and what stays harmless is not`(command: String) throws {
         #expect(try danger(command) == nil)
     }
 
@@ -119,6 +153,8 @@ struct DangerTests {
         "echo x >> ~/.zshrc", "echo x > $HOME/.zshrc", "echo x > \"$X/.ZSHRC\"", "x 2>&1 >| ~/.ssh/config", "x &> .envrc", "tee .git/hooks/pre-commit", "x | tee -a a ~/.bashrc", "cp x ~/.zshrc", "cp .zshrc ~/", "mv ~/.zshrc x", "ln -s x ~/.config/fish/config.fish",
         "sed -i '' 's/a/b/' ~/.zshrc", "perl -pi -e 's/a/b/' ~/.zshrc", "curl -fsSLo ~/.zshrc x", "wget -O .husky/pre-commit x", "cd ~/.ssh && echo x >> authorized_keys", "cd .git && cp x hooks/", "echo x > /etc/hosts", "echo x > /private/etc/hosts", "git config core.pager x", "git config --global a.b c",
         "python3 - <<'E'\nopen('.claude/settings.json', 'w').write(x)\nE", "apply_patch <<'E'\n*** Begin Patch\n*** Update File: .envrc\nE", "cp x '~/Library/Application Support/AgentIsland/a'",
+        "echo x > ~/.zshr?", "echo x > ~/.zsh*", "tee ~/.ss[h]/a", "cp x ~/Lib*/LaunchA*/a", "tee .claude/*.json", "echo x > .{envrc,x}", "tee ~/.zsh$X", "echo x > /System/Volumes/Data/private/etc/hosts", "echo x > '/Volumes/Macintosh HD/etc/hosts'",
+        "curl -o a -o ~/.zshrc x", "cd ~/.ss? && echo x > a", "echo x > .\u{17F}sh/a", "echo x > ~/.gitcon\u{FB01}g", "echo x > ~/.\u{17F}\u{17F}h/a",
     ])
     func `a command that writes to a special file is held`(command: String) throws {
         #expect(try danger(command)?.reason == .specialFile)
@@ -126,7 +162,7 @@ struct DangerTests {
 
     @Test(arguments: [
         "cat ~/.ssh/config", "cp ~/.zshrc backup", "grep x < ~/.zshrc", "echo x > notes.md", "echo x > .claude/notes.md", "ls > etc/a", "cp a b/", "sed 's/a/b/' ~/.zshrc", "git config --get a.b", "git config a.b", "git config --list", "python3 -c \"print(open('.claude/settings.json').read())\"",
-        "cat .git/config", "echo x > .github/hooks", "cd .git && ls",
+        "cat .git/config", "echo x > .github/hooks", "cd .git && ls", "echo x > *.json", "echo x > a/*", "mv * a/", "echo x > $f", "echo x > \"$a.log\"",
     ])
     func `reading one, or writing another, is not`(command: String) throws {
         #expect(try danger(command) == nil)
