@@ -101,8 +101,8 @@ public enum HookReply {
 }
 ```
 
-- [ ] **Step 1: Failing tests for events.** `hook_event_name` (Claude Code, Codex) and `hookEventName` (Antigravity) both give `name`. `isPermissionRequest` is true only for `PermissionRequest` (Claude Code, Codex) and `PreToolUse` (Antigravity). `[]`, `""` and `{}` throw.
-- [ ] **Step 2: Failing tests for replies**, comparing parsed JSON:
+- [x] **Step 1: Failing tests for events.** `hook_event_name` (Claude Code, Codex) and `hookEventName` (Antigravity) both give `name`. `isPermissionRequest` is true only for `PermissionRequest` (Claude Code, Codex) and `PreToolUse` (Antigravity). `[]`, `""` and `{}` throw.
+- [x] **Step 2: Failing tests for replies**, comparing parsed JSON:
 
 | Agent | Decision | Output |
 |---|---|---|
@@ -115,9 +115,9 @@ public enum HookReply {
 | antigravity | `.deferToAgent` | `{"decision":"force_ask"}` |
 | any | any, `isPermissionRequest: false` | `nil` |
 
-- [ ] **Step 3:** `swift test --package-path Core` → fails to compile (types missing).
-- [ ] **Step 4: Implement**, then `swift test --package-path Core` → all pass.
-- [ ] **Step 5: Commit** `Add core package with hook events and replies`.
+- [x] **Step 3:** `swift test --package-path Core` → fails to compile (types missing).
+- [x] **Step 4: Implement**, then `swift test --package-path Core` → all pass.
+- [x] **Step 5: Commit** `Add core package with hook events and replies`.
 
 ### Task 2: Wire messages
 
@@ -137,9 +137,9 @@ public enum Wire {
 }
 ```
 
-- [ ] **Step 1: Failing tests:** both messages survive encode → decode; a payload with newlines and emoji still encodes to exactly one line; `v: 2` throws; an unknown `decision` string throws (it must never read as allow).
-- [ ] **Step 2:** run → fails. **Step 3: Implement**; run → passes.
-- [ ] **Step 4: Commit** `Add bridge protocol messages`.
+- [x] **Step 1: Failing tests:** both messages survive encode → decode; a payload with newlines and emoji still encodes to exactly one line; `v: 2` throws; an unknown `decision` string throws (it must never read as allow).
+- [x] **Step 2:** run → fails. **Step 3: Implement**; run → passes.
+- [x] **Step 4: Commit** `Add bridge protocol messages`.
 
 ### Task 3: The bridge and its fail-safe paths
 
@@ -157,7 +157,7 @@ enum UnixSocket {   // every call takes an absolute deadline and throws .timedOu
 
 Time limits inside the deadline: reading stdin 5 s; status events 0.3 s in total; permission requests: connect, send and `accepted` 2 s together, then wait for the decision until the deadline.
 
-- [ ] **Step 1: Failing tests that start the real program** (found at `Core/.build/debug/island-hook` relative to `#filePath`) against a small scripted listener. "Fail-safe" means exit 0 and empty stdout for claude and codex, exit 0 and `{"decision":"force_ask"}` for antigravity. Parameterized over all three agents:
+- [x] **Step 1: Failing tests that start the real program** (found at `Core/.build/debug/island-hook` relative to `#filePath`) against a small scripted listener. "Fail-safe" means exit 0 and empty stdout for claude and codex, exit 0 and `{"decision":"force_ask"}` for antigravity. Parameterized over all three agents:
 
 | Situation | Expected |
 |---|---|
@@ -172,11 +172,11 @@ Time limits inside the deadline: reading stdin 5 s; status events 0.3 s in total
 | stdin is not JSON, empty, or never closed | fail-safe, under 6 s |
 | status event (`Stop`), listener never reads | exit 0, **empty stdout for all three agents**, under 1 s |
 
-- [ ] **Step 2: One more test:** unknown or missing `--agent` → exit 0, `{"decision":"force_ask"}` (Claude Code and Codex treat it as an invalid answer and show their prompt; Antigravity needs it).
-- [ ] **Step 3:** run → fails. **Step 4: Implement**; `main.swift` only reads stdin, calls `BridgeRunner`, writes once and exits 0. Origin: `TERM_PROGRAM`, `__CFBundleIdentifier`, up to 8 parent PIDs through `proc_pidinfo`.
-- [ ] **Step 5:** `swift test --package-path Core` → passes; the suite runs in parallel and stays under a minute.
-- [ ] **Step 6: First look at real agents:** in a test folder outside the repository, point Claude Code and Codex at the built bridge with no app running → each shows its own prompt at once. If not, stop: everything after this task depends on it.
-- [ ] **Step 7: Commit** `Add the hook bridge with fail-safe paths`.
+- [x] **Step 2: One more test:** unknown or missing `--agent` → exit 0, `{"decision":"force_ask"}` (Claude Code and Codex treat it as an invalid answer and show their prompt; Antigravity needs it).
+- [x] **Step 3:** run → fails. **Step 4: Implement**; `main.swift` only reads stdin, calls `BridgeRunner`, writes once and exits 0. Origin: `TERM_PROGRAM`, `__CFBundleIdentifier`, up to 8 parent PIDs through `proc_pidinfo`.
+- [x] **Step 5:** `swift test --package-path Core` → passes; the suite runs in parallel and stays under a minute.
+- [x] **Step 6: First look at real agents:** in a test folder outside the repository, point Claude Code and Codex at the built bridge with no app running → each shows its own prompt at once. If not, stop: everything after this task depends on it.
+- [x] **Step 7: Commit** `Add the hook bridge with fail-safe paths`.
 
 ### Task 4: Socket server
 
@@ -198,7 +198,7 @@ public final class IslandServer: Sendable {
 }
 ```
 
-- [ ] **Step 1: Failing tests, using the real bridge program as the client:**
+- [x] **Step 1: Failing tests, using the real bridge program as the client:**
   - allow and deny reach the bridge and come out as the agent's JSON;
   - two identical requests at once, answered allow and deny in reverse order → each bridge prints its own answer;
   - killing a waiting bridge gives `.closed` with its connection id within 1 s;
@@ -206,8 +206,8 @@ public final class IslandServer: Sendable {
   - a leftover socket file is replaced; a second server on a live socket throws `.alreadyRunning` and the first keeps working;
   - the folder is `0700`, the socket `0600`;
   - a client that sends garbage or half a line and disconnects does not affect the others.
-- [ ] **Step 2:** run → fails. **Step 3: Implement** on one private `DispatchQueue`, away from the main thread. **Step 4:** run → passes.
-- [ ] **Step 5: Commit** `Add the socket server`.
+- [x] **Step 2:** run → fails. **Step 3: Implement** on one private `DispatchQueue`, away from the main thread. **Step 4:** run → passes.
+- [x] **Step 5: Commit** `Add the socket server`.
 
 ### Task 5: Requests and the queue
 
@@ -237,7 +237,7 @@ public struct PermissionRequest: Sendable, Equatable, Identifiable {
 }
 ```
 
-- [ ] **Step 1: Failing tests for what is shown:**
+- [x] **Step 1: Failing tests for what is shown:**
 
 | Tool | `headline` | `body` | `note` |
 |---|---|---|---|
@@ -252,15 +252,15 @@ public struct PermissionRequest: Sendable, Equatable, Identifiable {
   Fields are chosen by agent and tool. Every argument not known to be harmless (sandbox switched off, background, another folder) is listed in `body`, so nothing that changes the outcome is hidden. Text over 100,000 bytes returns `nil`.
 
   `project` is the last component of `cwd`, or the agent's name without one. `note` is always one line: newlines become spaces, 120 characters at most. A command with an empty or missing text gets the headline `(empty command)`, whatever its description says. In every field, control characters except newline and tab, bidirectional controls (U+061C, U+200E–F, U+202A–E, U+2066–9) and zero-width characters (U+200B, U+2060, U+FEFF) appear as `⟨U+202E⟩`; emoji with U+200D stay intact. A 200-line command keeps its full text and `lineCount == 200`.
-- [ ] **Step 2: Failing tests for the queue**, with a manual clock:
+- [x] **Step 2: Failing tests for the queue**, with a manual clock:
   - first in, first shown; answering calls that request's `reply` exactly once and moves on;
   - `.allow` and `.deny` within 500 ms of a request becoming `current` return `false` and send nothing; `.deferToAgent` works at once;
   - the 500 ms start again when the next request takes its place;
   - `withdraw` removes a request, current or not, without calling `reply`; answering it afterwards returns `false`;
   - while `isPaused`, `.allow` and `.deny` return `false`; the 500 ms start again when the pause ends;
   - `deferAll` answers everything with `.deferToAgent`.
-- [ ] **Step 3:** run → fails. **Step 4: Implement**; run → passes.
-- [ ] **Step 5: Commit** `Add permission requests and their queue`.
+- [x] **Step 3:** run → fails. **Step 4: Implement**; run → passes.
+- [x] **Step 5: Commit** `Add permission requests and their queue`.
 
 ### Task 6: App shell
 
@@ -268,9 +268,9 @@ public struct PermissionRequest: Sendable, Equatable, Identifiable {
 
 **Consumes:** `IslandServer`, `RequestQueue`. **Produces:** `AgentIsland.app` with the bridge at `Contents/Helpers/island-hook`; `@MainActor final class AppModel { let queue: RequestQueue; let server: IslandServer }`.
 
-- [ ] **Step 1:** `project.yml`: app target `AgentIsland` (bundle id `app.agentisland.AgentIsland`, `LSUIElement`, hardened runtime, ad-hoc signing) and tool target `island-hook` built from `Core/Sources/island-hook`, embedded with `copy: {destination: wrapper, subpath: Contents/Helpers}` and `codeSign: true`.
-- [ ] **Step 2:** `AppModel` reads the server's events: a permission request is queued and accepted from the main actor; `init?` returning `nil` → `reply(.deferToAgent)`; `.closed` → `withdraw`; status events are ignored for now. `.alreadyRunning` → this copy quits silently. Quit → `deferAll()`, `stop()`.
-- [ ] **Step 3:** `Eyes(state:height:)`: a pair of eyes with states closed, open, waiting (amber, 12 % larger) and squinting, nothing around them. `MenuBarItem` draws the panel in small as a template image 17 pt high: an outline with closed eyes when nothing waits, filled with the eyes cut out when something does; menu with "Nothing waiting" / "N waiting" and Quit. Shapes:
+- [x] **Step 1:** `project.yml`: app target `AgentIsland` (bundle id `app.agentisland.AgentIsland`, `LSUIElement`, hardened runtime, ad-hoc signing) and tool target `island-hook` built from `Core/Sources/island-hook`, embedded with `copy: {destination: wrapper, subpath: Contents/Helpers}` and `codeSign: true`.
+- [x] **Step 2:** `AppModel` reads the server's events: a permission request is queued and accepted from the main actor; `init?` returning `nil` → `reply(.deferToAgent)`; `.closed` → `withdraw`; status events are ignored for now. `.alreadyRunning` → this copy quits silently. Quit → `deferAll()`, `stop()`.
+- [x] **Step 3:** `Eyes(state:height:)`: a pair of eyes with states closed, open, waiting (amber, 12 % larger) and squinting, nothing around them. `MenuBarItem` draws the panel in small as a template image 17 pt high: an outline with closed eyes when nothing waits, filled with the eyes cut out when something does; menu with "Nothing waiting" / "N waiting" and Quit. Shapes:
 
   ```text
   eyes       box 44 × 24; ellipses at (7.8, 12) and (36.2, 12), radii 7.6 × 12
@@ -282,11 +282,11 @@ public struct PermissionRequest: Sendable, Equatable, Identifiable {
              done        outline with M9.3 8.7 l2.7 2.7 l4.9 -5.2, line 1.9
   ```
 
-- [ ] **Step 4: Verify:**
+- [x] **Step 4: Verify:**
   `xcodegen generate && xcodebuild -project AgentIsland.xcodeproj -scheme AgentIsland build SYMROOT="$PWD/build"` → `BUILD SUCCEEDED`;
   `codesign --verify --deep --strict build/Debug/AgentIsland.app` → no output;
   launch it: icon in the menu bar, nothing in the Dock; launching it again adds no second icon; after `kill -9` it starts normally.
-- [ ] **Step 5: Commit** `Add the app shell with a menu bar icon`.
+- [x] **Step 5: Commit** `Add the app shell with a menu bar icon`.
 
 ### Task 7: The panel
 
@@ -299,18 +299,25 @@ Values (the reasons are in `docs/design.md`):
 - **Content:** `Eyes` in the waiting state, 22 pt high, at x 27, 20 below the top row. Text column from x 85 to 26 from the right edge, 14 below the top row, 18 above the buttons: headline in SF Mono 17/24 medium, white, up to 3 lines, longer ones at 13 in a box that scrolls above 160 pt and shows "N lines"; note 13.5 in `#A6A6A6`; "2 more" in amber at the right end of the note line when others wait. `body` is a full-width strip in SF Mono 13 with the same scrolling, no box around it.
 - **Buttons:** 50 high, 8 from the panel's edges, gap 6, corners 12, and 26 at the panel's two bottom corners: the icon of the agent's app, 58 wide ("Answer in …" as tooltip and accessibility label; a window symbol when the app is unknown), then Deny `#262626` with white text and Allow white with black text, equal width, 15 semibold.
 
-- [ ] **Step 1:** `NotchPanel`: borderless, non-activating, never key, window level 2147483631, on all Spaces and over full-screen apps, transparent outside the shape and letting clicks through there, first click works without activating the app. `TopSpace`: while Alcove runs, a space with absolute level 401 as in `docs/checks.md`; functions found with `dlsym`, the level read back, any failure → an ordinary window. Do this step first and look at it next to Alcove, collapsed and expanded, before building the rest.
-- [ ] **Step 1a: Lock screen:** on `com.apple.screenIsLocked` the panel leaves the screen and the queue is paused; on `com.apple.screenIsUnlocked` the request comes back.
-- [ ] **Step 2:** `PanelController`: the screen with a notch if there is one, otherwise the main screen just below the menu bar; appears with `.spring(duration: 0.4, bounce: 0.16)`, goes with `.spring(duration: 0.32, bounce: 0)`, growing from the notch as one shape; a cross-fade under Reduce Motion. The full motion design is milestone 2.
-- [ ] **Step 3:** buttons call `queue.answer`; they look dimmed until the 500 ms have passed.
-- [ ] **Step 4: Verify by hand**, sending sample events through the built bridge: one request, three at once, a 200-line command, a cancelled request; at the default and at the largest and smallest display scale, with nothing under the camera; over a full-screen app, on a second display, with Alcove collapsed and expanded; the text field you type in keeps focus throughout; nothing shows on the lock screen.
-- [ ] **Step 5: Commit** `Add the request panel`.
+- [x] **Step 1:** `NotchPanel`: borderless, non-activating, never key, window level 2147483631, on all Spaces and over full-screen apps, transparent outside the shape and letting clicks through there, first click works without activating the app. `TopSpace`: while Alcove runs, a space with absolute level 401 as in `docs/checks.md`; functions found with `dlsym`, the level read back, any failure → an ordinary window. Do this step first and look at it next to Alcove, collapsed and expanded, before building the rest.
+- [x] **Step 1a: Lock screen:** on `com.apple.screenIsLocked` the panel leaves the screen and the queue is paused; on `com.apple.screenIsUnlocked` the request comes back.
+- [x] **Step 2:** `PanelController`: the screen with a notch if there is one, otherwise the main screen just below the menu bar; appears with `.spring(duration: 0.4, bounce: 0.16)`, goes with `.spring(duration: 0.32, bounce: 0)`, growing from the notch as one shape; a cross-fade under Reduce Motion. The full motion design is milestone 2.
+- [x] **Step 3:** buttons call `queue.answer`; they look dimmed until the 500 ms have passed.
+- [ ] **Step 4: Verify by hand** (open: a second display, other display scales, Alcove expanded, the real lock screen), sending sample events through the built bridge: one request, three at once, a 200-line command, a cancelled request; at the default and at the largest and smallest display scale, with nothing under the camera; over a full-screen app, on a second display, with Alcove collapsed and expanded; the text field you type in keeps focus throughout; nothing shows on the lock screen.
+- [x] **Step 5: Commit** `Add the request panel`.
 
 ### Task 8: Real agents
 
 **Files:** modify `docs/checks.md`, `docs/architecture.md` where reality differs, `README.md`.
 
-- [ ] **Step 1:** in a test folder outside the repository, set project-level `PermissionRequest` hooks for Claude Code and Codex with the built bridge and `timeout: 600`.
-- [ ] **Step 2: For each agent, in the CLI and in its desktop app:** allow runs the command; deny blocks it and the agent sees the message; "Answer in agent window" shows the agent's prompt; quitting the app with a request open does the same; Esc in the agent closes the panel.
-- [ ] **Step 3: Confirm the assumptions the plan made from documentation:** Claude Code fires `PermissionRequest` for `AskUserQuestion` and `ExitPlanMode`, and deferring shows its own question; the CLI shows no prompt of its own while the hook is waiting. In the desktop apps the hook may run next to the app's own prompt: answering in either place closes the other.
-- [ ] **Step 4:** write the results into `docs/checks.md` (conclusions only). **Step 5: Commit** `Record milestone 1 checks with real agents`.
+- [x] **Step 1:** in a test folder outside the repository, set project-level `PermissionRequest` hooks for Claude Code and Codex with the built bridge and `timeout: 600`.
+- [ ] **Step 2: For each agent, in the CLI and in its desktop app** (open: Codex in the ChatGPT app; handing back and answering in Claude Desktop)**:** allow runs the command; deny blocks it and the agent sees the message; "Answer in agent window" shows the agent's prompt; quitting the app with a request open does the same; Esc in the agent closes the panel.
+- [x] **Step 3: Confirm the assumptions the plan made from documentation:** Claude Code fires `PermissionRequest` for `AskUserQuestion` and `ExitPlanMode`, and deferring shows its own question; the CLI shows no prompt of its own while the hook is waiting. In the desktop apps the hook may run next to the app's own prompt: answering in either place closes the other.
+- [x] **Step 4:** write the results into `docs/checks.md` (conclusions only). **Step 5: Commit** `Record milestone 1 checks with real agents`.
+
+### Changed while building
+
+- The half second before Allow and Deny react starts when the panel has drawn the request (`RequestQueue.didShow`), not when it arrives.
+- `RequestQueue.settle(by:)`: Claude Code leaves the hook waiting when it is answered in the terminal, so its later events take the request off the panel. The step above that expected no prompt in the terminal was wrong for Claude Code.
+- An edit shows its old and new text, and arguments that change what a command does are listed: nothing an approval covers is hidden.
+- A long command allowed in the terminal stays on the panel until it ends. To solve in milestone 2.

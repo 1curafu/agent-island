@@ -25,3 +25,24 @@ xcodebuild -project AgentIsland.xcodeproj -scheme AgentIsland build SYMROOT="$PW
 ```
 
 The app is then at `build/Debug/AgentIsland.app`.
+
+## Connect an agent by hand
+
+Until the app can do it for you. Start the app, then add the hooks to one project and try it there.
+
+Claude Code — `.claude/settings.local.json` in the project (use the full path to your build):
+
+```json
+{
+  "hooks": {
+    "PermissionRequest": [{ "matcher": "*", "hooks": [{ "type": "command", "command": "/path/to/AgentIsland.app/Contents/Helpers/island-hook --agent claude", "timeout": 600 }] }],
+    "PostToolUse": [{ "hooks": [{ "type": "command", "command": "/path/to/AgentIsland.app/Contents/Helpers/island-hook --agent claude", "timeout": 10 }] }]
+  }
+}
+```
+
+`PostToolUse` takes a request off the panel when you answer it in the terminal instead. Add the same entry under `PostToolUseFailure`, `PostToolBatch`, `Stop` and `SubagentStop`.
+
+Codex — `.codex/hooks.json` in the project, with `--agent codex` and only the `PermissionRequest` entry; then approve the hook with `/hooks`.
+
+If the app is not running, agents ask in their own window as usual.
