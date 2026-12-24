@@ -37,7 +37,7 @@ Decisions already made for later milestones, so nothing in milestone 1 blocks th
 
 - **README as the product page:** the product video at the top (from 1.0.0 on), what the app does in one sentence, how to install it, which agents work, why it never allows anything by itself, what stays on the Mac. The build instructions move to `CONTRIBUTING.md`.
 - **Product video,** 20 to 40 seconds, made once the app is at 1.0.0 (the owner, 2026-12-24), so that it shows the finished panel. The panel and its motion are recorded from the real app, not redrawn: a request arrives, is answered with a key, a dangerous one is held. Titles, camera moves and sound around the recording are made with HyperFrames (Apache 2.0, HTML rendered to video); ffmpeg cuts it and makes the light version for the README. To try first: a recording does not show the camera housing, so the notch has to be drawn in. An MP4 for the website. Demo project and commands only, nothing private in the picture.
-- **Semantic versioning:** 0.1.0 today, 0.2.0 when milestone 2 is merged, one minor version per milestone, 1.0.0 for the release. `CHANGELOG.md`, a git tag and a GitHub release for each, with the signed and notarized app attached from 1.0.0 on.
+- **Semantic versioning:** in use since 0.1.0, see `releasing.md`.
 - **Checks on every pull request** (GitHub Actions): the tests and a build of the app.
 - **Dependabot** for GitHub Actions, and for Swift packages if there ever are any. The app has no third-party dependencies, so there is nothing else for it to watch.
 - **The usual files:** `LICENSE` (once chosen), `CONTRIBUTING.md`, templates for issues and pull requests, and `SECURITY.md`: this app answers for people, so there must be a private way to report a hole.
@@ -343,7 +343,7 @@ Values (the reasons are in `docs/design.md`):
 
 **Goal:** the panel looks and moves like the mockups, can be answered from the keyboard, and makes a dangerous request harder to allow than a harmless one.
 
-**Branch:** `milestone-2`, started from this plan, one commit per task or more. After every task the app can be used as it is.
+**Branches:** one per task, merged into `main` when it works (see `releasing.md`). After every task the app can be used as it is; after the last one 0.2.0 is released.
 
 **Order.** Task 1 is small and removes what is annoying today. Tasks 2 and 3 come next because everything later is drawn inside that shape. Danger (4) comes before keys (5) and "Don't ask again" (6): a key has to be held for a dangerous command, and a rule must not cover one. Diffs (7) depend on nothing. The display modes (8) decide where something may stay on screen, which the two tasks about not being seen (9, 10) need. Real agents come last (11).
 
