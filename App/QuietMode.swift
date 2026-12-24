@@ -10,11 +10,13 @@ final class QuietMode: NSObject {
         didSet {
             UserDefaults.standard.set(isSwitchedOn, forKey: "quietMode")
             look()
+            // Now you know what for, and no film is in the way of the question.
+            if isSwitchedOn { Task { await reminder.askForPermission() } }
         }
     }
 
     @ObservationIgnored private let queue: RequestQueue
-    @ObservationIgnored private let reminder: Reminder
+    @ObservationIgnored let reminder: Reminder
     @ObservationIgnored private let holders: () -> [[Int32]]
     @ObservationIgnored private let fullScreenApp: (String) -> Int32?
     @ObservationIgnored private var looking: Task<Void, Never>?

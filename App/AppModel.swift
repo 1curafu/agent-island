@@ -17,6 +17,7 @@ final class AppModel {
 
     func start() throws(ServerError) {
         let events = try server.start()
+        quiet.reminder.withdrawAll()
         Task {
             for await event in events {
                 queue.handle(event)
@@ -41,6 +42,7 @@ final class AppModel {
 
     func stop() {
         queue.deferAll()
+        quiet.reminder.withdrawAll()
         server.stop()
     }
 }
