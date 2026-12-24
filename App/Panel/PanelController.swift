@@ -34,6 +34,9 @@ final class PanelModel {
     var isArmed = false
     /// The dangerous request whose Allow is being held, or has been held to the end.
     var held: UUID?
+    /// The keys that work, and whether the buttons show them.
+    var keys: Set<Shortcut> = []
+    var showsKeys = false
     var geometry: PanelGeometry
     @ObservationIgnored let holdTime: Duration
     @ObservationIgnored let animator: PanelAnimator
@@ -56,9 +59,11 @@ final class PanelController: NSObject {
     private let shadow = PanelShadow()
     private var topSpace: TopSpace?
     private let gaze: PanelGaze
+    private var hotkeys: Hotkeys!
     private var arming: Task<Void, Never>?
     private var holding: Task<Void, Never>?
     private var reaction: Task<Void, Never>?
+    private var modifiers: Task<Void, Never>?
     /// The fade that takes the panel away. A new request makes it meaningless.
     private var leaving: UUID?
 
@@ -68,6 +73,7 @@ final class PanelController: NSObject {
         window = NotchPanel(content: PanelView(model: model))
         gaze = PanelGaze(model: model, view: window.contentView)
         super.init()
+        hotkeys = Hotkeys { [weak self] in self?.press($0) } onRelease: { [weak self] in if $0 == .allow { self?.endHold() } }
         model.answer = { [weak self] in self?.answer($0, $1) ?? false }
         model.hold = { [weak self] in $1 ? self?.startHold($0) : self?.endHold() }
         model.confirm = { [weak self] in self?.confirm($0) }
@@ -83,6 +89,8 @@ final class PanelController: NSObject {
         }
         track { queue.armsAt } apply: { [weak self] in self?.arm(at: $0) }
         track { [model] in model.contentHeight } apply: { [weak self] _ in self?.fit() }
+        track { [model] in model.form } apply: { [weak self] in self?.setKeys(for: $0) }
+        track { [hotkeys] in hotkeys?.active ?? [] } apply: { [model] in model.keys = $0 }
     }
 
     private func update(_ request: PermissionRequest?, count: Int, isPaused: Bool) {
@@ -142,15 +150,18 @@ final class PanelController: NSObject {
     }
 
     /// Allows as soon as it has been held for long enough, without waiting for the finger to leave.
-    private func startHold(_ id: UUID) {
+    private func startHold(_ id: UUID, while isHeld: @escaping () -> Bool = { true }) {
         endHold()
         guard !ScreenLock.isLocked, queue.startHold(id) else { return }
         model.held = id
         holding = Task {
-            // The queue measures the time itself, and an answer that is early by a hair would be refused.
-            try? await Task.sleep(for: queue.holdTime + .milliseconds(5), tolerance: .zero)
-            guard !Task.isCancelled else { return }
-            if !answer(id, .allow) { endHold() }
+            while isHeld(), queue.keepHold() {
+                // Refused until the time is over.
+                if answer(id, .allow) { return }
+                try? await Task.sleep(for: .milliseconds(20), tolerance: .zero)
+                guard !Task.isCancelled else { return }
+            }
+            endHold()
         }
     }
 
@@ -159,6 +170,32 @@ final class PanelController: NSObject {
         queue.endHold()
         // Once allowed, the button stays full while the panel closes.
         if model.outcome?.request != model.held { model.held = nil }
+    }
+
+    /// The keys do what the buttons do.
+    private func press(_ shortcut: Shortcut) {
+        guard model.form == .open, model.isArmed, let request = model.item?.request else { return }
+        switch shortcut {
+        // Letting go of ⌃ or ⌥ first is letting go as well.
+        case .allow where request.danger != nil: startHold(request.id) { Hotkeys.areModifiersDown }
+        case .allow: _ = answer(request.id, .allow)
+        case .deny: _ = answer(request.id, .deny(message: nil))
+        default: break
+        }
+    }
+
+    private func setKeys(for form: PanelForm) {
+        // Also while the answer is shown: a second press right after the first must not reach the app in front.
+        hotkeys.set(form == .hidden ? [] : [.allow, .deny])
+        modifiers?.cancel()
+        guard form == .open else { return }
+        modifiers = Task {
+            while !Task.isCancelled {
+                let areDown = Hotkeys.areModifiersDown
+                if areDown != model.showsKeys { model.showsKeys = areDown }
+                try? await Task.sleep(for: .milliseconds(50))
+            }
+        }
     }
 
     /// A press that cannot be held. The first one only asks for another.
@@ -284,6 +321,7 @@ final class PanelController: NSObject {
         model.leaving = nil
         model.contentHeight = 0
         model.held = nil
+        model.showsKeys = false
         model.animator.jump(to: target)
     }
 
@@ -305,6 +343,7 @@ final class PanelController: NSObject {
             try? await Task.sleep(until: instant, clock: .continuous)
             guard !Task.isCancelled else { return }
             window.ignoresPressesBefore = ProcessInfo.processInfo.systemUptime
+            hotkeys.ignoresPressesBefore = window.ignoresPressesBefore
             model.isArmed = true
         }
     }

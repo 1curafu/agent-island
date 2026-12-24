@@ -1,9 +1,11 @@
+import IslandCore
 import SwiftUI
 
 /// "Allow" for a dangerous request: it fills up while it is held, and only counts when it is full.
 struct HoldButton: View {
     let isHeld: Bool
     let time: Duration
+    let key: Shortcut?
     let hold: (Bool) -> Void
     /// Instead of a hold, for those who can only press: VoiceOver, Switch Control, Voice Control.
     let confirm: () -> Void
@@ -13,7 +15,7 @@ struct HoldButton: View {
     @State private var size = CGSize.zero
 
     var body: some View {
-        Text("Hold to allow")
+        KeyLabel(text: "Hold to allow", key: key)
             .foregroundStyle(Color(red: 1, green: 0xD2 / 255, blue: 0xC9 / 255))
             .panelButton(isPressed: isHeld, corner: .trailing) {
                 ZStack(alignment: .leading) {
