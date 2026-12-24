@@ -53,8 +53,11 @@ final class Hotkeys: NSObject {
 
     /// The letters can be on other keys now.
     @objc private func renew() {
-        registered.values.forEach { UnregisterEventHotKey($0.key) }
+        let old = registered.values
+        old.forEach { UnregisterEventHotKey($0.key) }
         registered = [:]
+        // Nobody would hear of it when a key that is down now is let go.
+        old.forEach { onRelease($0.shortcut) }
         for shortcut in wanted {
             guard let code = shortcut.keyCode() else { continue }
             // A new number each time, so that a late event of an old key means nothing.
