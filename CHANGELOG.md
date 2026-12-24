@@ -4,6 +4,10 @@ What people using the app will notice. The format follows [Keep a Changelog](htt
 
 ## Unreleased
 
+### Added
+
+- Dangerous requests are harder to allow: `rm`, `git push`, `sudo`, scripts straight from the internet and the like, and changes to files that run by themselves or give agents more rights. The dangerous words are red, our own warning stands in place of the agent's explanation, Deny is the white button, and Allow has to be held for 0.9 s. With VoiceOver it has to be pressed twice.
+
 ### Changed
 
 - The panel moves as one shape: it grows out of the notch, its lower edge opens like a bat's wing while it moves, and the eyes fly along. Without a notch it grows from a small pill below the menu bar. With Reduce Motion it only fades.

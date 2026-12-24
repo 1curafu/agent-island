@@ -32,12 +32,18 @@ final class PanelModel {
     var isVisible = false
     /// Whether Allow and Deny react yet.
     var isArmed = false
+    /// The dangerous request whose Allow is being held, or has been held to the end.
+    var held: UUID?
     var geometry: PanelGeometry
+    @ObservationIgnored let holdTime: Duration
     @ObservationIgnored let animator: PanelAnimator
     @ObservationIgnored var answer: (UUID, HookDecision) -> Bool = { _, _ in false }
+    @ObservationIgnored var hold: (UUID, Bool) -> Void = { _, _ in }
+    @ObservationIgnored var confirm: (UUID) -> Void = { _ in }
 
-    init(geometry: PanelGeometry) {
+    init(geometry: PanelGeometry, holdTime: Duration) {
         self.geometry = geometry
+        self.holdTime = holdTime
         animator = PanelAnimator(at: geometry.hidden)
     }
 }
@@ -51,17 +57,20 @@ final class PanelController: NSObject {
     private var topSpace: TopSpace?
     private let gaze: PanelGaze
     private var arming: Task<Void, Never>?
+    private var holding: Task<Void, Never>?
     private var reaction: Task<Void, Never>?
     /// The fade that takes the panel away. A new request makes it meaningless.
     private var leaving: UUID?
 
     init(queue: RequestQueue) {
         self.queue = queue
-        model = PanelModel(geometry: PanelGeometry(screen: Self.screen))
+        model = PanelModel(geometry: PanelGeometry(screen: Self.screen), holdTime: queue.holdTime)
         window = NotchPanel(content: PanelView(model: model))
         gaze = PanelGaze(model: model, view: window.contentView)
         super.init()
         model.answer = { [weak self] in self?.answer($0, $1) ?? false }
+        model.hold = { [weak self] in $1 ? self?.startHold($0) : self?.endHold() }
+        model.confirm = { [weak self] in self?.confirm($0) }
         shadow.level = window.level
         shadow.collectionBehavior = window.collectionBehavior
         model.animator.onFrame = { [shadow] in shadow.follow($0) }
@@ -119,13 +128,47 @@ final class PanelController: NSObject {
         // The notification about the lock may still be on its way.
         guard decision == .deferToAgent || !ScreenLock.isLocked else { return false }
         guard queue.answer(id, decision) else { return false }
+        didAnswer(id, decision)
+        return true
+    }
+
+    private func didAnswer(_ id: UUID, _ decision: HookDecision) {
         tap()
         switch decision {
         case .allow: react(to: id, isAllowed: true)
         case .deny: react(to: id, isAllowed: false)
         case .deferToAgent: break
         }
-        return true
+    }
+
+    /// Allows as soon as it has been held for long enough, without waiting for the finger to leave.
+    private func startHold(_ id: UUID) {
+        endHold()
+        guard !ScreenLock.isLocked, queue.startHold(id) else { return }
+        model.held = id
+        holding = Task {
+            // The queue measures the time itself, and an answer that is early by a hair would be refused.
+            try? await Task.sleep(for: queue.holdTime + .milliseconds(5), tolerance: .zero)
+            guard !Task.isCancelled else { return }
+            if !answer(id, .allow) { endHold() }
+        }
+    }
+
+    private func endHold() {
+        holding?.cancel()
+        queue.endHold()
+        // Once allowed, the button stays full while the panel closes.
+        if model.outcome?.request != model.held { model.held = nil }
+    }
+
+    /// A press that cannot be held. The first one only asks for another.
+    private func confirm(_ id: UUID) {
+        guard !ScreenLock.isLocked, model.item?.id == id, model.isArmed else { return }
+        if queue.confirm(id) {
+            didAnswer(id, .allow)
+        } else {
+            say(String(localized: "Press again in a second to allow"))
+        }
     }
 
     /// For a moment with the next request, longer when the panel has nothing else to show.
@@ -157,8 +200,14 @@ final class PanelController: NSObject {
         // Never sounds like the whole command when it is not.
         let length = request.headline.count
         if length > 300 { parts[1] += "…"; parts.insert(String(localized: "\(length) characters"), at: 2) }
+        // Before a command that may be long, and in place of what the agent says.
+        if let danger = request.danger { parts = [parts[0], danger.reason.warning, danger.excerpt] + parts[1...].dropLast() }
+        say(parts.filter { !$0.isEmpty }.joined(separator: ". "))
+    }
+
+    private func say(_ text: String) {
         NSAccessibility.post(element: window, notification: .announcementRequested, userInfo: [
-            .announcement: parts.filter { !$0.isEmpty }.joined(separator: ". "),
+            .announcement: text,
             .priority: NSAccessibilityPriorityLevel.high.rawValue,
         ])
     }
@@ -234,6 +283,7 @@ final class PanelController: NSObject {
         model.item = nil
         model.leaving = nil
         model.contentHeight = 0
+        model.held = nil
         model.animator.jump(to: target)
     }
 
@@ -248,6 +298,7 @@ final class PanelController: NSObject {
 
     private func arm(at instant: ContinuousClock.Instant?) {
         arming?.cancel()
+        endHold()
         model.isArmed = false
         guard let instant else { return }
         arming = Task {

@@ -10,7 +10,16 @@ public final class RequestQueue {
 
     /// When the current request can be allowed or denied; `nil` until it is on screen. A click meant for
     /// another window must not answer a request that has just slid in under the pointer.
-    public private(set) var armsAt: ContinuousClock.Instant?
+    public private(set) var armsAt: ContinuousClock.Instant? {
+        didSet {
+            // Whatever began before this request was on screen, or before the screen was locked, counts for nothing.
+            holdStart = nil
+            firstPress = nil
+        }
+    }
+
+    /// How long Allow has to be held for a dangerous request.
+    public let holdTime: Duration
 
     /// The screen is locked: nobody can see what they would be allowing.
     public var isPaused = false {
@@ -22,11 +31,19 @@ public final class RequestQueue {
     /// Calls whose request has been found. What else is heard of them concerns no other request.
     @ObservationIgnored private var known: [CallID] = []
     @ObservationIgnored private var replies: [UUID: (HookDecision) -> Void] = [:]
+    /// Since when Allow is held for the current request.
+    @ObservationIgnored private var holdStart: ContinuousClock.Instant?
+    /// The press that asked for a second one.
+    @ObservationIgnored private var firstPress: ContinuousClock.Instant?
     @ObservationIgnored private let armDelay: Duration
     @ObservationIgnored private let now: () -> ContinuousClock.Instant
 
-    public init(armDelay: Duration = .milliseconds(500), now: @escaping () -> ContinuousClock.Instant = { .now }) {
+    public init(
+        armDelay: Duration = .milliseconds(500), holdTime: Duration = .milliseconds(900),
+        now: @escaping () -> ContinuousClock.Instant = { .now }
+    ) {
         self.armDelay = armDelay
+        self.holdTime = holdTime
         self.now = now
     }
 
@@ -41,18 +58,51 @@ public final class RequestQueue {
         armsAt = now() + armDelay
     }
 
-    /// - Returns: `false` when the answer was not taken: too early, not on screen or already gone.
+    /// - Returns: `false` when the answer was not taken: too early, not on screen, already gone, or dangerous and
+    ///   not held for long enough.
     @discardableResult
     public func answer(_ id: UUID, _ decision: HookDecision) -> Bool {
         if decision != .deferToAgent {
-            guard id == current?.id, let armsAt, now() >= armsAt else { return false }
+            guard takesAnswer(id) else { return false }
         }
         let request = items.first { $0.id == id }
+        if decision == .allow, request?.danger != nil {
+            guard let holdStart, now() >= holdStart + holdTime else { return false }
+        }
         guard let reply = remove(id) else { return false }
         // Not every agent reports the end of a tool, so the oldest are dropped at some point.
         if decision == .allow, let request { allowed = allowed.suffix(19) + [request] }
         reply(decision)
         return true
+    }
+
+    private func takesAnswer(_ id: UUID) -> Bool {
+        guard id == current?.id, let armsAt else { return false }
+        return now() >= armsAt
+    }
+
+    /// Allow has been pressed and is being held. After `holdTime` it can be answered.
+    /// - Returns: `false` when this request cannot be answered yet.
+    public func startHold(_ id: UUID) -> Bool {
+        guard takesAnswer(id) else { return false }
+        holdStart = now()
+        return true
+    }
+
+    public func endHold() { holdStart = nil }
+
+    /// For VoiceOver and the like, which press but cannot hold: the second press allows, unless it comes so soon that
+    /// it could be part of the first, or so late that the first is forgotten.
+    /// - Returns: whether the request has been allowed.
+    public func confirm(_ id: UUID) -> Bool {
+        guard takesAnswer(id) else { return false }
+        let press = now()
+        guard let first = firstPress, press >= first + holdTime, press <= first + .seconds(10) else {
+            firstPress = press
+            return false
+        }
+        holdStart = first
+        return answer(id, .allow)
     }
 
     /// The request ended elsewhere; there is nobody left to answer.

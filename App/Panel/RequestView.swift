@@ -18,7 +18,7 @@ struct RequestView: View {
                 .arriving(hasArrived, after: 0.06)
             // The eyes are beside this, at the size of the whole panel's movement.
             VStack(alignment: .leading, spacing: 8) {
-                CodeText(text: request.headline, size: headlineSize)
+                CodeText(text: request.headline, red: request.danger?.parts ?? [], size: headlineSize)
                     .arriving(hasArrived, after: 0.06)
                 explanation
                     .arriving(hasArrived, after: 0.09)
@@ -61,8 +61,7 @@ struct RequestView: View {
 
     private var explanation: some View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
-            Text(request.note)
-                .foregroundStyle(Color.dim)
+            note
                 .fixedSize(horizontal: false, vertical: true)
                 // Whatever the agent writes here must not reach into the command.
                 .clipped()
@@ -78,6 +77,16 @@ struct RequestView: View {
             }
         }
         .font(.system(size: 13.5))
+    }
+
+    /// What the agent says about itself, or our own warning in its place.
+    private var note: Text {
+        guard let danger = request.danger else { return Text(request.note).foregroundStyle(Color.dim) }
+        let warning = Text(danger.reason.warning)
+        // The red words may be anywhere in a text that scrolls.
+        guard danger.isInBody || headlineSize == .scrolling else { return warning.foregroundStyle(Color.warning) }
+        let excerpt = Text(danger.excerpt.leftToRight).font(.system(size: 13, design: .monospaced)).foregroundStyle(Color.danger)
+        return Text("\(warning): \(excerpt)").foregroundStyle(Color.warning)
     }
 
     private var headlineSize: CodeText.Size {
@@ -114,10 +123,16 @@ struct RequestView: View {
             .help(answerElsewhere)
             .accessibilityLabel(answerElsewhere)
 
+            // The white button is the one to press without thinking.
             Button("Deny") { _ = model.answer(item.id, .deny(message: nil)) }
-                .buttonStyle(PanelButtonStyle(fill: .fill, text: .white, corner: nil))
-            Button("Allow") { _ = model.answer(item.id, .allow) }
-                .buttonStyle(PanelButtonStyle(fill: .white, text: .black, corner: .trailing))
+                .buttonStyle(PanelButtonStyle(fill: isDangerous ? .white : .fill, text: isDangerous ? .black : .white, corner: nil))
+            if isDangerous {
+                HoldButton(isHeld: model.held == item.id, time: model.holdTime) { model.hold(item.id, $0) } confirm: { model.confirm(item.id) }
+                    .frame(width: holdWidth)
+            } else {
+                Button("Allow") { _ = model.answer(item.id, .allow) }
+                    .buttonStyle(PanelButtonStyle(fill: .white, text: .black, corner: .trailing))
+            }
         }
         .opacity(model.isArmed ? 1 : 0.4)
         .animation(.easeOut(duration: 0.15), value: model.isArmed)
@@ -125,6 +140,11 @@ struct RequestView: View {
         // accident, it would pull another app to the front while you type.
         .allowsHitTesting(model.isArmed)
     }
+
+    private var isDangerous: Bool { request.danger != nil }
+
+    /// One and a half times as wide as Deny.
+    private var holdWidth: CGFloat { (model.geometry.width - 2 * 8 - 58 - 2 * 6) * 0.6 }
 
     private var answerElsewhere: String {
         item.app.map { String(localized: "Answer in \($0.name)") } ?? String(localized: "Answer in the agent’s window")
@@ -162,6 +182,7 @@ private struct CodeText: View {
     enum Size { case large, small, scrolling }
 
     let text: String
+    var red: [Range<String.Index>] = []
     let size: Size
 
     private static let large = NSFont.monospacedSystemFont(ofSize: 17, weight: .medium)
@@ -208,8 +229,27 @@ private struct CodeText: View {
         text.replacing("-", with: "-\u{2060}").leftToRight
     }
 
+    /// The marks around the red words cannot be in the text itself: signs like these are spelled out there.
+    private var colored: AttributedString {
+        var marked = ""
+        var index = text.startIndex
+        for part in red {
+            marked += text[index..<part.lowerBound] + "\u{1}" + text[part] + "\u{1}"
+            index = part.upperBound
+        }
+        marked += text[index...]
+
+        var result = AttributedString()
+        for (index, piece) in Self.drawn(marked).split(separator: "\u{1}", omittingEmptySubsequences: false).enumerated() {
+            var run = AttributedString(piece)
+            if !index.isMultiple(of: 2) { run.foregroundColor = .danger }
+            result += run
+        }
+        return result
+    }
+
     private func code(_ font: NSFont) -> some View {
-        Text(Self.drawn(text))
+        (red.isEmpty ? Text(Self.drawn(text)) : Text(colored))
             .font(Font(font))
             .foregroundStyle(.white)
             .fixedSize(horizontal: false, vertical: true)
@@ -217,27 +257,34 @@ private struct CodeText: View {
     }
 }
 
-private struct PanelButtonStyle: ButtonStyle {
-    enum Corner { case leading, trailing }
+/// The corner of the panel a button sits in.
+enum PanelCorner { case leading, trailing }
 
-    let fill: Color
-    let text: Color
-    /// The corner of the panel this button sits in, if any.
-    let corner: Corner?
-
-    func makeBody(configuration: Configuration) -> some View {
+extension View {
+    /// All buttons of the panel look and give way alike.
+    func panelButton(isPressed: Bool, corner: PanelCorner?, @ViewBuilder fill: () -> some View) -> some View {
         let shape = UnevenRoundedRectangle(
             topLeadingRadius: 12, bottomLeadingRadius: corner == .leading ? 26 : 12,
             bottomTrailingRadius: corner == .trailing ? 26 : 12, topTrailingRadius: 12, style: .continuous
         )
-        configuration.label
-            .font(.system(size: 15, weight: .semibold))
-            .foregroundStyle(text)
+        return font(.system(size: 15, weight: .semibold))
             .frame(maxWidth: .infinity)
             .frame(height: 50)
-            .background(fill, in: shape)
+            .background { fill().clipShape(shape) }
             .contentShape(shape)
-            .scaleEffect(configuration.isPressed ? 0.97 : 1)
-            .animation(.spring(duration: 0.2, bounce: 0), value: configuration.isPressed)
+            .scaleEffect(isPressed ? 0.97 : 1)
+            .animation(.spring(duration: 0.2, bounce: 0), value: isPressed)
+    }
+}
+
+private struct PanelButtonStyle: ButtonStyle {
+    let fill: Color
+    let text: Color
+    let corner: PanelCorner?
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .foregroundStyle(text)
+            .panelButton(isPressed: configuration.isPressed, corner: corner) { fill }
     }
 }

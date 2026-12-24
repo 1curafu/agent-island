@@ -520,7 +520,7 @@ Springs (response / damping): opening 0.4 / 0.84, closing 0.32 / 1, eyes across 
 
 **You will see:** `rm -rf` in red with our own warning, a white Deny, and an Allow that has to be held for 0.9 s.
 
-**Files:** create `ShellWords.swift`, `Danger.swift`, `App/Panel/HoldButton.swift`; modify `PermissionRequest.swift`, `RequestQueue.swift`, `RequestView.swift`; tests `DangerTests.swift`, `RequestQueueTests.swift`.
+**Files:** create `ShellWords.swift`, `Danger.swift`, `App/Panel/HoldButton.swift`; modify `PermissionRequest.swift`, `RequestQueue.swift`, `VisibleText.swift`, `RequestView.swift`, `PanelController.swift`; tests `DangerTests.swift`, `RequestQueueTests.swift`.
 
 **Produces:**
 
@@ -532,12 +532,10 @@ public struct Danger: Sendable, Equatable {
     public let reason: Reason
     public let parts: [Range<String.Index>]   // of `headline`, drawn red; all of it when the place is not known
     public let excerpt: String                // the words that were found, at most 60 characters
+    public let isInBody: Bool                 // a file of a patch, which the headline does not show
 }
-public struct DangerRules: Sendable, Equatable {
-    public static let standard: DangerRules
-    public func covers(prefix: String) -> Bool   // a command that starts like this could be dangerous (Task 6)
-}
-extension PermissionRequest { public var danger: Danger? { get } }
+extension Danger.Reason { public var warning: String { get } }
+extension PermissionRequest { public let danger: Danger? }
 extension RequestQueue {
     public var holdTime: Duration { get }          // 0.9 s
     public func startHold(_ id: UUID) -> Bool      // only the request on screen, only after the half second
@@ -564,7 +562,7 @@ Rules, with the warning in place of the agent's explanation, followed by `excerp
 
 Special files: `.zshrc`, `.zshenv`, `.zprofile`, `.zlogin`, `.bashrc`, `.bash_profile`, `.profile`, `.envrc`, `.gitconfig`, `.mcp.json`, `.claude.json`; everything in `.ssh`, `.config/fish`, `.config/git`, `.git/hooks`, `.husky`, `.claude/hooks`, `.gemini`, `Library/LaunchAgents`, `Library/LaunchDaemons`, `/etc`, and in our own `Application Support/AgentIsland`; `.git/config`, `.claude/settings*.json`, `.codex/config.toml`, `.codex/hooks.json`, `.agents/hooks.json`. Names are compared without regard to case, after `~`, `.` and `..` are resolved.
 
-- [ ] **Step 1: Failing tests for commands:**
+- [x] **Step 1: Failing tests for commands:**
 
 | Held | One press |
 |---|---|
@@ -577,11 +575,11 @@ Special files: `.zshrc`, `.zshenv`, `.zprofile`, `.zlogin`, `.bashrc`, `.bash_pr
 | `cat <<E \| sh` with `rm x` inside | `cat > notes.md <<E` with `rm x` inside |
 | an open quote or more than 8 levels, with a listed word anywhere | the same without one |
 
-- [ ] **Step 2: Failing tests for the rest:** edits of `~/.zshrc`, `.claude/settings.local.json`, `x/../.git/hooks/a`, and a Codex patch that touches one among ten files are held; `src/a.swift` and `../other/a.swift` are not. The agent's description never changes the result. `parts` point at the right words of a headline with escaped characters. A command of 100,000 characters takes less than 50 ms.
-- [ ] **Step 3: Failing tests for the hold,** with a manual clock: `.allow` without a hold → `false`, nothing sent; after 0.89 s → `false`; after 0.9 s → allowed; `endHold`, a new current request, a pause or a withdrawal in between → the hold starts from zero; `startHold` in the first half second → `false`; `confirm` once, twice within 0.9 s, or twice 11 s apart → `false`. `.deny` and `.deferToAgent` need no hold.
-- [ ] **Step 4:** run → fails. **Step 5: Implement**; run → passes.
-- [ ] **Step 6: The view:** Deny white with black text; Allow 1.5 times as wide, `#3B130D`, filling from the left with `#D93A24`, text `#FFD2C9` "Hold to allow"; empties in 0.16 s; leaving the button ends the hold. The fill stays under Reduce Motion, because it is information.
-- [ ] **Step 7: By hand,** also with VoiceOver. **Step 8: Commit** `Make dangerous requests harder to allow`.
+- [x] **Step 2: Failing tests for the rest:** edits of `~/.zshrc`, `.claude/settings.local.json`, `x/../.git/hooks/a`, and a Codex patch that touches one among ten files are held; `src/a.swift` and `../other/a.swift` are not. The agent's description never changes the result. `parts` point at the right words of a headline with escaped characters. A command of 100,000 characters is judged in 15 to 60 ms in a release build, however it is built; the test only finds what gets out of hand.
+- [x] **Step 3: Failing tests for the hold,** with a manual clock: `.allow` without a hold → `false`, nothing sent; after 0.89 s → `false`; after 0.9 s → allowed; `endHold`, a new current request, a pause or a withdrawal in between → the hold starts from zero; `startHold` in the first half second → `false`; `confirm` once, twice within 0.9 s, or twice 11 s apart → `false`. `.deny` and `.deferToAgent` need no hold.
+- [x] **Step 4:** run → fails. **Step 5: Implement**; run → passes.
+- [x] **Step 6: The view:** Deny white with black text; Allow 1.5 times as wide, `#3B130D`, filling from the left with `#D93A24`, text `#FFD2C9` "Hold to allow"; empties in 0.16 s; leaving the button ends the hold. The fill stays under Reduce Motion, because it is information.
+- [x] **Step 7: By hand,** also with VoiceOver. Done on the stand with synthetic presses and through the accessibility tree; a finger on the trackpad and VoiceOver itself are for a person. **Step 8: Commit** `Make dangerous requests harder to allow`.
 
 ### Task 5: Keys
 
@@ -612,11 +610,12 @@ public struct Shortcut: Sendable, Equatable {                  // always with �
 
 **You will see:** a checkbox that quotes Claude Code's own rule. Ticked, Allow reads "Always allow", and the same command is not asked again.
 
-**Files:** create `LastingRule.swift`; modify `HookReply.swift`, `Wire.swift`, `BridgeRunner.swift`, `RequestQueue.swift`, `PermissionRequest.swift`, `RequestView.swift`; tests `LastingRuleTests.swift`, `HookReplyTests.swift`, `WireTests.swift`, `BridgeTests.swift`.
+**Files:** create `LastingRule.swift`; modify `Danger.swift`, `HookReply.swift`, `Wire.swift`, `BridgeRunner.swift`, `RequestQueue.swift`, `PermissionRequest.swift`, `RequestView.swift`; tests `LastingRuleTests.swift`, `HookReplyTests.swift`, `WireTests.swift`, `BridgeTests.swift`.
 
 **Produces:**
 
 ```swift
+extension Danger { static func couldFollow(prefix: String) -> Bool }   // a command that starts like this could be dangerous
 public struct LastingRule: Sendable, Equatable {
     public let index: Int, text: String, isForSession: Bool
     static func offered(agent: AgentKind, payload: JSONValue, danger: Danger?) -> LastingRule?

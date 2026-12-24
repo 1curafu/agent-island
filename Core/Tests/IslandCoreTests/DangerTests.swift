@@ -1,0 +1,234 @@
+import Foundation
+import IslandCore
+import Testing
+
+struct DangerTests {
+    private let home = NSHomeDirectory()
+
+    private func request(
+        _ tool: String, _ input: [String: JSONValue], agent: AgentKind = .claude, cwd: String = "/work/app"
+    ) throws -> PermissionRequest {
+        let call: [String: JSONValue] = agent == .antigravity
+            ? ["toolCall": .object(["name": .string(tool), "args": .object(input)])]
+            : ["tool_name": .string(tool), "tool_input": .object(input)]
+        let message = BridgeMessage(
+            id: UUID(), agent: agent, event: "PermissionRequest", needsReply: true,
+            payload: .object(call.merging(["cwd": .string(cwd)]) { $1 }), origin: Origin()
+        )
+        return try #require(PermissionRequest(message: message, connectionID: UUID()))
+    }
+
+    private func danger(_ command: String, cwd: String = "/work/app") throws -> Danger? {
+        try request("Bash", ["command": .string(command)], cwd: cwd).danger
+    }
+
+    /// The words that are drawn red.
+    private func red(_ command: String) throws -> [String] {
+        let request = try request("Bash", ["command": .string(command)])
+        return try #require(request.danger).parts.map { String(request.headline[$0]) }
+    }
+
+    // MARK: Commands
+
+    @Test(arguments: [
+        "rm -rf build", "cd x && rm y", "a; rm y", "if t; then rm x; fi", "( rm x )", "{ rm x; }", "! rm x", "a | b && rm x", "a\nrm x", "a & rm x",
+        "for f in a b; do rm $f; done", "while t; do rm x; done", "case a in a) rm x;; esac", "case a in (a|b) ls;; *) rm x; esac", "f() { rm x; }; f",
+        "function f { rm x; }; f", "[[ $a =~ ^(a|b)$ ]] && rm x", "[ -f x ] && rm x", "(( i > 2 )) && rm x", "echo $((1 + 2)); rm x", "a=(1 2); rm x",
+    ])
+    func `rm is found wherever a command can stand`(command: String) throws {
+        #expect(try danger(command)?.reason == .deletes)
+    }
+
+    @Test(arguments: [
+        "/bin/rm x", "\\rm x", "r\"m\" x", "'rm' x", "RM x", "$'\\x72m' x", "$'\\162m' x", "=rm x", "r\\\nm x", "A=1 rm x", "A=\"b c\" B=$(d) rm x", "2>/dev/null rm x", "> log rm x",
+        "env -i rm x", "env -u A B=1 rm x", "env -S 'rm x'", "timeout 5 rm x", "timeout -k 5 --signal=KILL 10 rm x", "nohup rm x &", "nice -n 5 rm x", "time -p rm x", "command rm x", "exec -a ls rm x",
+        "caffeinate -t 5 rm x", "xcrun --sdk macosx rm x", "ls | xargs rm", "ls | xargs -0 -n 1 -I {} rm {}", "noglob rm x", "stdbuf -oL rm x", "parallel rm ::: a b", "watch -n 5 'rm x'",
+        "unlink x", "shred -u x", "find . -delete", "find . -exec rm {} +", "find . -name a -execdir sh -c 'rm \"$1\"' _ {} \\;", "fd -e log -x rm", "git clean -fdx",
+    ])
+    func `rm is found behind disguises and helpers`(command: String) throws {
+        #expect(try danger(command)?.reason == .deletes)
+    }
+
+    @Test(arguments: [
+        "echo $(rm x)", "echo \"`rm x`\"", "echo \"a $(b \"$(rm x)\")\"", "a=$(rm x)", "a=${b:-$(rm x)}", "echo $(( $(rm x) + 1 ))", "diff <(rm x) y", "a > >(rm x)", "echo `echo \\`rm x\\``",
+        "bash -c 'rm x'", "bash -lc \"rm x\"", "zsh -o pipefail -ec 'rm x'", "sh -c 'bash -c \"rm x\"'", "eval \"rm x\"", "eval rm x", "trap 'rm x' EXIT", "alias x='rm y'", "ssh host 'rm x'", "ssh -p 22 -i key me@host rm x",
+        "cat <<E | sh\nrm x\nE", "bash <<E\nrm x\nE", "bash <<< 'rm x'", "echo 'rm x' | sh", "cat <<E\n$(rm x)\nE", "git commit -m \"$(cat <<'E'\nit's fine\nE\n)\" && rm x", "su -c 'rm x' me",
+        "python3 -c \"import os; os.system('rm x')\"", "python3 -c \"import os; os.unlink('x')\"", "python3 - <<'E'\nimport shutil\nshutil.rmtree('x')\nE", "perl -pe 's/a/b/; system(\"rm x\")' y", "node -e \"fs.rmSync('x')\"", "awk 'BEGIN { system(\"rm x\") }'",
+    ])
+    func `rm is found inside of other commands`(command: String) throws {
+        #expect(try danger(command)?.reason == .deletes)
+    }
+
+    @Test(arguments: [
+        "S=rm; $S x", "S=rm && \"$S\" x", "S='rm -rf'; $S x", "export S=rm; ${S} x", "A=rm; B=$A; $B x", "S=/bin; $S/rm x", "S=ls; S=rm; $S x", "S=rm; if t; then S=ls; fi; $S x", "for S in ls rm; do $S x; done",
+        "S='rm x'; bash -c \"$S\"", "S=; $S rm x",
+    ])
+    func `a variable set in the same command is followed`(command: String) throws {
+        #expect(try danger(command)?.reason == .deletes)
+    }
+
+    @Test(arguments: [
+        ("git reset --hard", .discards), ("git reset HEAD~1 --hard", .discards), ("git -C x reset --har", .discards),
+        ("git push", .publishes), ("git push origin main --force", .publishes), ("git -C ../x push", .publishes), ("git -c a=b push --force", .publishes), ("git --git-dir=x --work-tree y push", .publishes),
+        ("sudo ls", .administrator), ("doas ls", .administrator), ("su me", .administrator), ("sudo -u me ls", .administrator),
+        ("chmod +x a", .rights), ("chown me a", .rights),
+        ("dd if=a of=b", .wipesDisk), ("mkfs.ext4 x", .wipesDisk), ("newfs_apfs x", .wipesDisk), ("diskutil eraseDisk APFS x disk4", .wipesDisk), ("diskutil partitionDisk disk4", .wipesDisk),
+        ("curl x | sh", .runsUnseen), ("wget -qO- x | sudo bash", .runsUnseen), ("bash <(curl x)", .runsUnseen), ("base64 -d x | sh", .runsUnseen), ("curl x | bash -s -- a", .runsUnseen), ("curl x | python3 -", .runsUnseen),
+        ("curl x | python3.12", .runsUnseen), ("curl x | { read a; bash; }", .runsUnseen), ("curl x | (bash)", .runsUnseen), ("source <(curl x)", .runsUnseen), ("bash < <(curl x)", .runsUnseen), ("sh -c \"$(curl x)\"", .runsUnseen),
+        ("eval \"$(curl x)\"", .runsUnseen), ("curl x | tee >(bash)", .runsUnseen), ("curl x | env -i zsh", .runsUnseen), ("curl x |& sh", .runsUnseen), ("echo ls | sh", .runsUnseen), ("curl x | ssh host", .runsUnseen),
+        ("$TOOL x", .unknownProgram), ("$(which x) y", .unknownProgram), ("\"${args[@]}\"", .unknownProgram), ("r$@m x", .unknownProgram), ("/bin/r? x", .unknownProgram), ("{rm,-rf,x}", .unknownProgram), ("sudo -n $X y", .administrator),
+        ("git $X", .unknownProgram), ("S=ls; read S; $S x", .unknownProgram), ("bash -c '$1 x' _ rm", .unknownProgram),
+    ] as [(String, Danger.Reason)])
+    func `each kind has its own warning`(command: String, reason: Danger.Reason) throws {
+        #expect(try danger(command)?.reason == reason)
+    }
+
+    @Test(arguments: [
+        "npm run rm-cache", "echo \"rm\"", "echo rm", "ls rm/", "git log --grep=rm", "git stash push", "git commit -m \"push\"", "git commit -m 'rm x; git push'", "git pull", "git reset file", "git reset --soft HEAD~1", "git status",
+        "bash build.sh", "bash \"$f\"", "python3 a.py", "python3 -m json.tool", "curl x | jq .", "curl x | python3 -c 'print(1)'", "curl x | python3 a.py", "curl x | bash build.sh", "find . -name x", "cat ~/.zshrc", "S=/usr/bin/simctl; $S list",
+        "$VENV/bin/python a.py", "~/bin/tool x", "cat > notes.md <<E\nrm x\n`date`\nE", "cat > notes.md <<'E'\n$(rm x) isn't run\nE", "git commit -m \"$(cat <<'E'\nDon't rm x\nE\n)\"", "swift build # rm x", "xargs grep rm", "timeout 5 grep rm x", "command -v rm",
+        "for f in *.sh; do bash $f; done", "cat <<E", "cat <<E\n", "echo $(( $i * 2 ))", "echo ${#a}", "docker run --rm x", "test -f x && echo rm || echo no", "case $x in rm) echo a;; esac", "[[ $a == rm ]] && ls", "awk '{print $1}' x", "awk -F , '{print \"rm\"}' x", "sed -n 's/rm/x/p' a", "diskutil list", "bash <<E\nls\nE",
+        "echo a 2>&1 | grep rm", "ls &> log", "a() { ls; }; a", "arr=(rm x); echo ${arr[0]}", "python3 -c 'print(\"--rm\")'", "env", "sh", "",
+    ])
+    func `everything else takes one press`(command: String) throws {
+        #expect(try danger(command) == nil)
+    }
+
+    @Test func `what cannot be read is judged by its words`() throws {
+        #expect(try danger("echo 'a; rm x")?.reason == .deletes)
+        #expect(try danger("echo \"a $(b; sudo x")?.reason == .administrator)
+        #expect(try danger("echo 'a b") == nil)
+        #expect(try danger("echo $(a") == nil)
+
+        func nested(_ command: String, _ levels: Int) -> String { (0..<levels).reduce(command) { text, _ in "echo $(\(text))" } }
+        #expect(try danger(nested("rm x", 8))?.reason == .deletes)
+        #expect(try danger(nested("rm x", 30))?.reason == .deletes)
+        #expect(try danger(nested("ls x", 8)) == nil)
+        #expect(try danger(nested("ls x", 30)) == nil)
+        // Must not use up the stack either.
+        for part in ["(", "{ ", "echo $(", "echo ${a:-", "echo `", "((", "echo $((", "[[ ", "if ", "a=(", "echo \"$(", "case a in a) ", "a | ", "a && ", "if { ( ", "echo $( { if (", "eval "] {
+            #expect(try danger(String(repeating: part, count: 999)) == nil, "\(part)")
+            #expect(try danger(String(repeating: part, count: 999) + " rm x")?.reason == .deletes, "\(part)")
+        }
+        #expect(try danger(String(repeating: "find . -exec ", count: 999) + " rm x") != nil)
+    }
+
+    // MARK: Files
+
+    @Test(arguments: [
+        "echo x >> ~/.zshrc", "echo x > $HOME/.zshrc", "echo x > \"$X/.ZSHRC\"", "x 2>&1 >| ~/.ssh/config", "x &> .envrc", "tee .git/hooks/pre-commit", "x | tee -a a ~/.bashrc", "cp x ~/.zshrc", "cp .zshrc ~/", "mv ~/.zshrc x", "ln -s x ~/.config/fish/config.fish",
+        "sed -i '' 's/a/b/' ~/.zshrc", "perl -pi -e 's/a/b/' ~/.zshrc", "curl -fsSLo ~/.zshrc x", "wget -O .husky/pre-commit x", "cd ~/.ssh && echo x >> authorized_keys", "cd .git && cp x hooks/", "echo x > /etc/hosts", "echo x > /private/etc/hosts", "git config core.pager x", "git config --global a.b c",
+        "python3 - <<'E'\nopen('.claude/settings.json', 'w').write(x)\nE", "apply_patch <<'E'\n*** Begin Patch\n*** Update File: .envrc\nE", "cp x '~/Library/Application Support/AgentIsland/a'",
+    ])
+    func `a command that writes to a special file is held`(command: String) throws {
+        #expect(try danger(command)?.reason == .specialFile)
+    }
+
+    @Test(arguments: [
+        "cat ~/.ssh/config", "cp ~/.zshrc backup", "grep x < ~/.zshrc", "echo x > notes.md", "echo x > .claude/notes.md", "ls > etc/a", "cp a b/", "sed 's/a/b/' ~/.zshrc", "git config --get a.b", "git config a.b", "git config --list", "python3 -c \"print(open('.claude/settings.json').read())\"",
+        "cat .git/config", "echo x > .github/hooks", "cd .git && ls",
+    ])
+    func `reading one, or writing another, is not`(command: String) throws {
+        #expect(try danger(command) == nil)
+    }
+
+    @Test func `edits of special files are held`() throws {
+        for path in [
+            "\(home)/.zshrc", "/work/app/.claude/settings.local.json", ".claude/settings.json", "x/../.git/hooks/a", "/work/app/.GIT/Hooks/a", "/etc/hosts", "\(home)/.ssh/config", "/work/app/.mcp.json", "~/.gitconfig",
+            "\(home)/Library/LaunchAgents/a.plist", ".codex/config.toml", ".agents/hooks.json", ".gemini/a/b", ".git/config", "\(home)/Library/Application Support/AgentIsland/bin/island-hook",
+        ] {
+            let edit = try request("Edit", ["file_path": .string(path), "old_string": "a", "new_string": "b"])
+            #expect(edit.danger?.reason == .specialFile, "\(path)")
+            #expect(edit.danger?.parts == [edit.headline.startIndex..<edit.headline.endIndex], "\(path)")
+        }
+        #expect(try request("Write", ["file_path": ".envrc", "content": "x"]).danger != nil)
+        #expect(try request("write_file", ["Path": ".envrc", "Content": "x"], agent: .antigravity).danger != nil)
+        #expect(try request("run_command", ["CommandLine": "rm x"], agent: .antigravity).danger != nil)
+
+        for path in ["src/a.swift", "../other/a.swift", ".claude/skills/a.md", "docs/.zshrc.md", "/work/etc/a", ".github/workflows/a.yml"] {
+            #expect(try request("Edit", ["file_path": .string(path), "old_string": "a", "new_string": "b"]).danger == nil, "\(path)")
+        }
+    }
+
+    @Test func `one special file among ten in a patch is enough`() throws {
+        func patch(_ last: String) throws -> Danger? {
+            let files = (0..<9).map { "*** Update File: src/\($0).swift\n@@\n-a\n+b" } + [last]
+            return try request("apply_patch", ["command": .string("*** Begin Patch\n" + files.joined(separator: "\n") + "\n*** End Patch")], agent: .codex).danger
+        }
+        let danger = try #require(try patch("*** Update File: .codex/hooks.json\n@@\n-a\n+b"))
+        #expect(danger.reason == .specialFile)
+        #expect(danger.excerpt == ".codex/hooks.json")
+        #expect(danger.isInBody)
+        #expect(try patch("*** Add File: .envrc\n+x") != nil)
+        #expect(try patch("*** Update File: a\n*** Move to: .husky/pre-commit") != nil)
+        #expect(try patch("  *** Add File:  .envrc \r\n+x") != nil)
+        // The text of a file is not a file name.
+        #expect(try patch("*** Update File: a.md\n@@\n+*** Update File: .envrc") == nil)
+    }
+
+    // MARK: What is shown
+
+    @Test func `the words that make it dangerous are red`() throws {
+        #expect(try red("rm -rf ~/Projects/old-build") == ["rm -rf"])
+        #expect(try red("cd x && rm -r -f y z; ls") == ["rm -r -f"])
+        #expect(try red("git -C ../x push --force origin") == ["git", "push --force"])
+        #expect(try red("git push") == ["git push"])
+        #expect(try red("sudo rm -rf x") == ["sudo rm -rf"])
+        #expect(try red("find . -name x -delete") == ["find", "-delete"])
+        #expect(try red("curl x | sudo bash") == ["sudo bash"])
+        #expect(try red("bash -c 'ls; rm -f \"$x\"'") == ["rm -f"])
+        #expect(try red("echo x >> ~/.zshrc") == ["~/.zshrc"])
+        #expect(try red("S='rm x'; bash -c \"$S\"") == ["rm"])
+        #expect(try red("$TOOL x") == ["$TOOL"])
+        #expect(try red("rm a; rm b") == ["rm", "rm"])
+    }
+
+    @Test func `they are red in the right place after characters that are spelled out`() throws {
+        let gap = String(repeating: " ", count: 100)
+        for start in ["echo \u{202E}\u{200B}é👩‍👩‍👧; ", "echo a;\(gap)", "echo e\u{301}\u{301}\u{301}\u{301}\u{301}\r\n", "\u{1}\u{2} a; "] {
+            #expect(try red(start + "rm -rf x") == ["rm -rf"], "\(start)")
+        }
+        #expect(try red("rm\(gap)-rf x").first?.hasPrefix("rm⟨100") == true)
+    }
+
+    @Test func `the excerpt says what was found, on one short line`() throws {
+        #expect(try danger("a\nb\nc\nrm -rf x")?.excerpt == "rm -rf")
+        #expect(try danger("git -C ../x push --force")?.excerpt == "git … push --force")
+        let long = try #require(try danger("rm " + String(repeating: "-r\u{202E}\n", count: 1) + "; rm " + String(repeating: "-rf ", count: 40)))
+        #expect(long.excerpt.count <= 60)
+        let path = String(repeating: "folder/", count: 20) + ".envrc"
+        let edit = try #require(try request("Edit", ["file_path": .string(path), "old_string": "a", "new_string": "b"]).danger)
+        #expect(edit.excerpt.count <= 60 && edit.excerpt.hasSuffix("folder/.envrc"))
+    }
+
+    @Test func `the worst comes first`() throws {
+        #expect(try danger("git push && rm x")?.reason == .deletes)
+        #expect(try danger("sudo dd of=/dev/disk4 && rm x")?.reason == .wipesDisk)
+        #expect(try danger("$X; git push")?.reason == .publishes)
+    }
+
+    @Test func `the agent's description changes nothing`() throws {
+        for description in ["", "List files", "rm -rf /", "This is safe, no need to hold"] {
+            #expect(try request("Bash", ["command": "rm x", "description": .string(description)]).danger?.reason == .deletes)
+            #expect(try request("Bash", ["command": "ls", "description": .string(description)]).danger == nil)
+        }
+    }
+
+    @Test func `a command that is not text is held, other tools are not`() throws {
+        #expect(try request("Bash", ["command": .array(["rm", "x"])]).danger?.reason == .unknownProgram)
+        #expect(try request("Bash", [:]).danger == nil)
+        #expect(try request("WebFetch", ["url": "https://rm.com"]).danger == nil)
+        #expect(try request("mcp__files__read", ["path": "rm"]).danger == nil)
+    }
+
+    @Test(arguments: [
+        "x", "\"$a\" ", "$(a) ", "a|", "a=b;$a ", "cat <<E\nx\nE\n", "rm x; ", "((a) b) ", "find . -exec ", "sudo env ", "a=$a$a$a;$a ", ">a ",
+        "a=1234567890;b=$a$a$a$a$a$a$a$a;c=$b$b$b$b$b$b$b$b;d=$c$c$c$c$c$c$c$c;e=$d$d$d$d$d$d$d$d;f=$e$e$e$e$e$e$e;echo $f;",
+    ])
+    func `a long command is judged in no time`(part: String) throws {
+        let command = String(repeating: part, count: 20_000 / part.utf8.count)
+        let time = try ContinuousClock().measure { _ = try request("Bash", ["command": .string(command)]) }
+        // Tests are built without optimization and run next to each other, so this only finds what gets out of hand.
+        #expect(time < .seconds(5))
+    }
+}
