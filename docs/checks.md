@@ -88,6 +88,7 @@ Claude Code 2.1.357 and Codex CLI 0.172, driven in a terminal against the real s
 | App not running | its own prompt at once | its own prompt at once |
 
 - Claude Desktop (Code tab): allow and deny from the panel work the same way. A request that is handed back is asked in its own window, and nothing runs before the answer there. Answered in that window while it is on the panel, it leaves the panel as soon as the tool has run.
+- Quitting the app with a request open, and Esc in the agent, were checked in the CLIs only. The desktop apps use the same hook.
 - Two agents at once share one queue; each answer reached the right one.
 - Claude Code fires `PermissionRequest` for `AskUserQuestion` and `ExitPlanMode` too. Handing it back shows its own question or plan dialog, as wanted.
 - **Hooks Claude Code needs besides `PermissionRequest`:** `PostToolUse`, `PostToolUseFailure`, `PostToolBatch`, `Stop`, `SubagentStop`. Without them a request answered in the terminal stays on the panel.
@@ -99,6 +100,7 @@ Claude Code 2.1.357 and Codex CLI 0.172, driven in a terminal against the real s
   - With a notch the panel stays there, whichever display you work on, also when a display is plugged in or unplugged while a request is open.
   - Without a notch (simulated) it appears on the display you work on, 8 pt below its menu bar. When the cable of that monitor is pulled, the open request is on the other display within 20 ms and can be answered there.
   - Between the monitor and the notch, as when the lid is opened or closed (simulated), the open panel changes its shape as well.
+  - With the camera's size at 1024, 1352, 1512 and 1800 points of width (the first three simulated), nothing is drawn under it.
 - **Release builds:** a library that says "allow", injected with `DYLD_INSERT_LIBRARIES`, takes over a debug build of the bridge started directly, but not a release build, whether signed ad hoc or with a certificate. Xcode gave release builds the `get-task-allow` entitlement, which lets a debugger attach; it is now left out.
 - **Alcove expanded** (by eye): the panel stays on top of it.
 - **The real lock screen:** macOS reports the lock about 0.2 s after it has happened. The panel is gone within 5 ms of that report; in the time before, Allow and Deny already refuse, because they ask the system. After 15 s locked the request came back and could be answered.
