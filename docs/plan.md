@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-_Written 2026-12-23. Milestone 1 is planned in detail; each later milestone gets its own detailed tasks here when the previous one works._
+_Written 2026-12-23. Milestone 1 is done; milestone 2 was planned on 2026-12-24. Each later milestone gets its own detailed tasks here when the previous one works._
 
 **Goal:** a macOS app that shows coding-agent permission requests at the top of the screen and sends the answer back.
 
@@ -26,7 +26,7 @@ Decisions already made for later milestones, so nothing in milestone 1 blocks th
 
 - **Bridge location (4).** Configs point to a copy at `~/Library/Application Support/AgentIsland/bin/island-hook`, refreshed at launch, not to a path inside the app bundle: moving or updating the app then breaks no config and does not make Codex ask for trust again.
 - **"Don't ask again" (2).** Offered only for a `permission_suggestions` entry of type `addRules` with `behavior: allow`, never for `setMode` or `addDirectories`. A checkbox under the explanation quotes the rule, and Allow then reads "Always allow"; a shell rule without `ruleContent` (the whole tool) is not offered.
-- **Quiet mode (2).** Uses the existing `defer` message when the agent's app comes to the front, so nothing changes in the protocol.
+- **Quiet mode (2).** Uses the existing `defer` message when the agent's app comes to the front, so nothing changes in the protocol. A full-screen app counts only while it keeps the display awake itself (a film, a presentation, a call).
 - **Bridge checks the app's signature (5).** Needs the Developer ID.
 - **Menu (3) and settings window (4)** are drawn by us, see `docs/design.md`; keyboard and VoiceOver support are part of the task, not a later polish. Until then the icon has a plain `NSMenu`.
 - **Status events (3).** Installed with `"async": true` for Claude Code and Codex, so they never slow the agent down.
@@ -38,6 +38,7 @@ Decisions already made for later milestones, so nothing in milestone 1 blocks th
 - Minimum macOS 14; Swift 6 language mode; no App Sandbox; no third-party runtime dependencies.
 - No failure path may produce an "allow". Claude Code and Codex: exit 0 with empty stdout. Antigravity: exit 0 with `{"decision":"force_ask"}`.
 - The bridge prints only for a permission request (or when it cannot tell what it was given: then the fail-safe reply), in a single write, and always exits 0.
+- A dangerous request is never allowed by a single press, click or key (from milestone 2 on).
 - The bridge takes options from its arguments only, never from environment variables: a project can set the agent's environment.
 - Code, comments and commits in English. No home paths, user names, session ids or real transcripts in the repository; test fixtures are written by hand.
 - Commands below assume `export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer`.
@@ -327,3 +328,403 @@ Values (the reasons are in `docs/design.md`):
 - "Answer in the agent's window" waits for the half second too: hit by accident, it would bring another app to the front.
 - A lock notification is believed at once and checked with the system after 10 seconds, because any program can post it.
 - The step from the server to the queue is in `RequestQueue.handle(_:)`, where `EndToEndTests` cover it together with the real bridge.
+
+## Milestone 2: the panel as designed
+
+**Goal:** the panel looks and moves like the mockups, can be answered from the keyboard, and makes a dangerous request harder to allow than a harmless one.
+
+**Branch:** `milestone-2`, one commit per task or more. After every task the app can be used as it is.
+
+**Order.** Task 1 is small and removes what is annoying today. Tasks 2 and 3 come next because everything later is drawn inside that shape. Danger (4) comes before keys (5) and "Don't ask again" (6): a key has to be held for a dangerous command, and a rule must not cover one. Diffs (7) depend on nothing. The display modes (8) decide where something may stay on screen, which the two tasks about not being seen (9, 10) need. Real agents come last (11).
+
+### Decided before this milestone
+
+With the owner, 2026-12-24:
+
+- **Full screen** is quiet only while the full-screen app itself keeps the display awake. Over an editor, a terminal or a page with text the panel appears as usual.
+- **Edits are dangerous** when the file later runs by itself or gives the agent more rights (shell profiles, keys, agent settings, git hooks). Other files, also outside the project, take one press.
+
+Choices of this plan:
+
+- **Our own springs instead of SwiftUI's.** The wing depends on how fast the edge moves, and SwiftUI does not tell. The motion is a value type in the core package, so it can be tested without a screen.
+- **"Allowed in the terminal" is read from the session's transcript.** No hook event says it, but Claude Code writes a `call-started` line there half a second after the answer (see `checks.md`). Watching its child processes would work too and needs far more guessing.
+- **The queue enforces the hold, not the button.** A mistake in a view then cannot allow a dangerous request.
+- **The bridge picks the rule, not the app.** The app sends only the number of the suggestion; the bridge checks it against the request it holds, so nothing wider can slip in.
+- **Line numbers come from the bridge.** It runs inside the agent's terminal and may read the project. The app would make macOS ask for access to Documents or Desktop.
+- **Keys follow the letter, not its place:** on a German layout Y is where Z is on a US one.
+
+### Left out, and why
+
+| What | Where it goes |
+|---|---|
+| The system Dynamic Island (PROLED) | Milestone 5: needs the widget extension, a Developer ID and a Mac we do not have. Until then such a Mac gets the panel or the pill |
+| Do Not Disturb noticed by itself | Milestone 5: macOS tells only apps with an entitlement that needs a developer account (see `checks.md`). Until then quiet mode has a switch in the menu |
+| Open eyes and a number while agents work; the icon's "working" and "done" | Milestone 3: needs the list of sessions |
+| Sound, a reminder after some minutes, hold time, own keys, keys always shown, eyes that do not follow the pointer, own list of dangerous commands | Milestone 4, with the settings window. The values are constants until then |
+| A slow web page or connected tool allowed in the terminal | Stays on the panel until it ends: Claude Code writes `call-started` for commands, but not for these |
+| `Write` over an existing file compared with the old content | The note says that the whole file is replaced; the agents use edits for small changes |
+
+### Review focus
+
+1. **A rule that allows more than it says** (`git *`, a whole MCP server, an exact command with `*` in it, which Claude Code reads as a pattern) → not offered. Task 6.
+2. **A dangerous command in disguise** (`env rm`, `bash -c "…"`, `$TOOL x`, `RM x`, line 150 of a script) → held, and the warning names it. Task 4.
+3. **A key or button still held down** when the request changes, closes or the screen locks → allows nothing; the next request needs a press of its own. Tasks 4, 5.
+4. **A request nobody sees** (quiet mode, screen saver, no display) while Codex shows nothing in its terminal → the owner is told, or the agent asks itself. Tasks 9, 10.
+5. **Two equal requests at once,** one allowed on the panel and one in the terminal → each leaves with its own call. Task 1.
+
+### Files (milestone 2)
+
+```text
+Core/Sources/IslandCore/
+  TranscriptWatch.swift    new  "this call has started", from the session's transcript
+  PanelMotion.swift        new  springs, wing, outline
+  ShellWords.swift         new  a command line → the programs it runs
+  Danger.swift             new  the rules and what they find
+  Shortcut.swift           new  letter → key on the current layout
+  LastingRule.swift        new  which suggestion "Don't ask again" may use
+  FileFacts.swift          new  what the bridge knows about an edited file
+  Diff.swift               new  old and new text, or a patch → lines
+  DisplayMode.swift        new  screen and running apps → shape, and what may stay
+  Quiet.swift              new  whether the panel may come out by itself
+  SessionState.swift       new  whether anybody can see the screen
+App/
+  Hotkeys.swift            new  the three keys, only while a request is on screen
+  QuietMode.swift          new  switch, full screen, notification
+  Panel/PanelAnimator.swift new runs PanelMotion on the display's clock
+  Panel/HoldButton.swift   new
+  Panel/DiffView.swift     new
+```
+
+### Task 1: Allowed in the terminal, gone from the panel
+
+**You will see:** "Yes" in Claude Code's own window takes a long command off the panel at once, not when the command ends.
+
+**Files:** create `TranscriptWatch.swift`; modify `RequestQueue.swift`, `PermissionRequest.swift`, `App/AppModel.swift`; tests `TranscriptWatchTests.swift`, `RequestQueueTests.swift`.
+
+**Produces:**
+
+```swift
+public struct StartedCall: Sendable, Equatable {
+    public let session: String, callID: String, tool: String, input: JSONValue
+    init?(line: Data)   // {"type":"call-started","sessionId":…,"toolUseId":…,"name":…,"input":…}, nil for anything else
+}
+public final class TranscriptWatch: Sendable {   // reports only what is written after it was created
+    public init?(path: String, onStart: @escaping @Sendable (StartedCall) -> Void)   // nil: not a regular file
+    public func stop()
+}
+extension RequestQueue { public func started(_ call: StartedCall) }
+extension PermissionRequest { public var transcriptPath: String? { get } }   // Claude Code only
+```
+
+`AppModel` keeps one watch per transcript while a request from it waits. The format is Claude Code's own and may change; then everything works as in milestone 1.
+
+- [ ] **Step 1: Failing tests for the watch,** on a temporary file: a line written in two halves gives one call; other lines, garbage and what was there before give none; a missing file, a folder and a FIFO give `nil` without blocking; a line over 16 MB is skipped; truncating or replacing the file does not crash.
+- [ ] **Step 2: Failing tests for the queue:**
+
+| Situation | Expected |
+|---|---|
+| the call of a waiting request starts | `.deferToAgent`, once |
+| same tool with another input, or another session | stays |
+| A allowed on the panel, B equal and waiting; A starts, then ends (`PostToolUse`) | B stays |
+| A allowed in the terminal and started, B equal and waiting; A ends | B stays |
+| A allowed on the panel but never ran; `Interrupt` or `UserPromptSubmit` of the session; B equal, allowed in the terminal | B leaves |
+| a request of a subagent (`agent_id`) | not matched with the main transcript, leaves with its `PostToolUse` as before |
+
+  Calls are told apart by `tool_use_id`, which `PostToolUse` carries and `PermissionRequest` does not.
+- [ ] **Step 3:** run → fails. **Step 4: Implement** with a dispatch source for file changes; run → passes.
+- [ ] **Step 5: By hand,** Claude Code CLI and Claude Desktop with a 30-second command allowed there: gone within 1 s, and the command keeps running. Add `Interrupt` and `UserPromptSubmit` to the hooks listed in `checks.md`.
+- [ ] **Step 6: Commit** `Notice commands allowed in the terminal at once`.
+
+### Task 2: One shape that moves
+
+**You will see:** the panel grows out of the notch as one shape, its lower edge opens into a bat's wing while it moves and is straight when it stops.
+
+**Files:** create `PanelMotion.swift`, `App/Panel/PanelAnimator.swift`; modify `PanelView.swift`, `PanelController.swift`, `PanelGeometry.swift`, `RequestView.swift`; test `PanelMotionTests.swift`.
+
+**Produces:**
+
+```swift
+public struct EyesPlace: Sendable, Equatable { public var x, y, height: Double }
+public struct PanelMotion: Sendable, Equatable {
+    public struct Target: Sendable, Equatable { public var size: CGSize, eyes: EyesPlace, stripHeight: Double, isOpen: Bool, hasNotch: Bool }
+    public init(at target: Target)
+    public var target: Target
+    public var size: CGSize { get }, eyes: EyesPlace { get }, eyeStretch: Double { get }, wing: Double { get }, isSettled: Bool { get }
+    public mutating func advance(by seconds: Double)      // in steps of 4 ms or less
+    public func outline(flared: Bool) -> CGPath           // from the middle of the upper edge, y down
+}
+enum PanelForm: Equatable { case hidden, strip(StripMark), open }   // StripMark: .check, .cross, .count(Int)
+```
+
+Values:
+
+| | At the notch | Below the menu bar |
+|---|---|---|
+| hidden | exactly the notch, the eyes behind the camera | the pill, faded out |
+| strip | the notch plus 46 on each side; eyes 16 high, 17 from the left | 92 × 34; eyes 14 high, 18 from the left |
+| open | the size of the content; eyes 22 high at x 27, 20 below the top row | the same |
+| lower corners, with p = (height − strip) / 130 from 0 to 1 | 12 + 22 p | 17 + 15 p, all four |
+| upper edge | widens into the screen's edge by 6 + 6 p | — |
+
+Springs (response / damping): opening 0.4 / 0.84, closing 0.32 / 1, eyes across 0.46 / 0.8, eyes down 0.46 / 0.74, eye height 0.4 / 0.9. Wing: four scallops between the lower corners, depth 0.014 × the speed of the edge in pt/s, from −8 to 20. Content: 10 pt down, blur 4 → 0 over 0.32 s, top row and command after 60 ms, explanation after 90, buttons after 190 (0.24 s); it leaves in 110 ms. Shadow of the open panel: black 34 %, 22 wide, 10 down.
+
+- [ ] **Step 1: Failing tests:** after 1.5 s the motion is settled exactly at its target; settled, `wing` is 0 and the box of the outline without the flare is the size; opening to 640 pt never leaves −8…20; a new target halfway changes neither position nor speed at that moment; one step of 1/60 s and two of 1/120 s end within 0.5 pt; a pause of 2 s ends settled; no size gives a NaN.
+- [ ] **Step 2:** run → fails. **Step 3: Implement** the motion; run → passes.
+- [ ] **Step 4:** `PanelAnimator` on `NSView.displayLink`, stopped when settled. Only the shape, its clip and the eyes read the motion; the request is laid out once, not on every frame.
+- [ ] **Step 5: Reduce Motion:** the motion jumps to its target, content cross-fades in 0.16 s, no wing. **Reduce Transparency:** no blur.
+- [ ] **Step 6: By hand,** at the notch and as a pill: open, close, close while opening, three requests in a row with different heights, a 95 KB command; Instruments shows no dropped frame at 120 Hz; a click beside a rounded corner reaches the window below. Tune the timings with the owner, at a fifth of the speed too, and write them into `design.md`.
+- [ ] **Step 7: Commit** `Move the panel as one shape with a wing`.
+
+### Task 3: The eyes
+
+**You will see:** the eyes light up in the notch, fly down to the command, glance at it and look at you; after the answer they nod or shake, with a check or a cross beside the camera.
+
+**Files:** modify `App/Eyes.swift`, `PanelView.swift`, `PanelController.swift`, `App/MenuBarItem.swift`.
+
+**Consumes:** `eyes`, `eyeStretch` and `PanelForm` from Task 2. **Produces:** `Eyes(look:gesture:gaze:height:)` with `enum Gesture { case nod, shake }`; `PanelModel.outcome: Outcome?` (`.allowed`, `.denied`).
+
+- [ ] **Step 1: Flight:** one pair of eyes for strip and panel, placed by the motion, stretched along the way by at most 14 %. Glance: 4/24 of their height towards the command at 260 ms, back at 900.
+- [ ] **Step 2: Life:** a blink every 3 to 7 s, each pair on its own clock; on the open panel they follow the pointer by up to 3.2 across and 3.4 down (of 24), full at 70 pt. Mouse monitors run only while the panel is open.
+- [ ] **Step 3: The answer:** `outcome` is set only when the queue has taken the answer. Allowed: squint and nod (5 pt down, 0.46 s). Denied: white and shake (6 pt). The last request closes into the strip with a check or a cross for 1.5 s; with another one waiting the panel stays open and the eyes react for 0.7 s. A request that ends elsewhere closes without a mark.
+- [ ] **Step 4: Menu bar icon:** the outline fills up from below in 0.2 s when somebody waits, and empties again.
+- [ ] **Step 5:** a light haptic tap when a request appears and when it is answered. VoiceOver announces agent, command and explanation, because the panel never takes the keyboard.
+- [ ] **Step 6:** under Reduce Motion no flight, blink, nod or shake: only the state changes.
+- [ ] **Step 7: By hand:** allow, deny, "answer there", Esc in the agent, a new request while the check is still shown; two requests in a row. **Step 8: Commit** `Bring the eyes to life`.
+
+### Task 4: Dangerous requests
+
+**You will see:** `rm -rf` in red with our own warning, a white Deny, and an Allow that has to be held for 0.9 s.
+
+**Files:** create `ShellWords.swift`, `Danger.swift`, `App/Panel/HoldButton.swift`; modify `PermissionRequest.swift`, `RequestQueue.swift`, `RequestView.swift`; tests `DangerTests.swift`, `RequestQueueTests.swift`.
+
+**Produces:**
+
+```swift
+public struct Danger: Sendable, Equatable {
+    public enum Reason: Sendable, CaseIterable {
+        case deletes, discards, publishes, administrator, rights, wipesDisk, runsUnseen, unknownProgram, specialFile
+    }
+    public let reason: Reason
+    public let parts: [Range<String.Index>]   // of `headline`, drawn red; all of it when the place is not known
+    public let excerpt: String                // the words that were found, at most 60 characters
+}
+public struct DangerRules: Sendable, Equatable {
+    public static let standard: DangerRules
+    public func covers(prefix: String) -> Bool   // a command that starts like this could be dangerous (Task 6)
+}
+extension PermissionRequest { public var danger: Danger? { get } }
+extension RequestQueue {
+    public var holdTime: Duration { get }          // 0.9 s
+    public func startHold(_ id: UUID) -> Bool      // only the request on screen, only after the half second
+    public func endHold()
+    public func confirm(_ id: UUID) -> Bool        // VoiceOver: the second press, 0.9 to 10 s after the first, allows
+}
+```
+
+`answer(_:.allow)` returns `false` for a dangerous request unless its hold has lasted `holdTime`.
+
+Rules, with the warning in place of the agent's explanation, followed by `excerpt` when the red part is out of sight:
+
+| Found | Warning |
+|---|---|
+| `rm`, `unlink`, `shred`, `find … -delete`, `git clean` | Deletes for good, past the Trash |
+| `git reset --hard` | Throws away changes that are not committed |
+| `git push` | Sends commits to the server |
+| `sudo`, `doas`, `su` | Runs with administrator rights |
+| `chmod`, `chown` | Changes who may open or run files |
+| `dd`, `mkfs*`, `newfs*`, `diskutil` with erase or partition | Can wipe a disk |
+| a shell or interpreter that reads from a pipe or `<(…)` | Runs a script nobody has looked at |
+| a program named only by a variable or another command | Hides which program runs |
+| an edit of, or a command that writes to, a special file | Changes a file that runs by itself or gives agents more rights |
+
+Special files: `.zshrc`, `.zshenv`, `.zprofile`, `.zlogin`, `.bashrc`, `.bash_profile`, `.profile`, `.envrc`, `.gitconfig`, `.mcp.json`, `.claude.json`; everything in `.ssh`, `.config/fish`, `.config/git`, `.git/hooks`, `.husky`, `.claude/hooks`, `.gemini`, `Library/LaunchAgents`, `Library/LaunchDaemons`, `/etc`, and in our own `Application Support/AgentIsland`; `.git/config`, `.claude/settings*.json`, `.codex/config.toml`, `.codex/hooks.json`, `.agents/hooks.json`. Names are compared without regard to case, after `~`, `.` and `..` are resolved.
+
+- [ ] **Step 1: Failing tests for commands:**
+
+| Held | One press |
+|---|---|
+| `rm -rf build` · `cd x && rm y` · `a; rm y` · `if t; then rm x; fi` · `( rm x )` | `npm run rm-cache` · `echo "rm"` · `ls rm/` · `git log --grep=rm` |
+| `/bin/rm x` · `\rm x` · `r"m" x` · `RM x` · `A=1 rm x` · `env -i rm x` · `timeout 5 rm x` · `ls \| xargs rm` | `git stash push` · `git commit -m "push"` · `git pull` · `git reset file` |
+| `echo $(rm x)` · `` echo "`rm x`" `` · `bash -c 'rm x'` · `eval "rm x"` · `ssh host 'rm x'` · `python3 -c "…'rm x'…"` | `bash build.sh` · `python3 a.py` · `curl x \| jq .` |
+| `find . -delete` · `find . -exec rm {} +` · `git -C ../x push` · `git -c a=b push --force` | `find . -name x` |
+| `curl x \| sh` · `wget -qO- x \| sudo bash` · `bash <(curl x)` · `base64 -d x \| sh` | `cat ~/.zshrc` |
+| `$TOOL x` · `$(which x) y` · `echo x >> ~/.zshrc` · `tee .git/hooks/pre-commit` | `S=/usr/bin/simctl; $S list` · `$VENV/bin/python a.py` |
+| `cat <<E \| sh` with `rm x` inside | `cat > notes.md <<E` with `rm x` inside |
+| an open quote or more than 8 levels, with a listed word anywhere | the same without one |
+
+- [ ] **Step 2: Failing tests for the rest:** edits of `~/.zshrc`, `.claude/settings.local.json`, `x/../.git/hooks/a`, and a Codex patch that touches one among ten files are held; `src/a.swift` and `../other/a.swift` are not. The agent's description never changes the result. `parts` point at the right words of a headline with escaped characters. A command of 100,000 characters takes less than 50 ms.
+- [ ] **Step 3: Failing tests for the hold,** with a manual clock: `.allow` without a hold → `false`, nothing sent; after 0.89 s → `false`; after 0.9 s → allowed; `endHold`, a new current request, a pause or a withdrawal in between → the hold starts from zero; `startHold` in the first half second → `false`; `confirm` once, twice within 0.9 s, or twice 11 s apart → `false`. `.deny` and `.deferToAgent` need no hold.
+- [ ] **Step 4:** run → fails. **Step 5: Implement**; run → passes.
+- [ ] **Step 6: The view:** Deny white with black text; Allow 1.5 times as wide, `#3B130D`, filling from the left with `#D93A24`, text `#FFD2C9` "Hold to allow"; empties in 0.16 s; leaving the button ends the hold. The fill stays under Reduce Motion, because it is information.
+- [ ] **Step 7: By hand,** also with VoiceOver. **Step 8: Commit** `Make dangerous requests harder to allow`.
+
+### Task 5: Keys
+
+**You will see:** ⌃⌥Y allows, ⌃⌥N denies, without leaving the window you type in. Holding ⌃⌥ shows the keys on the buttons.
+
+**Files:** create `Shortcut.swift`, `App/Hotkeys.swift`; modify `PanelController.swift`, `RequestView.swift`; test `ShortcutTests.swift`.
+
+**Produces:**
+
+```swift
+public struct Shortcut: Sendable, Equatable {                  // always with ⌃⌥ in this milestone
+    public static let allow, deny, always: Shortcut            // y, n, a
+    public let letter: Character
+    public func keyCode(layout: String? = nil) -> UInt32?      // an input source id; nil: the current one
+}
+@MainActor final class Hotkeys { init(onPress: @escaping (Shortcut) -> Void, onRelease: @escaping (Shortcut) -> Void); func set(_ active: [Shortcut]) }
+```
+
+- [ ] **Step 1: Failing tests:** Y is key 16 on `com.apple.keylayout.US` and 6 on `com.apple.keylayout.German`; a layout without Latin letters falls back to the last one that has them.
+- [ ] **Step 2: Implement** with `RegisterEventHotKey` (no permission needed): registered when a request is on screen, removed when it is gone, renewed when the layout changes. ⌃⌥A only while a rule is offered (Task 6). A key that another app holds is not shown on its button.
+- [ ] **Step 3:** the keys call the same queue functions as the buttons. For a dangerous request ⌃⌥Y starts the hold, and letting go of any of the three keys ends it: while held, the modifiers are checked as well.
+- [ ] **Step 4: Hints** at 55 % beside the label, 13 pt, sliding in over 0.22 s while ⌃⌥ is down (`CGEventSource.flagsState`, asked every 50 ms while the panel is open).
+- [ ] **Step 5: By hand,** while typing in a terminal, an editor and a password field, with a US, a German and a Cyrillic layout: the answer goes through and no letter is typed; two quick presses answer one request; with no request on screen the keys reach the app in front; over a full-screen app; nothing on the lock screen.
+- [ ] **Step 6: Commit** `Answer from the keyboard`.
+
+### Task 6: "Don't ask again"
+
+**You will see:** a checkbox that quotes Claude Code's own rule. Ticked, Allow reads "Always allow", and the same command is not asked again.
+
+**Files:** create `LastingRule.swift`; modify `HookReply.swift`, `Wire.swift`, `BridgeRunner.swift`, `RequestQueue.swift`, `PermissionRequest.swift`, `RequestView.swift`; tests `LastingRuleTests.swift`, `HookReplyTests.swift`, `WireTests.swift`, `BridgeTests.swift`.
+
+**Produces:**
+
+```swift
+public struct LastingRule: Sendable, Equatable {
+    public let index: Int, text: String, isForSession: Bool
+    static func offered(agent: AgentKind, payload: JSONValue, danger: Danger?) -> LastingRule?
+}
+public enum HookDecision { case allow, allowAlways(rule: Int), deny(message: String?), deferToAgent }
+public enum HookReply { public static func output(for event: HookEvent, decision: HookDecision) -> String? }
+// on the wire: {"type":"decision","decision":"allow","rule":0}
+```
+
+- [ ] **Step 1: Failing tests for what is offered:**
+
+| Suggestion | Offered |
+|---|---|
+| `addRules`, `allow`, `localSettings` or `session`, `Bash` with `touch x` for a `Bash` request | yes, `touch x` |
+| two or three such rules in one entry | yes, all quoted; none if one of them fails |
+| `npm run *`, `npm run:*` | yes |
+| `git *`, `bash:*`, `npx *`, `*` (could start a dangerous command or any program) | no |
+| `*` anywhere but as a last word of its own: `cat src/*`, `a * b` | no |
+| `mcp__github__create_issue` without content, for this very tool | yes, `github · create_issue` |
+| `mcp__github`, `mcp__github__*`; another tool than the one asking | no |
+| `Bash`, `Edit`, `Write`, `WebFetch` without content | no |
+| `behavior` `deny` or `ask`; `setMode`, `addDirectories`, `replaceRules`, `removeRules` | no |
+| `userSettings`, `projectSettings` | no |
+| text over 120 characters; wrong types; a dangerous request; Codex; Antigravity | no |
+
+- [ ] **Step 2: Failing tests for the way back,** through the real bridge: `rule: 0` prints `allow` with `updatedPermissions` holding exactly that entry of the request, unchanged. A number that is out of range, negative, not whole, or points to an entry that is not offered, and any number for Codex → fail-safe. Plain `allow` never carries `updatedPermissions`.
+- [ ] **Step 3:** `.allowAlways` obeys the half second, the pause and `running` like `.allow`; tests for each.
+- [ ] **Step 4:** run → fails. **Step 5: Implement**; run → passes.
+- [ ] **Step 6: The view:** box 17 × 17, radius 5, line `#6F6F6F`, amber with a black check when ticked, "Don't ask again about `…`" ("in this session" where it is one) in 13.5 `#DADADA`, 12 below the note; never ticked beforehand. ⌃⌥A ticks it.
+- [ ] **Step 7: By hand** with Claude Code in the CLI and in Claude Desktop: the project's `settings.local.json` gains exactly the quoted rule, the same command runs without asking, a different one asks. **Step 8: Commit** `Offer Claude Code's own rule as "Don't ask again"`.
+
+### Task 7: Diffs
+
+**You will see:** an edit as red and green lines with line numbers instead of plain − and + text.
+
+**Files:** create `FileFacts.swift`, `Diff.swift`, `App/Panel/DiffView.swift`; modify `Wire.swift`, `BridgeRunner.swift`, `PermissionRequest.swift`, `Danger.swift`, `RequestView.swift`; tests `DiffTests.swift`, `BridgeTests.swift`, `PermissionRequestTests.swift`.
+
+**Produces:**
+
+```swift
+public struct FileFacts: Codable, Sendable, Equatable { public let path: String, realPath: String?, exists: Bool, line: Int?, matches: Int? }
+// BridgeMessage gains `files: [FileFacts]?`
+public struct DiffLine: Sendable, Equatable {
+    public enum Kind: Sendable { case same, removed, added, fold, file }
+    public let kind: Kind, number: Int?, text: String
+}
+public enum Diff {
+    public static func lines(old: String, new: String, from line: Int?) -> [DiffLine]
+    public static func lines(patch: String, facts: [FileFacts]) -> [DiffLine]
+}
+// PermissionRequest.body: String? becomes content: Content?, enum Content { case text(String), diff([DiffLine], rest: String?) }
+```
+
+- [ ] **Step 1: Failing tests for the diff:** `same` and `removed` lines together (with the folded ones) are the old text, `same` and `added` the new one, for 200 random pairs; unchanged runs are folded beyond 3 lines around a change, as "12 unchanged lines"; lines that differ only in blanks at the end or in `\r` say so; a missing last newline shows; over 2,000 lines there is no matching, all old lines come first; hidden characters are spelled out as everywhere. A Codex patch keeps every line, file headers included; one that cannot be read is shown as plain text.
+- [ ] **Step 2: Failing tests for the bridge:** the first line of `old_string`, and how often it occurs with `replace_all`; at most 2 MB per file, 50 files and 200 ms in all, regular files only; a FIFO, a folder, a missing or unreadable file → no facts, and the request goes out in time all the same.
+- [ ] **Step 3: Failing test:** a link that leads to a special file is dangerous like the file itself.
+- [ ] **Step 4:** run → fails. **Step 5: Implement**; run → passes.
+- [ ] **Step 6: The view:** full width, SF Mono 12.5, rows 22 high; number and sign end at x 71, text starts at 85; removed `#FFA294` on red 17 %, added `#93E3B0` on green 15 %, unchanged `#A6A6A6`. Long lines wrap. Above 160 pt it scrolls, with the count as before. Note: "Replaces the whole file" or "Creates a file" for `Write`, "3 places" with `replace_all`.
+- [ ] **Step 7: By hand** with real edits of Claude Code and Codex: numbers match the file in an editor; a project in Documents raises no question from macOS. **Step 8: Commit** `Show edits as diffs`.
+
+### Task 8: Every screen, and Alcove
+
+**You will see:** with Alcove nothing of ours stays at the notch; without it the strip or the pill is there when it has something to say. Alcove started in the middle of a request no longer covers it.
+
+**Files:** create `DisplayMode.swift`; modify `PanelController.swift`, `PanelGeometry.swift`, `TopSpace.swift`; test `DisplayModeTests.swift`.
+
+**Produces:**
+
+```swift
+public struct DisplayMode: Sendable, Equatable {
+    public enum Shape: Sendable { case notch, pill }
+    public let shape: Shape
+    public let mayRest: Bool     // a strip or pill may stay without an open request
+    public let mustRise: Bool    // into the space above Alcove
+    public static let notchApps: Set<String>    // com.henrikruscon.Alcove; others once their bundle id has been read from the app itself
+    public static func resolve(hasNotch: Bool, running: Set<String>) -> DisplayMode
+}
+```
+
+- [ ] **Step 1: Failing tests** for the four combinations. With a notch app only the answer's check or cross is shown for its 1.5 s, on top of Alcove, and then nothing.
+- [ ] **Step 2: Implement.** The mode is resolved again when displays change and when an app starts or quits (`NSWorkspace`), also while the panel is open: it rises or comes down at once.
+- [ ] **Step 3: By hand:** start and quit Alcove with a request open, collapsed and expanded; the same without Alcove, on the notch and on the monitor; the check mark above Alcove, with the owner: keep it or drop it.
+- [ ] **Step 4: Commit** `Follow displays and Alcove while a request is open`.
+
+### Task 9: When nobody can see the panel
+
+**You will see:** nothing on top of the screen saver; the app starts with the lid closed and no monitor.
+
+**Files:** create `SessionState.swift`; modify `LockWatch.swift`, `App/ScreenLock.swift`, `PanelController.swift`, `RequestQueue.swift`, `AppModel.swift`; tests `LockWatchTests.swift`, `SessionStateTests.swift`, `RequestQueueTests.swift`.
+
+**Produces:** `SessionState.isAway(session: [String: Any]?, saverIsRunning: Bool) -> Bool`; `RequestQueue.hasDisplay: Bool`.
+
+- [ ] **Step 1: Find the signal:** with the owner, start the screen saver without a lock and write down what the system itself says while it runs (processes, windows at the saver's level). `com.apple.screensaver.didstart` alone is not enough: any program can post it. If there is no such signal, a report of the saver counts for 10 s, as a report of a lock does.
+- [ ] **Step 2: Failing tests:** locked, no session, another user's session in front (`kCGSSessionOnConsoleKey` is false) or the saver running → away, and while away `.allow` and `.deny` return `false`; the half second starts again afterwards. Without a display every request, waiting or new, is handed back at once: Codex shows nothing in its terminal while a hook waits.
+- [ ] **Step 3:** run → fails. **Step 4: Implement**, with the session notifications of `NSWorkspace`; `PanelController` starts without a screen and shows itself when one appears.
+- [ ] **Step 5: By hand:** saver with a request open and arriving; switch to another user and back; start with no display (virtual displays of the test stand).
+- [ ] **Step 6: Commit** `Hold requests back while nobody can see them`.
+
+### Task 10: Quiet mode
+
+**You will see:** "Quiet mode" in the menu. During a film, a presentation or a call in full screen the panel stays away by itself and a notification tells you who waits.
+
+**Files:** create `Quiet.swift`, `App/QuietMode.swift`; modify `RequestQueue.swift`, `PanelController.swift`, `MenuBarItem.swift`, `AgentApp.swift`; tests `QuietTests.swift`, `RequestQueueTests.swift`.
+
+**Produces:**
+
+```swift
+public enum Quiet: Sendable, Equatable {
+    case manual, fullScreen
+    /// `holders`: processes that keep the display awake, with their parents.
+    public static func reason(isSwitchedOn: Bool, fullScreenApp: Int32?, holders: [[Int32]]) -> Quiet?
+}
+extension RequestQueue {
+    public var isQuiet: Bool
+    public var onScreen: PermissionRequest? { get }     // `current`, unless paused or held back
+    public func open()                                  // you asked to see it; until the queue is empty
+    public func handBack(where: (PermissionRequest) -> Bool)
+}
+```
+
+- [ ] **Step 1: Failing tests:** switched on → quiet; full screen alone → not; full screen and the app itself (or its helper) keeps the display awake → quiet; `caffeinate` or another app keeps it awake → not. In the queue: held back, `.allow` and `.deny` return `false`; `open()` and the end of quiet mode show it, with a new half second; `handBack` answers with `.deferToAgent` only; nothing in quiet mode ever allows.
+- [ ] **Step 2:** run → fails. **Step 3: Implement**; run → passes.
+- [ ] **Step 4: Signals.** Full screen on the panel's display: the type of its current space (`CGSCopyManagedDisplaySpaces`, private, only read, looked up at run time like `TopSpace`; missing → never quiet by itself). Public window lists cannot tell it from a large window on a notch display. What keeps the display awake: `IOPMCopyAssertionsByProcess`. Asked when a request arrives, when the space changes, and every 2 s while one is held back.
+- [ ] **Step 5: What you see:** the icon fills up; where the mode lets it rest, the strip shows amber eyes and the number, and a click opens the request; the menu has "Quiet mode" with a check mark (kept in `UserDefaults`) and "Show request". One notification per request: "Claude Code is waiting" and the project, never the command, and no Allow in it; a click opens the panel. Permission for notifications is asked for when quiet mode first needs it; if it is refused, the icon and the strip remain. A held back request still goes back to the agent after ten minutes, like every other.
+- [ ] **Step 6: Hand over,** only in quiet mode: when the app the agent runs in comes to the front, or is in front already, its requests go back to it.
+- [ ] **Step 7: By hand:** full-screen video in Safari and Chrome, a QuickTime film, a Keynote show, a call; Zed and a terminal in full screen (not quiet); the switch; a click on the notification, the strip and the menu; Codex and Claude Code after the hand-over; notifications refused.
+- [ ] **Step 8: Commit** `Add quiet mode`.
+
+### Task 11: Real agents, and the record
+
+**Files:** modify `docs/checks.md`, `docs/design.md`, `docs/architecture.md`, `README.md`.
+
+- [ ] **Step 1:** Claude Code and Codex, in the CLI and in their desktop apps: allow, deny, hold, keys, a diff, "Don't ask again" (Claude Code), quiet mode, quitting the app with a request held back.
+- [ ] **Step 2:** the milestone 1 checks that the new window may have changed: a real mouse, a click beside the panel, focus stays where it was, full screen, lock, a monitor plugged in and out, the display scales, with and without Alcove.
+- [ ] **Step 3:** Reduce Motion, Reduce Transparency, VoiceOver, light and dark desktop.
+- [ ] **Step 4:** a day of normal work with the owner; timings and the list of dangerous commands adjusted afterwards.
+- [ ] **Step 5:** results into `docs/checks.md` (conclusions only), "Changed while building" here. **Step 6: Commit** `Record milestone 2 checks`.
