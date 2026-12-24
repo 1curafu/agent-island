@@ -134,14 +134,37 @@ extension FileFacts {
     }
 
     /// The system follows a link before it goes up to the folder above, agents often cross out both first. Where these two
-    /// are different files, nobody knows which one is meant.
+    /// are different files, nobody knows which one is meant. That goes for the path and for every link on the way.
     private static func agreedDestination(of path: String) -> String? {
+        var links = 0
+        return agreedDestination(of: path, links: &links)
+    }
+
+    private static func agreedDestination(of path: String, links: inout Int) -> String? {
         var parts: [Substring] = []
-        for part in path.utf8.split(separator: UInt8(ascii: "/")).map(Substring.init) {
+        for part in path.utf8.split(separator: UInt8(ascii: "/")).map(Substring.init) where part != "." {
             if part == ".." { _ = parts.popLast() } else { parts.append(part) }
         }
-        let real = destination(of: path)
-        return real == destination(of: "/" + parts.joined(separator: "/")) ? real : nil
+        guard let real = destination(of: path), real == destination(of: "/" + parts.joined(separator: "/")) else { return nil }
+        var place = ""
+        for part in parts {
+            place += "/" + part
+            guard let next = target(ofLink: place) else { continue }
+            links += 1
+            // As many as the system follows.
+            guard links <= 32, let end = agreedDestination(of: next, links: &links), end == destination(of: place) else { return nil }
+        }
+        return real
+    }
+
+    /// - Returns: `nil` when it is no link.
+    private static func target(ofLink path: String) -> String? {
+        guard let target = try? FileManager.default.destinationOfSymbolicLink(atPath: path) else { return nil }
+        return target.startsAtRoot ? target : folder(of: path) + "/" + target
+    }
+
+    private static func folder(of path: String) -> String {
+        path.utf8.lastIndex(of: UInt8(ascii: "/")).map { String(path[..<$0]) } ?? ""
     }
 
     /// Follows links also where nothing is yet: writing to such a link makes the file it leads to.
@@ -151,14 +174,11 @@ extension FileFacts {
             return String(cString: known)
         }
         guard depth < 32, let slash = path.utf8.lastIndex(of: UInt8(ascii: "/")) else { return nil }
-        let parent = slash == path.startIndex ? "/" : String(path[..<slash])
+        if let target = target(ofLink: path) { return destination(of: target, depth: depth + 1) }
         let name = String(path[path.utf8.index(after: slash)...])
-        if let target = try? FileManager.default.destinationOfSymbolicLink(atPath: path) {
-            return destination(of: target.startsAtRoot ? target : parent + "/" + target, depth: depth + 1)
-        }
         // Up from a folder that is not there leads anywhere.
-        guard path != "/", name != "..", let folder = destination(of: parent, depth: depth + 1) else { return nil }
-        return name.isEmpty ? folder : (folder == "/" ? "" : folder) + "/" + name
+        guard path != "/", name != "..", let parent = destination(of: slash == path.startIndex ? "/" : folder(of: path), depth: depth + 1) else { return nil }
+        return name.isEmpty ? parent : (parent == "/" ? "" : parent) + "/" + name
     }
 
     /// `nil` for anything but a normal file of a normal size. Opening others can wait forever or do something.

@@ -117,6 +117,24 @@ final class FileFactsTests {
         #expect(try edit("away/../../f", "a").realPath == nil)
         try link("behind", to: "missing/../notes")
         #expect(try edit("behind", "a").realPath == nil)
+        // A "." is no folder to go up from.
+        try link("sub/deep/notes", to: "../notes")
+        #expect(try edit("away/./../notes", "a").realPath == nil)
+        // The same for where a link leads: agents may read it and put the path together themselves.
+        try link("one", to: "away/../notes")
+        try link("two", to: "one")
+        try link("sub/deep/up", to: "../notes")
+        for name in ["one", "two", "away/up"] { #expect(try edit(name, "a").realPath == nil, "\(name)") }
+        #expect(try edit("sub/deep/up", "a").realPath == folder + "/sub/notes")
+        try link("three", to: "other/.././f")
+        #expect(try edit("three", "a").realPath == folder + "/f")
+        // And for a folder on the way.
+        try FileManager.default.createDirectory(atPath: folder + "/sub/other", withIntermediateDirectories: true)
+        try link("folder", to: "away/../other")
+        try link("way", to: "folder")
+        for name in ["folder/new", "way/new"] { #expect(try edit(name, "a").realPath == nil, "\(name)") }
+        try link("plain", to: "sub/other")
+        #expect(try edit("plain/new", "a").realPath == folder + "/sub/other/new")
         // Without a link in between both ways lead to the same.
         #expect(try edit("other/../f", "a").realPath == folder + "/f")
         #expect(try edit("other/../notes", "a").realPath == folder + "/.zshrc")
