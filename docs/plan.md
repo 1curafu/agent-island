@@ -699,8 +699,8 @@ public struct DisplayMode: Sendable, Equatable {
 
 - [x] **Step 1: Failing tests** for the four combinations. With a notch app only the answer's check or cross is shown for its 1.5 s, on top of Alcove, and then nothing.
 - [x] **Step 2: Implement.** The mode is resolved again when displays change and when an app starts or quits (the list of running apps of `NSWorkspace`: its notifications leave out apps without a Dock icon), also while the panel is open: it rises or comes down at once.
-- [ ] **Step 3: By hand:** start and quit Alcove with a request open, collapsed and expanded; the same without Alcove, on the notch and on the monitor; the check mark above Alcove, with the owner: keep it or drop it.
-- [ ] **Step 4: Commit** `Follow displays and Alcove while a request is open`.
+- [x] **Step 3: By hand:** start and quit Alcove with a request open, collapsed and expanded; the same without Alcove, on the notch and on the monitor; the check mark above Alcove, with the owner: keep it or drop it. It stays: it says that the answer was taken.
+- [x] **Step 4: Commit** `Follow displays and Alcove while a request is open`.
 
 ### Task 9: When nobody can see the panel
 
