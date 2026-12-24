@@ -55,7 +55,7 @@ Coding agents (Claude Code, Codex, Antigravity — as CLIs or in their desktop a
    **The menu bar icon** is the panel in small, in one colour: a rounded outline with closed eyes, open eyes or a check mark. It is filled, with the eyes cut out, only while somebody waits for you.
 9. **App icon:** two amber eyes on black, nothing else. It holds at 16 px. Built in layers in Icon Composer.
 10. **Settings — a window of our own**, with a sidebar and no system form controls. Our live panel sits at the top of the content, at the notch, at real size, and every setting is seen on it at once: move the hold slider and try the button above it. Below are plain rows without boxes or icon tiles, one control each.
-    - General (where requests appear, shown as three small screens; open at login; full screen; Do Not Disturb; the eyes follow the pointer), Requests (explanation, diff, sound, reminder), Dangerous commands (hold time, the list), Keys;
+    - General (where requests appear, shown as three small screens; open at login; full screen; Do Not Disturb; the eyes follow the pointer), Requests (explanation, diff, sound, reminder), Dangerous commands (hold time, the list), Keys (each shortcut can be changed: click it and press the new one; it needs two modifiers, or one that types nothing, says so when another app holds it, and can be set back; show them always);
     - Claude Code, Codex, Antigravity — each with its eyes in the sidebar, asleep until connected. A page says which file gets an entry before anything is written, and has Connect / Disconnect and Test, which shows a harmless test request;
     - About.
     The switch is an eye: closed on grey, open on amber. Light and dark appearance follow the system; the panel stays black in both.
