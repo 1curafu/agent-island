@@ -371,6 +371,7 @@ Choices of this plan:
 | Do Not Disturb noticed by itself | Milestone 5: macOS tells only apps with an entitlement that needs a developer account (see `checks.md`). Until then quiet mode has a switch in the menu |
 | Open eyes and a number while agents work; the icon's "working" and "done" | Milestone 3: needs the list of sessions |
 | Sound, a reminder after some minutes, hold time, own keys, keys always shown, eyes that do not follow the pointer, own list of dangerous commands | Milestone 4, with the settings window. The values are constants until then. Changing the shortcuts is a wish of the owner: not to be dropped |
+| Open at login | Milestone 4, a switch in General; until then the app is opened by hand after a restart. A wish of the owner too: not to be dropped |
 | The permission for notifications is asked for when quiet mode is first switched on, or by the first film | Milestone 4 asks while the agents are connected, so that a film is never the first moment |
 | A slow web page or connected tool allowed in the terminal | Stays on the panel until it ends: Claude Code writes `call-started` for commands that can change something, but not for these |
 | What a script, a make target or an npm script does inside | One press, like today: the panel judges the command it shows, not the files behind it. The red colour is a help, not a guarantee |
