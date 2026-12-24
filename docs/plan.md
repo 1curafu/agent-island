@@ -457,7 +457,7 @@ extension PermissionRequest { public var transcriptPath: String? { get } }   // 
 
   Calls are told apart by `tool_use_id`, which `PostToolUse` carries and `PermissionRequest` does not.
 - [x] **Step 3:** run → fails. **Step 4: Implement** with a dispatch source for file changes; run → passes.
-- [ ] **Step 5: By hand,** Claude Code CLI and Claude Desktop with a 30-second command allowed there: gone within 1 s, and the command keeps running. Add `Interrupt` and `UserPromptSubmit` to the hooks listed in `checks.md`.
+- [ ] **Step 5: By hand,** Claude Code CLI (done) and Claude Desktop (open) with a 30-second command allowed there: gone within 1 s, and the command keeps running. Add `Interrupt` and `UserPromptSubmit` to the hooks listed in `checks.md`.
 - [ ] **Step 6: Commit** `Notice commands allowed in the terminal at once`.
 
 ### Task 2: One shape that moves

@@ -119,4 +119,4 @@ Small probes on macOS 27.3 with Claude Code 2.1.358, a laptop with a notch and a
 
 ## Milestone 2 (from 2026-12-24)
 
-- **Allowed in the terminal,** with the app, the real bridge and a transcript written by hand: the bridge is let go 2 ms after the `call-started` line and the panel is gone after its closing animation. Of two equal requests only the one that started leaves. A request without a transcript leaves when its tool has run, as before. The transcript is closed again when nothing waits. Still to do by hand with Claude Code and Claude Desktop.
+- **Allowed in the terminal,** with the app, the real bridge and a transcript written by hand: the bridge is let go 2 ms after the `call-started` line and the panel is gone after its closing animation. Of two equal requests only the one that started leaves. A request without a transcript leaves when its tool has run, as before. The transcript is closed again when nothing waits. With Claude Code 2.1.358 in a terminal (by the owner): after "Yes" there the panel left at once, and the command ran on for 30 s. Still to do with Claude Desktop.
