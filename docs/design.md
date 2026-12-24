@@ -1,6 +1,6 @@
 # Agent Island — product design
 
-_Updated 2026-12-17. Mockups are kept outside this repository. Manual check results: `checks.md`._
+_Updated 2026-12-23. Mockups are kept outside this repository. Manual check results: `checks.md`._
 
 ## Why
 
@@ -28,36 +28,61 @@ Coding agents (Claude Code, Codex, Antigravity — as CLIs or in their desktop a
 
 ## How it looks
 
+**The idea: eyes in the dark.** The app is black, like the notch it lives in, and it talks with a pair of eyes: closed — nobody needs you, open — an agent is working, amber — an agent waits for you. The panel itself is the animal, a bat: the notch is its body, and its wings show only while it moves. The same eyes are the status in every list and the switches in Settings. So there are no status dots, badges, coloured tiles, cards or gradients anywhere, and colour appears only when it means something.
+
 **Display modes per Mac.** The app picks a mode at launch and whenever displays change; Settings can override it ("Auto / Own panel / System island only"). The menu bar icon is present in every mode.
 
 - **MacBook Pro with the camera hole-punch (PROLED, macOS 27):** the notch area belongs to the system Dynamic Island. We draw no window of our own there; a request is shown as a Live Activity in the system island. If buttons inside a Live Activity do not work on the Mac, a click on the island opens our panel below it.
-- **Mac with a notch, no Alcove-like app:** our own black panel in the Alcove style, blending into the notch. Collapsed: Notch the bat on the left of the notch, status on the right. Expanded: the request.
-- **Mac without a notch, or an external display:** a small island of our own — a black pill centred just below the menu bar, visible only when there is something to show. A request expands it into a card.
+- **Mac with a notch, no Alcove-like app:** our own black panel, one shape with the notch. Collapsed: a pair of eyes to the left of the camera, a number or a check to the right — never words, there is no room for them. Expanded: the request. With no agent running, nothing is drawn.
+- **Mac without a notch, or an external display:** a small island of our own — a black pill just below the menu bar with the same eyes and number, visible only when there is something to show. A request expands it into the same panel with all corners rounded.
 - **Alcove (or a similar app) is running:** items 1–7 below — the notch belongs to it, we live in the menu bar, requests appear above everything.
 
-1. **Normally — only the menu bar icon** (Alcove mode). The notch and its panels belong to Alcove, however wide it expands. We show a white monochrome icon on the right, like other apps: Notch's silhouette. Icon states — see item 8. A click opens a menu: agents with status, Quiet mode, Connect agents…, Settings…, Quit.
+1. **Normally — only the menu bar icon** (Alcove mode). The notch and its panels belong to Alcove, however wide it expands. We show a monochrome icon on the right, like other apps: the panel in small. Icon states — see item 8. A click opens **our own menu**, a black panel that grows out of the icon: the same agent rows as in the overview (a waiting request can be answered right there), then Quiet mode, Settings and Quit. It works like a system menu: a click outside or Esc closes it, arrow keys and Return move through it, VoiceOver reads it.
    **Close ≠ quit.** The app has a window (settings, connecting agents). While it is open, the app is in the Dock and ⌘Tab. Closing the window (red button, ⌘W, or ⌘Q while the window is open) removes the Dock icon, but the app keeps running in the menu bar: requests still arrive. Only Quit in the icon's menu stops it completely. After a full quit, agents ask in their own windows as usual — nothing is ever allowed silently.
-2. **A permission request appears above everything.** A black panel slides out of the notch (same shape and corner radius as Alcove), above Alcove even when it is expanded. Inside: agent, project, what it wants to do (command, file edit with a short diff, URL), and buttons Deny, Allow, Always and "Answer in agent window". Several requests queue up ("1 of 3"). Once answered, the panel disappears.
-3. **Dangerous actions** (rm, git push, sudo and the like) are highlighted and have no Always button.
+2. **A permission request appears above everything.** A black panel slides out of the notch, above Alcove even when it is expanded. Several requests queue up ("2 more", in amber, at the end of the explanation line). Once answered, the panel disappears. A request that ends elsewhere (answered in the agent, cancelled, agent closed) disappears too. Buttons ignore clicks for the first half second, so a click aimed at another window cannot approve anything. Questions that need more than yes or no (a choice, a plan to review) go straight to the agent's window. From top to bottom:
+   - the agent to the left of the camera, the project to the right;
+   - the eyes beside the text, amber, at the height of the command. They come down there from beside the camera, glance at the command, then look at you;
+   - **what it wants to do, the largest text on the panel** — the command, file or address you are deciding about. A file edit adds a short diff below, across the full width;
+   - one quiet line of explanation. Claude Code and Codex send a description with a command, and we show it. These are the agent's own words: they never replace the command and never affect whether it counts as dangerous;
+   - a checkbox, "Don't ask again about …". It is a condition of the answer, not a third answer, so it sits with the text and not among the buttons; when ticked, Allow reads "Always allow". It appears only when Claude Code itself suggests a rule for this very action, and it quotes that rule. Claude Code's other suggestions (switch the mode, open a folder) allow more than the panel shows, so we never offer them. Codex and Antigravity do not accept a lasting rule from a hook;
+   - three buttons that follow the shape of the panel: the icon of the app the agent runs in ("answer there"), Deny, Allow. Their keys show while ⌃⌥ is held, or always if switched on in Settings.
+3. **Dangerous actions** (rm, git push, sudo and the like): the dangerous part of the command is red, the explanation is our own warning, Deny is the white button, and Allow has to be held for 0.9 s (0.5–2 s in Settings; the same for its key; with VoiceOver it asks once more instead). Letting go early does nothing. There is no "Don't ask again".
 4. **Task finished** — a macOS notification that respects Do Not Disturb.
-5. **Overview** — a click on the menu bar icon or a hotkey (configurable, default ⌃⌥I). We do not use hover over the notch: it belongs to Alcove.
-6. **Quiet mode** (full-screen app, Do Not Disturb): the panel does not slide out by itself; the request waits and a notification reminds you.
-7. Panel keys: allow, deny, always (configurable, default ⌥Y / ⌥N / ⌥A).
-8. **Mascot and logo — Notch**, a lavender bat hanging under the notch. The silhouette reads by its pointed ears and scalloped wings, and the bat fills the icon. While agents work on their own it sleeps, wrapped in its wings; when an answer is needed it wakes and spreads its wings, and the request panel "grows" out of them. After Allow it squints happily and goes back into the notch; after Deny it shakes its head. The app icon follows the macOS 27 style (depth, highlight, thin rim); the final version is built in layers in Icon Composer. The menu bar icon shows state by silhouette: wings folded (sleeping; working — eyes open), wings spread (waiting for you), a check mark (done). Colours: night `#23257a`, lavender `#a99cff`→`#7d6bea`, wings `#6553d6`→`#4a3bb0`, notch `#000`.
+5. **Overview** — a click on the menu bar icon or a hotkey (configurable, default ⌃⌥I). We do not use hover over the notch: it belongs to Alcove. One row per session, **project first**, then the agent: with three Claude Code sessions open, the project is what tells them apart. Under it the current task, with plan steps where the agent has a plan ("Writing tests, 3 of 5"); eyes on the left, time on the right. Whoever is waiting for you is on top, with amber eyes and with Deny and Allow right in the row (the half-second guard starts again whenever rows move); a dangerous request opens the panel instead.
+6. **Quiet mode** (full-screen app, Do Not Disturb): the panel does not slide out by itself; the request waits and a notification reminds you. When quiet mode ends, the panel appears; when you open the agent's own window first, the request moves there, because until then some agents show no sign that they are waiting.
+7. Panel keys: allow, deny, tick "don't ask again" (configurable, default ⌃⌥Y / ⌃⌥N / ⌃⌥A). They work only while a request is on screen. Plain ⌥ is not used: ⌥N starts ñ and ã on many layouts, and typing a letter must never answer an agent.
+8. **Mascot — Notch, a bat that is the panel.** There is no drawn character: no head, ears or outline, only two upright eyes on black. They are closed (nobody needs you), open and white (agents work), larger and amber (your answer is needed) or squinting (allowed). The bat is seen for a moment, when the panel opens or closes and its edge turns into wings. A drawn outline head was tried and dropped: with folded wings it read as a cat and looked stuck on.
+   **The menu bar icon** is the panel in small, in one colour: a rounded outline with closed eyes, open eyes or a check mark. It is filled, with the eyes cut out, only while somebody waits for you.
+9. **App icon:** two amber eyes on black, nothing else. It holds at 16 px. Built in layers in Icon Composer.
+10. **Settings — a window of our own**, with a sidebar and no system form controls. Our live panel sits at the top of the content, at the notch, at real size, and every setting is seen on it at once: move the hold slider and try the button above it. Below are plain rows without boxes or icon tiles, one control each.
+    - General (where requests appear, shown as three small screens; open at login; full screen; Do Not Disturb; the eyes follow the pointer), Requests (explanation, diff, sound, reminder), Dangerous commands (hold time, the list), Keys;
+    - Claude Code, Codex, Antigravity — each with its eyes in the sidebar, asleep until connected. A page says which file gets an entry before anything is written, and has Connect / Disconnect and Test, which shows a harmless test request;
+    - About.
+    The switch is an eye: closed on grey, open on amber. Light and dark appearance follow the system; the panel stays black in both.
+
+**Sizes.** The notch differs between Macs and display scales (220 × 38 pt on the test machine), so its size is always read from the system and nothing is ever placed under it. The panel is 480 pt wide, or the notch plus 100 pt on each side if that is more; bottom corners 34 (without a notch, all corners 32). The top row is as high as the notch; content starts right below. The eyes are 16 pt high beside the camera and 22 beside the command (amber ones 12 % larger); each is an ellipse 0.63 as wide as it is high, centres 1.18 heights apart; the text column starts at 85 pt. The command is SF Mono 17/24, the explanation 13.5. Buttons are 50 pt high, 8 from the edge and 6 apart, with corners of 12 inside and 26 where they touch the corner of the panel. Section titles in Settings are SF Pro Expanded; everything else is the system font.
+
+**Colours.** Black `#000`, white, neutral grey `#A6A6A6` for secondary text and `#262626` for fills. Amber `#FFC63D` means "waiting for you" or "switched on" and nothing else. Red `#FF5B45` means danger and nothing else; the hold button is `#3B130D` filling with `#D93A24`, the warning line `#FFA294`. Allow is white. Diffs keep green and red, with line numbers and − / + signs. Agents are named in text, never by colour. Nothing is told by colour alone: the eyes change shape too.
 
 ## Motion
 
 Everything that appears, disappears or changes size is animated. The app is not finished without it. Timings below are starting points, tuned on a real Mac.
 
-- **Springs, not linear transitions.** SwiftUI `.spring` / `.interpolatingSpring`: expanding is springy with a slight overshoot (the Dynamic Island feel), about 0.45 s; collapsing is faster with no overshoot, about 0.3 s.
-- **The panel grows out of the notch** (or the pill, or the system island): one continuous shape changes width, height and corner radius — never "a new window on top". Content appears after the shape, ~80 ms later, with a light fade and a 4→0 px blur.
+- **Springs, not linear transitions.** Expanding: `.spring(duration: 0.4, bounce: 0.16)`. Collapsing: `.spring(duration: 0.32, bounce: 0)`. A new request in the middle of an animation continues from where the shape is now.
+- **The eyes fly with the panel.** When a request opens they turn amber, move from beside the camera to beside the command and stretch a little along the way; on close they go back. Their own springs, a little looser than the panel's: 0.46 s, damping 0.8 across and 0.74 down. Once there, a short glance at the command (from 260 to 900 ms), then at you.
+- **The panel grows out of the notch** (or the pill, or the system island): one continuous shape changes width, height and corner radius — never "a new window on top".
+- **The wing.** While the panel moves, its bottom edge stretches into four scallops, like the edge of a bat's wing, and settles into a straight line. Their depth follows the speed of the edge (about 1.4 % of it, 20 pt at most), so at rest there is nothing to see.
+- **Content** follows the shape in order: the top row and the command after 60 ms, the explanation after 90, the buttons after 190 — a fade, a short slide and a blur over 0.3 s, clipped to the shape. It leaves in 110 ms, before the panel gets small.
 - **Collapsed ↔ expanded ↔ next request in the queue** — one morphing shape; text changes smoothly (`contentTransition(.numericText)` for counters, cross-fade for text).
-- **Notch:** wakes (eyes open, wings unfold) in sync with the panel expanding; after Allow — squints, nods, rises back into the notch; after Deny — shakes its head; when idle — breathes (a barely visible sway every few seconds); while agents work — its wings twitch.
-- **Menu bar icon:** a state change is a short morph of the silhouette (wings unfolding), not an abrupt image swap; "done" draws its check mark as a stroke.
-- **Buttons:** pressing scales to ~0.96 and springs back; Allow flashes green, Deny red, then the panel collapses.
-- **Dangerous request** — one soft orange "breath" around the panel edge when it appears, no blinking.
+- **Eyes:** they blink every few seconds, never in step with each other; on the open panel the large ones follow the pointer. Status changes open or close them. After Allow they squint and nod, after Deny they shake from side to side.
+- **Lists:** when someone starts or stops waiting, rows slide to their new places.
+- **Menu:** grows out of the menu bar icon in 0.26 s and goes back into it.
+- **Settings:** the selection slides along the sidebar, the page rises by 8 pt, the switch's eye opens as it moves, the live panel plays its real animation on every change.
+- **The answer** shows as a check or a cross to the right of the camera for about 1.5 s, then the panel is gone. No coloured flashes.
+- **Menu bar icon:** a state change is a short morph (the outline fills up when somebody waits), not an abrupt image swap; "done" draws its check mark as a stroke.
+- **Buttons:** pressing scales to 0.97 and springs back; the hold button fills from left to right while held and empties in 0.16 s when released.
 - **Haptics** on the trackpad (`NSHapticFeedbackManager`) when a request appears and when it is answered — optional.
-- **Respect system settings:** Reduce Motion replaces springs with short cross-fades and keeps Notch still; Reduce Transparency removes blur.
+- **Respect system settings:** Reduce Motion replaces springs with short cross-fades, drops the wing and the flight, and the eyes only change state; Reduce Transparency removes blur.
 - **Performance:** 120 Hz on ProMotion with no dropped frames; animation never blocks the socket work.
 
 ## Approaches considered
@@ -85,12 +110,13 @@ Everything that appears, disappears or changes size is animated. The app is not 
 
 ## Left to the build
 
-- Exact expand animation and timings — by feel on a real Mac.
+- Final timings — by feel on a real Mac, starting from the ones above.
 - The list of "dangerous" commands — a starting set, configurable afterwards.
 - Where settings live (UserDefaults is enough).
 
 ## Open questions
 
 - Distribution: sell directly (Developer ID + notarization), open-source on GitHub, or the Mac App Store. The App Store is the hardest path: it requires the sandbox, while the app has to write hook settings into `~/.claude`, `~/.codex` and `~/.gemini`. Decided closer to release; the website comes after the app.
+- System Dynamic Island: the mockup shows our panel inside it, but the system decides its size and layout, and that has not been seen on a real PROLED Mac yet.
 - Naming: "Dynamic Island" is Apple's term; we do not use it in the name or marketing.
-- Antigravity: the hook fires on every action, not only those that need permission. Which actions go to the panel and which go back to the IDE's own policy (`ask`: in Auto mode that means they run) — decided when connecting Antigravity.
+- Antigravity: the hook fires on every matching action, not only those that need permission. Actions that only read never reach us (decided). For actions that change something, two things are settled when connecting Antigravity: whether every one goes to the panel, and what happens while the app is not running — always ask (`force_ask`, the current rule) or fall back to the IDE's own mode, as if we were not installed.

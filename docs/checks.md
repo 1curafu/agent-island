@@ -1,4 +1,4 @@
-# Manual checks before writing code
+# Manual checks
 
 _Run 2026-12-17 on a MacBook Pro with a notch, macOS 27.3, Alcove installed. Agent versions: Claude Code 2.1.349, Codex CLI 0.172, Antigravity CLI 1.5.32 plus the Antigravity app, Codex in the ChatGPT app, Zed. A throwaway test hook logged every call and answered silent / allow / deny / hang / garbage / exit 1 on demand. Hooks were set per project only; no global agent config was changed except Codex's hook-trust entries for the test folder._
 
@@ -11,7 +11,7 @@ _Run 2026-12-17 on a MacBook Pro with a notch, macOS 27.3, Alcove installed. Age
 | Antigravity: what is the safe reply? | **`force_ask`, not `ask`.** In Auto mode `ask`, silence, a hang, garbage and a crash all let the command run. |
 | Do the desktop apps run the same hooks? | **Yes** for Claude Desktop (Code tab), Codex in the ChatGPT app and the Antigravity app — same events, same JSON. |
 | Zed | **Out of scope as an agent host:** agents are run as CLIs in Zed's terminal, which behaves like any terminal. Zed's agent panel skips `PermissionRequest` (see below). |
-| Can our panel sit above Alcove? | **Yes.** Alcove keeps two fixed transparent windows at the notch at levels 2147483628–2147483629, collapsed or expanded. The ceiling is 2147483631. |
+| Can our panel sit above Alcove? | **Yes, but not by window level.** Alcove's windows live in a separate system layer, above every ordinary window whatever its level. A layer of our own one step higher works (corrected 2026-12-23, see below). |
 | Live Activities on macOS 27.3 from a non-sandboxed app? | **Yes**, with a working button path (details below). |
 
 ## Claude Code (CLI and Claude Desktop)
@@ -21,7 +21,10 @@ _Run 2026-12-17 on a MacBook Pro with a notch, macOS 27.3, Alcove installed. Age
 - Hook hangs → Claude waits for the hook timeout, then shows the normal prompt.
 - Invalid JSON → normal prompt.
 - `allow` → the tool runs without a prompt. `deny` + `message` → the tool is blocked and the agent sees our message.
+- A `Bash` request carries the agent's own `description` of the command next to `command` (Codex sends one too).
+- `permission_suggestions` rarely fit an "always" button: five of six logged requests offered only `addDirectories` and `setMode: acceptEdits`, both wider than the command on screen. One (Claude Desktop) also had an `addRules` entry with the exact command, saved to the project's local settings. **Only `addRules` may be offered.**
 - Claude Desktop's Code tab loads the project's `.claude/settings.local.json` hooks and sends the same JSON (a few extra fields such as `effort` and `context_window`).
+- **Changed by 2.1.357:** the CLI shows its own prompt *while* the hook is waiting, and whoever answers first decides. Answering "Yes" in the terminal does not end our hook: it waits on until the session closes or the hook times out. Esc does end it. No event says "allowed in the terminal", so the app watches the session's later events instead (see milestone 1 below).
 
 ## Codex (CLI and the ChatGPT app)
 
@@ -46,7 +49,10 @@ _Run 2026-12-17 on a MacBook Pro with a notch, macOS 27.3, Alcove installed. Age
 ## Alcove
 
 - Alcove owns two transparent 624×320 windows at the notch, at levels 2147483628 (the shielding level) and 2147483629. They never move or resize; the expanded island is drawn inside them.
-- The highest allowed window level is 2147483631 (the cursor level is 2147483630). NotchPanel uses 2147483631 to stay above Alcove in both states.
+- **Corrected on 2026-12-23** with a throwaway test window: the highest allowed window level (2147483631) does *not* put a window in front of Alcove. Alcove keeps its windows in a private window-server space with absolute level 400; ordinary windows are in spaces of level 0, and the space decides first.
+- A space of our own (`CGSSpaceCreate`, `CGSSpaceSetAbsoluteLevel`, private API) with level 401 or 500 puts our window in front, and clicks go to it. A level of 1000 or the maximum is silently ignored and becomes 0. The window did not take focus or activate our app.
+- An ordinary window *behind* Alcove still receives clicks wherever Alcove's window is transparent. So without the private API the panel stays usable and is covered only by what Alcove draws.
+- Measured by window order and hit-testing, with Alcove collapsed. Still to see by eye: Alcove expanded, a full-screen app, the lock screen (a space this high can show above it).
 
 ## Live Activities (macOS 27.3)
 
@@ -58,7 +64,7 @@ Tested with a small non-sandboxed app signed locally (no developer account), wit
 - `widgetURL` tap: did not open the app.
 - `Button(intent:)` with a plain **`AppIntent`**: works; it runs in the sandboxed widget extension.
 - The extension reaches the app with a **Darwin notification** (`CFNotificationCenterGetDarwinNotifyCenter`) in about 6 ms, sandbox or not.
-- Activities started by an app that was then killed stay on screen, and the relaunched app cannot see or end them. The app must end its activities on quit and keep them short-lived.
+- Activities started by an app that was then killed stay on screen. The same app relaunched from the same path (even a newer build) finds them in `Activity.activities` and can end them; a different copy of the app cannot. The app must end its activities on quit and end leftovers at launch.
 
 **Resulting design:** the widget's Allow / Deny buttons are plain `AppIntent`s that post a Darwin notification naming the request; the app answers the bridge. Darwin notifications carry no payload and any process can post one, so the name alone must never approve anything: it only tells the app to act on a request it already shows, and requests carry an unguessable id.
 
@@ -66,3 +72,35 @@ Tested with a small non-sandboxed app signed locally (no developer account), wit
 
 - `architecture.md`: Antigravity fail-safe is `force_ask`; the bridge stays silent on every non-`PermissionRequest` event; Antigravity config validation; Codex hook trust; NotchPanel window level; Live Activity buttons via `AppIntent` + Darwin notification.
 - Still open: `LiveActivityIntent` with Developer ID signing; the real system island on a PROLED Mac.
+
+## Milestone 1 with real agents (2026-12-24)
+
+Claude Code 2.1.357 and Codex CLI 0.172, driven in a terminal against the real server, queue and panel; the buttons on the panel were pressed by a test stand built from the app's own sources.
+
+| Case | Claude Code CLI | Codex CLI |
+|---|---|---|
+| Allow | the command runs | the command runs |
+| Deny | blocked, the agent sees our message and does not retry | blocked |
+| Answer in the agent's window | its own prompt is there and works | its own prompt appears and works |
+| Esc in the agent | the panel closes at once | the panel closes at once |
+| Answered in the terminal | the panel closes when the tool has run | not possible, the CLI shows nothing while the hook waits |
+| Quit the app with both waiting | its own prompt works | its own prompt appears |
+| App not running | its own prompt at once | its own prompt at once |
+
+- Claude Desktop (Code tab): allow and deny from the panel work the same way. A request that is handed back is asked in its own window, and nothing runs before the answer there. Answered in that window while it is on the panel, it leaves the panel as soon as the tool has run.
+- Quitting the app with a request open, and Esc in the agent, were checked in the CLIs only. The desktop apps use the same hook.
+- Two agents at once share one queue; each answer reached the right one.
+- Claude Code fires `PermissionRequest` for `AskUserQuestion` and `ExitPlanMode` too. Handing it back shows its own question or plan dialog, as wanted.
+- **Hooks Claude Code needs besides `PermissionRequest`:** `PostToolUse`, `PostToolUseFailure`, `PostToolBatch`, `Stop`, `SubagentStop`. Without them a request answered in the terminal stays on the panel.
+- Known gap: a long command allowed in the terminal keeps its request on the panel until it finishes.
+- The panel on a real notch: above Alcove's windows, over a full-screen window, never takes the keyboard, clicks beside it reach the windows below. A 95 KB command opens in 0.18 s.
+- **Codex in the ChatGPT app:** allow, deny and handing back work. Requests reach the panel in the "Approve for me" mode too. There, a request handed back goes to Codex's own automatic review, which may allow it without asking anybody.
+- **A real mouse:** Allow, Deny and the window icon each answer the right request. A click next to the panel reaches the window behind it, and the app in front stays in front.
+- **Displays,** on a 1920 × 1080 @1x monitor above a laptop with a notch, and on virtual ones at 1920 × 1080 @2x, 2560 × 1440 @1x and 1280 × 720 @1x:
+  - With a notch the panel stays there, whichever display you work on, also when a display is plugged in or unplugged while a request is open.
+  - Without a notch (simulated) it appears on the display you work on, 8 pt below its menu bar. When the cable of that monitor is pulled, the open request is on the other display within 20 ms and can be answered there.
+  - Between the monitor and the notch, as when the lid is opened or closed (simulated), the open panel changes its shape as well.
+  - With the camera's size at 1024, 1352, 1512 and 1800 points of width (the first three simulated), nothing is drawn under it.
+- **Release builds:** a library that says "allow", injected with `DYLD_INSERT_LIBRARIES`, takes over a debug build of the bridge started directly, but not a release build, whether signed ad hoc or with a certificate. Xcode gave release builds the `get-task-allow` entitlement, which lets a debugger attach; it is now left out.
+- **Alcove expanded** (by eye): the panel stays on top of it.
+- **The real lock screen:** macOS reports the lock about 0.2 s after it has happened. The panel is gone within 5 ms of that report; in the time before, Allow and Deny already refuse, because they ask the system. After 15 s locked the request came back and could be answered.
