@@ -221,6 +221,7 @@ struct PermissionRequestTests {
     /// before the "#", and it looks exactly the same.
     @Test(arguments: [
         "\u{A0}", "\u{2000}", "\u{2003}", "\u{2007}", "\u{200A}", "\u{202F}", "\u{205F}", "\u{3000}", "\u{2800}", "\u{FFFC}",
+        "\u{13441}", "\u{13442}", "\u{16FE4}", "\u{1D159}",
     ])
     func `a blank that is not a space does not pass for one`(blank: String) throws {
         let hex = String(blank.unicodeScalars.first!.value, radix: 16, uppercase: true)
@@ -248,7 +249,22 @@ struct PermissionRequestTests {
         #expect(request.note.unicodeScalars.elementsEqual(shown.unicodeScalars))
     }
 
-    @Test(arguments: ["שָּׁלוֹם", "Tiếng Việt".decomposedStringWithCanonicalMapping, "ที่นี่", "हिन्दी", "👩‍💻", "❤️", "1️⃣", "👨‍👩‍👧", "می‌خواهم", "Привет", "日本語"])
+    /// A joiner takes no room, and "¨" or "ﱠ" is itself an accent on a space, so the pile would go on.
+    @Test(arguments: [("\u{628}", "\u{64E}", "\u{200D}"), ("e", "\u{301}", "\u{A8}"), ("\u{628}", "\u{64E}", "\u{FC60}")])
+    func `nothing between accents starts a new pile`(letter: String, accent: String, between: String) throws {
+        let pile = letter + String(repeating: String(repeating: accent, count: 3) + between, count: 5) + letter + accent
+        let request = try #require(request("Bash", .object(["command": .string(pile)])))
+        #expect(request.headline.unicodeScalars.count { String($0) == accent } == 4)
+    }
+
+    /// Letters to Unicode, but drawn over each other.
+    @Test(arguments: ["\u{FC60}", "\u{FE76}", "\u{674}"])
+    func `Arabic accents that count as letters pile up as well`(accent: String) throws {
+        let request = try #require(request("Bash", .object(["command": .string(String(repeating: accent, count: 20))])))
+        #expect(request.headline.unicodeScalars.count { String($0) == accent } == 3)
+    }
+
+    @Test(arguments: ["שָּׁלוֹם", "Tiếng Việt".decomposedStringWithCanonicalMapping, "ที่นี่", "हिन्दी", "👩‍💻", "❤️", "1️⃣", "👨‍👩‍👧", "می‌خواهم", "Привет", "日本語", "¯¯¯¯¯¯ ´´´´"])
     func `ordinary text and emoji stay as they are`(text: String) {
         #expect(request("Bash", .object(["command": .string("echo \(text)")]))?.headline == "echo \(text)")
     }
@@ -265,6 +281,7 @@ struct PermissionRequestTests {
     @Test(arguments: [
         (String(repeating: " ", count: 1500), "⟨1500 blank characters⟩"),
         (String(repeating: "\u{A0} \u{2800}\t", count: 100), "⟨400 blank characters⟩"),
+        (String(repeating: "\u{FFFC}\u{13441}", count: 100), "⟨200 blank characters⟩"),
         (String(repeating: "\n", count: 100), "\n⟨100 blank characters⟩\n"),
         (String(repeating: " ", count: 80), String(repeating: " ", count: 80)),
         ("\n\n\n\n\n        ", "\n\n\n\n\n        "),

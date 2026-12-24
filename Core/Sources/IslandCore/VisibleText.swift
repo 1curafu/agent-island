@@ -1,3 +1,5 @@
+import Foundation
+
 /// How the panel shows text that somebody else wrote: what is read has to be what runs.
 extension String {
     /// Nothing stays hidden: characters that are invisible, look like a space or reorder the text appear as
@@ -34,7 +36,11 @@ extension String {
                 let scalar = scalars[position]
                 let previous = position > 0 ? scalars[position - 1] : nil
                 let next = position + 1 < scalars.count ? scalars[position + 1] : nil
-                marks = scalar.isMark ? marks + 1 : 0
+                if scalar.isMark {
+                    marks += 1
+                } else if marks > 0, !scalar.continuesPile {
+                    marks = 0
+                }
                 // More of them than any script needs would reach into the lines above and below.
                 let isPiledUp = marks > 3
                 if allowed.contains(scalar)
@@ -61,16 +67,36 @@ private extension Unicode.Scalar {
         case .control, .format, .lineSeparator, .paragraphSeparator: true
         // To a shell the others are part of a word: "x⟨U+00A0⟩#y; rm z" is no comment, but would look like one.
         case .spaceSeparator: self != " "
-        // The last two are drawn as nothing, though Unicode does not say so.
-        default: properties.isDefaultIgnorableCodePoint || self == "\u{2800}" || self == "\u{FFFC}"
+        default: properties.isDefaultIgnorableCodePoint || Self.empty.contains(self)
         }
     }
 
     /// An accent or the like, drawn over the character before it.
-    var isMark: Bool { [.nonspacingMark, .enclosingMark].contains(properties.generalCategory) }
+    var isMark: Bool {
+        switch properties.generalCategory {
+        case .nonspacingMark, .enclosingMark: true
+        // Some Arabic ones count as letters.
+        case .otherLetter: self == "\u{674}" || (0xFC5E...0xFE7F).contains(value) && isAccentOnSpace
+        default: false
+        }
+    }
 
-    /// Takes up room without showing anything. The braille pattern without dots is no space to Unicode.
-    var isBlank: Bool { properties.isWhitespace || self == "\u{2800}" }
+    /// Neither a joiner nor an accent that brings its own space gives further marks a new character to sit on.
+    var continuesPile: Bool { properties.isDefaultIgnorableCodePoint || isAccentOnSpace }
+
+    /// Such as "¨".
+    private var isAccentOnSpace: Bool {
+        guard !isASCII else { return false }
+        let parts = String(self).decomposedStringWithCompatibilityMapping.unicodeScalars
+        return parts.first == " " && parts.count > 1
+    }
+
+    /// Takes up room without showing anything.
+    var isBlank: Bool { properties.isWhitespace || Self.empty.contains(self) }
+
+    /// Drawn as nothing, though to Unicode they are neither spaces nor ignorable: the braille pattern without
+    /// dots, the place of an object, blank hieroglyphs, a filler and a note without a head.
+    static let empty: Set<Unicode.Scalar> = ["\u{2800}", "\u{FFFC}", "\u{13441}", "\u{13442}", "\u{16FE4}", "\u{1D159}"]
 
     /// Joiners and emoji marks change how their neighbours look. Anywhere else they do nothing, unseen.
     func isPartOfGlyph(after previous: Unicode.Scalar?, before next: Unicode.Scalar?) -> Bool {
