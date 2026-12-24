@@ -11,6 +11,8 @@ public struct PermissionRequest: Sendable, Equatable, Identifiable {
     public let body: String?
     /// One line of explanation, sometimes in the agent's own words. It never replaces the headline.
     public let note: String
+    /// Where the agent runs, to find the app to answer in.
+    public let origin: Origin
 
     /// Beyond this nobody reviews anything on a panel, and laying it out would freeze the app.
     private static let maxBytes = 100_000
@@ -29,6 +31,7 @@ public struct PermissionRequest: Sendable, Equatable, Identifiable {
         self.headline = headline.visible
         self.body = body?.visible
         self.note = note
+        origin = message.origin
     }
 
     /// Headline and body together.

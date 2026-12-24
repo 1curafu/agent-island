@@ -1,0 +1,204 @@
+import AppKit
+import IslandCore
+import SwiftUI
+
+/// What an agent wants to do, and the answers.
+struct RequestView: View {
+    let item: PanelModel.Item
+    let model: PanelModel
+
+    private var request: PermissionRequest { item.request }
+    private let textLeading: CGFloat = 85
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            names
+            HStack(alignment: .top, spacing: 0) {
+                Eyes(look: .waiting, height: 22)
+                    .padding(.top, 20)
+                    .padding(.leading, 27)
+                    .frame(width: textLeading, alignment: .leading)
+                VStack(alignment: .leading, spacing: 8) {
+                    CodeText(text: request.headline, size: headlineSize)
+                    explanation
+                }
+                .padding(.top, 14)
+                .padding(.trailing, PanelGeometry.padding)
+            }
+            if let text = request.body {
+                CodeText(text: text, size: bodySize)
+                    .padding(.horizontal, PanelGeometry.padding)
+                    .padding(.top, 14)
+            }
+            buttons
+                .padding(.top, 18)
+                .padding([.horizontal, .bottom], 8)
+        }
+    }
+
+    /// Both names end before the camera.
+    private var names: some View {
+        HStack {
+            Text(request.agent.name)
+                .fontWeight(.semibold)
+                .foregroundStyle(.white)
+                .frame(maxWidth: model.geometry.nameWidth, alignment: .leading)
+            Spacer(minLength: 0)
+            Text(request.project)
+                .foregroundStyle(Color.dim)
+                .frame(maxWidth: model.geometry.nameWidth, alignment: .trailing)
+        }
+        .font(.system(size: 13))
+        .lineLimit(1)
+        .padding(.horizontal, PanelGeometry.padding)
+        .frame(height: model.geometry.topRow)
+    }
+
+    private var explanation: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            Text(request.note)
+                .foregroundStyle(Color.dim)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+            if let length {
+                Text(length).foregroundStyle(.white)
+            }
+            if model.othersWaiting > 0 {
+                Text("\(model.othersWaiting) more")
+                    .foregroundStyle(Color.amber)
+                    .contentTransition(.numericText())
+            }
+        }
+        .font(.system(size: 13.5))
+    }
+
+    private var headlineSize: CodeText.Size {
+        CodeText.size(of: request.headline, width: model.geometry.width - textLeading - PanelGeometry.padding, upTo: .large)
+    }
+
+    private var bodySize: CodeText.Size {
+        CodeText.size(of: request.body ?? "", width: model.geometry.width - 2 * PanelGeometry.padding, upTo: .small)
+    }
+
+    /// Says how much there is to read when not all of it is in sight.
+    private var length: String? {
+        guard headlineSize == .scrolling || bodySize == .scrolling else { return nil }
+        let characters = request.headline.count + (request.body?.count ?? 0)
+        return request.lineCount > 3
+            ? String(localized: "\(request.lineCount) lines") : String(localized: "\(characters) characters")
+    }
+
+    private var buttons: some View {
+        HStack(spacing: 6) {
+            Button {
+                if model.answer(item.id, .deferToAgent) { item.app?.bringForward() }
+            } label: {
+                if let icon = item.app?.icon {
+                    Image(nsImage: icon).resizable().frame(width: 28, height: 28)
+                } else {
+                    Image(systemName: "macwindow")
+                }
+            }
+            .buttonStyle(PanelButtonStyle(fill: .fill, text: .white, corner: .leading))
+            .frame(width: 58)
+            .help(answerElsewhere)
+            .accessibilityLabel(answerElsewhere)
+
+            Group {
+                Button("Deny") { _ = model.answer(item.id, .deny(message: nil)) }
+                    .buttonStyle(PanelButtonStyle(fill: .fill, text: .white, corner: nil))
+                Button("Allow") { _ = model.answer(item.id, .allow) }
+                    .buttonStyle(PanelButtonStyle(fill: .white, text: .black, corner: .trailing))
+            }
+            .opacity(model.isArmed ? 1 : 0.4)
+            .animation(.easeOut(duration: 0.15), value: model.isArmed)
+            // A press that began too early must not count when it ends.
+            .allowsHitTesting(model.isArmed)
+        }
+    }
+
+    private var answerElsewhere: String {
+        item.app.map { String(localized: "Answer in \($0.name)") } ?? String(localized: "Answer in the agent’s window")
+    }
+}
+
+/// A command, path or change. As large as it fits, and never cut off: what does not fit scrolls.
+private struct CodeText: View {
+    enum Size { case large, small, scrolling }
+
+    let text: String
+    let size: Size
+
+    private static let large = NSFont.monospacedSystemFont(ofSize: 17, weight: .medium)
+    private static let small = NSFont.monospacedSystemFont(ofSize: 13, weight: .regular)
+    private static let maxHeight: CGFloat = 160
+    private static let fade: CGFloat = 12
+
+    static func size(of text: String, width: CGFloat, upTo largest: Size) -> Size {
+        // Longer texts never fit, and measuring them takes time.
+        guard text.utf8.count <= 2000 else { return .scrolling }
+        func height(_ font: NSFont) -> CGFloat {
+            let size = CGSize(width: width, height: .greatestFiniteMagnitude)
+            return (text as NSString).boundingRect(with: size, options: .usesLineFragmentOrigin, attributes: [.font: font]).height
+        }
+        if largest == .large, height(large) < lineHeight(large) * 3.5 { return .large }
+        return height(small) <= maxHeight ? .small : .scrolling
+    }
+
+    private static func lineHeight(_ font: NSFont) -> CGFloat { NSLayoutManager().defaultLineHeight(for: font) }
+
+    var body: some View {
+        switch size {
+        case .large:
+            code(Self.large).lineSpacing(24 - Self.lineHeight(Self.large))
+        case .small:
+            code(Self.small)
+        case .scrolling:
+            ScrollView {
+                code(Self.small).padding(.bottom, Self.fade)
+            }
+            .frame(height: Self.maxHeight)
+            // Text that runs out of sight fades instead of ending on a full line.
+            .mask {
+                VStack(spacing: 0) {
+                    Color.black
+                    LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom).frame(height: Self.fade)
+                }
+            }
+        }
+    }
+
+    private func code(_ font: NSFont) -> some View {
+        // A line may not end inside "--filter"; the joiner is invisible and only there for the layout.
+        Text(text.replacing("-", with: "-\u{2060}"))
+            .font(Font(font))
+            .foregroundStyle(.white)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+private struct PanelButtonStyle: ButtonStyle {
+    enum Corner { case leading, trailing }
+
+    let fill: Color
+    let text: Color
+    /// The corner of the panel this button sits in, if any.
+    let corner: Corner?
+
+    func makeBody(configuration: Configuration) -> some View {
+        let shape = UnevenRoundedRectangle(
+            topLeadingRadius: 12, bottomLeadingRadius: corner == .leading ? 26 : 12,
+            bottomTrailingRadius: corner == .trailing ? 26 : 12, topTrailingRadius: 12, style: .continuous
+        )
+        configuration.label
+            .font(.system(size: 15, weight: .semibold))
+            .foregroundStyle(text)
+            .frame(maxWidth: .infinity)
+            .frame(height: 50)
+            .background(fill, in: shape)
+            .contentShape(shape)
+            .scaleEffect(configuration.isPressed ? 0.97 : 1)
+            .animation(.spring(duration: 0.2, bounce: 0), value: configuration.isPressed)
+    }
+}

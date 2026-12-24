@@ -34,10 +34,11 @@ final class AppModel {
     }
 }
 
-/// Runs `apply` now and again whenever something it read has changed.
-func observe(_ apply: @escaping @MainActor @Sendable () -> Void) {
-    withObservationTracking(apply) {
+/// Calls `apply` with what `read` returns, now and whenever something `read` looked at has changed.
+func track<Value>(_ read: @escaping @MainActor @Sendable () -> Value, apply: @escaping @MainActor @Sendable (Value) -> Void) {
+    let value = withObservationTracking(read) {
         // Called just before the change; by the next turn of the main actor it has happened.
-        Task { @MainActor in observe(apply) }
+        Task { @MainActor in track(read, apply: apply) }
     }
+    apply(value)
 }

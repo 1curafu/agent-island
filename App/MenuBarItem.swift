@@ -15,7 +15,7 @@ final class MenuBarItem {
         item.button?.wantsLayer = true
         item.button?.setAccessibilityTitle("Agent Island")
 
-        observe { [weak self] in self?.show(waiting: queue.items.count) }
+        track { queue.items.count } apply: { [weak self] in self?.show(waiting: $0) }
     }
 
     private func show(waiting count: Int) {

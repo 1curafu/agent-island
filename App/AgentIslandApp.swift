@@ -13,6 +13,8 @@ enum AgentIslandApp {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private let model = AppModel()
     private var menuBarItem: MenuBarItem?
+    private var panel: PanelController?
+    private var screenLock: ScreenLock?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         do {
@@ -24,7 +26,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             explain(error)
             return NSApp.terminate(nil)
         }
-        menuBarItem = MenuBarItem(queue: model.queue)
+        let queue = model.queue
+        screenLock = ScreenLock { queue.isPaused = $0 }
+        menuBarItem = MenuBarItem(queue: queue)
+        panel = PanelController(queue: queue)
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
