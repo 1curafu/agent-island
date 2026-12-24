@@ -22,7 +22,7 @@ final class AppModel {
     private func handle(_ event: ServerEvent) {
         switch event {
         case .message(let message, let connection):
-            guard message.needsReply else { return }
+            guard message.needsReply else { return queue.settle(by: message) }
             guard let request = PermissionRequest(message: message, connectionID: connection.id) else {
                 return connection.reply(.deferToAgent)
             }

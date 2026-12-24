@@ -19,7 +19,7 @@ final class ScreenLock: NSObject {
             self, selector: #selector(unlocked), name: .init("com.apple.screenIsUnlocked"), object: nil,
             suspensionBehavior: .deliverImmediately
         )
-        onChange(isLocked)
+        onChange(Self.isLocked)
     }
 
     @objc private func locked() {
@@ -31,16 +31,18 @@ final class ScreenLock: NSObject {
     @objc private func unlocked() {
         unlocking?.cancel()
         unlocking = Task {
-            while isLocked {
+            while !Task.isCancelled, Self.isLocked {
                 try? await Task.sleep(for: .milliseconds(100))
-                guard !Task.isCancelled else { return }
             }
+            // Locked again in the meantime.
+            guard !Task.isCancelled else { return }
             onChange(false)
         }
     }
 
-    private var isLocked: Bool {
-        let session = CGSessionCopyCurrentDictionary() as? [String: Any]
-        return session?["CGSSessionScreenIsLocked"] as? Bool ?? false
+    /// The key is only there while the screen is locked. Without a session there is nobody to look.
+    static var isLocked: Bool {
+        guard let session = CGSessionCopyCurrentDictionary() as? [String: Any] else { return true }
+        return session["CGSSessionScreenIsLocked"] as? Bool ?? false
     }
 }

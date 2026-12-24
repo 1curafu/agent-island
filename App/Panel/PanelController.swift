@@ -29,6 +29,7 @@ final class PanelModel {
 
 /// Shows the current request at the top of the screen and takes it away again.
 final class PanelController: NSObject {
+    private let queue: RequestQueue
     private let model: PanelModel
     private let window: NotchPanel
     private var topSpace: TopSpace?
@@ -36,7 +37,12 @@ final class PanelController: NSObject {
     private var isShown = false
 
     init(queue: RequestQueue) {
-        model = PanelModel(geometry: PanelGeometry(screen: Self.screen)) { queue.answer($0, $1) }
+        self.queue = queue
+        model = PanelModel(geometry: PanelGeometry(screen: Self.screen)) { id, decision in
+            // The notification about the lock may still be on its way.
+            guard decision == .deferToAgent || !ScreenLock.isLocked else { return false }
+            return queue.answer(id, decision)
+        }
         window = NotchPanel(content: PanelView(model: model))
         super.init()
         NotificationCenter.default.addObserver(
@@ -50,6 +56,8 @@ final class PanelController: NSObject {
 
     private func update(_ request: PermissionRequest?, count: Int, isPaused: Bool) {
         guard let request else { return isPaused ? takeAway() : close() }
+        guard !ScreenLock.isLocked else { return queue.isPaused = true }
+        defer { startLookingTime(of: request.id) }
         let item = model.item?.id == request.id ? model.item : .init(request: request, app: AgentApp(request.origin))
         guard !isShown else {
             return withAnimation(.panelOpens) {
@@ -70,6 +78,16 @@ final class PanelController: NSObject {
         Task {
             guard isShown else { return }
             withAnimation(.panelOpens) { model.isOpen = true }
+        }
+    }
+
+    /// Laying out a long text can take a while. The half second in which the buttons ignore clicks starts
+    /// only when the request has been handed to the screen.
+    private func startLookingTime(of id: UUID) {
+        Task {
+            window.contentView?.layoutSubtreeIfNeeded()
+            CATransaction.flush()
+            queue.didShow(id)
         }
     }
 
@@ -100,6 +118,7 @@ final class PanelController: NSObject {
         arming = Task {
             try? await Task.sleep(until: instant, clock: .continuous)
             guard !Task.isCancelled else { return }
+            window.ignoresPressesBefore = ProcessInfo.processInfo.systemUptime
             model.isArmed = true
         }
     }

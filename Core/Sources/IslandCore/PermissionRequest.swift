@@ -13,6 +13,8 @@ public struct PermissionRequest: Sendable, Equatable, Identifiable {
     public let note: String
     /// Where the agent runs, to find the app to answer in.
     public let origin: Origin
+    private let call: ToolCall
+    private let turn: Turn
 
     /// Beyond this nobody reviews anything on a panel, and laying it out would freeze the app.
     private static let maxBytes = 100_000
@@ -32,6 +34,15 @@ public struct PermissionRequest: Sendable, Equatable, Identifiable {
         self.body = body?.visible
         self.note = note
         origin = message.origin
+        self.call = call
+        turn = Turn(message)
+    }
+
+    /// Whether this later event of the same agent means that the request was answered there.
+    func isSettled(by event: BridgeMessage) -> Bool {
+        guard turn.session != nil, turn == Turn(event) else { return false }
+        if event.isAboutOneTool { return call == ToolCall(event) }
+        return ["PostToolBatch", "Stop", "SubagentStop"].contains(event.event)
     }
 
     /// Headline and body together.
@@ -135,7 +146,25 @@ extension AgentKind {
     }
 }
 
-private struct ToolCall {
+extension BridgeMessage {
+    /// The tool it names has run, so somebody allowed it.
+    var isAboutOneTool: Bool { event == "PostToolUse" || event == "PostToolUseFailure" }
+}
+
+/// Who asked. A subagent shares the session with the main agent but works on its own.
+private struct Turn: Equatable {
+    let agent: AgentKind
+    let session: String?
+    let subagent: String?
+
+    init(_ message: BridgeMessage) {
+        agent = message.agent
+        session = message.payload["session_id"]?.string
+        subagent = message.payload["agent_id"]?.string
+    }
+}
+
+private struct ToolCall: Equatable {
     let name: String?
     let input: JSONValue?
 

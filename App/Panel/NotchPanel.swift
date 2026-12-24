@@ -3,6 +3,9 @@ import SwiftUI
 
 /// The transparent window the panel is drawn in. It never takes the keyboard from the app you are in.
 final class NotchPanel: NSPanel {
+    /// Presses made earlier (in seconds since the Mac started) but delivered late, because the app was busy.
+    var ignoresPressesBefore: TimeInterval = 0
+
     init(content: some View) {
         super.init(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         level = NSWindow.Level(Int(CGWindowLevelForKey(.maximumWindow)))
@@ -24,6 +27,11 @@ final class NotchPanel: NSPanel {
 
     override var canBecomeKey: Bool { false }
     override var canBecomeMain: Bool { false }
+
+    override func sendEvent(_ event: NSEvent) {
+        if event.type == .leftMouseDown, event.timestamp < ignoresPressesBefore { return }
+        super.sendEvent(event)
+    }
 
     /// The system would push the window below the menu bar.
     override func constrainFrameRect(_ frame: NSRect, to screen: NSScreen?) -> NSRect { frame }
