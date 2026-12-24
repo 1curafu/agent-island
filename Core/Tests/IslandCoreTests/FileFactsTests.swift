@@ -102,8 +102,34 @@ final class FileFactsTests {
         #expect(try edit("new", "a").realPath == folder + "/.zshrc", "writing makes the file it leads to")
         #expect(try edit("new", "a").exists == false)
         #expect(try edit("here/here/sub/deep/file", "a").realPath == folder + "/sub/deep/file")
-        #expect(try edit("here/../x", "a").realPath != folder + "/x", "the folder above the one the link leads to")
         #expect(try edit("round", "a").realPath == nil)
+    }
+
+    /// The system follows a link before it goes one folder up, an agent may cross out both first.
+    @Test func `a path that can be read in two ways is not known`() throws {
+        for name in ["sub/deep", "other"] { try FileManager.default.createDirectory(atPath: folder + "/" + name, withIntermediateDirectories: true) }
+        try write("a", to: "f")
+        try write("a", to: "sub/notes")
+        try link("away", to: "sub/deep")
+        try link("notes", to: ".zshrc")
+        #expect(try edit("away/../notes", "a").realPath == nil)
+        #expect(try edit("missing/../notes", "a").realPath == nil)
+        #expect(try edit("away/../../f", "a").realPath == nil)
+        try link("behind", to: "missing/../notes")
+        #expect(try edit("behind", "a").realPath == nil)
+        // Without a link in between both ways lead to the same.
+        #expect(try edit("other/../f", "a").realPath == folder + "/f")
+        #expect(try edit("other/../notes", "a").realPath == folder + "/.zshrc")
+        #expect(try edit("sub/deep/../../other/new", "a").realPath == folder + "/other/new")
+    }
+
+    @Test func `blanks around a path may be cut off`() throws {
+        try link("notes", to: ".zshrc")
+        for name in ["notes ", "notes\n", "notes\t", "notes\u{A0}", "notes\u{FEFF}"] {
+            #expect(try edit(name, "a").realPath == nil, "\(name.debugDescription)")
+        }
+        #expect(try facts("Write", ["file_path": .string(" " + folder + "/notes"), "content": "x"]).map(\.realPath) == [nil])
+        #expect(try edit("a b", "a").realPath == folder + "/a b")
     }
 
     /// The same file under two names has no link to follow.
@@ -185,9 +211,11 @@ final class FileFactsTests {
         for header in ["*** Update File: a ", "  *** Update File: a", "*** Update File: a\t\r", "*** Update File:a", "*** Update File: a\n@@\n*x"] {
             #expect(try patch(header, "@@", "-x").contains { $0.path == "a" && $0.realPath == folder + "/.zshrc" }, "\(header)")
         }
-        try link(" b", to: ".zshrc")
         try link("\u{301}c", to: ".zshrc")
-        #expect(try patch("*** Update File:  b", "@@", "-x").contains { $0.realPath == folder + "/.zshrc" })
+        // What Codex would cut off is a guess, so none of these is known.
+        for name in [" b", "b ", " b ", "b\r"] {
+            #expect(try patch("*** Update File: \(name)", "@@", "-x").contains { $0.path == name && $0.realPath == nil }, "\(name.debugDescription)")
+        }
         #expect(try patch("*** Update File: \u{301}c", "@@", "-x").contains { $0.realPath == folder + "/.zshrc" })
     }
 

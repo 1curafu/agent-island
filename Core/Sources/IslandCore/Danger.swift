@@ -162,7 +162,7 @@ enum SpecialFiles {
 
     /// The folder a "cd" leads to.
     static func path(_ path: String, from folder: String?) -> String {
-        let isAbsolute = path.hasPrefix("/") || path.hasPrefix("~") || folder?.hasPrefix("/") ?? false
+        let isAbsolute = path.startsAtRoot || path.hasPrefix("~") || folder?.startsAtRoot ?? false
         return (isAbsolute ? "/" : "") + resolve(path, from: folder).joined(separator: "/")
     }
 
@@ -171,9 +171,9 @@ enum SpecialFiles {
 
     private static func resolve(_ path: String, from folder: String?) -> [String] {
         var full = path
-        if path == "~" || path.hasPrefix("~/") {
-            full = NSHomeDirectory() + path.dropFirst()
-        } else if !path.hasPrefix("/"), let folder {
+        if path == "~" || path.utf8.starts(with: "~/".utf8) {
+            full = NSHomeDirectory() + String(path.unicodeScalars.dropFirst())
+        } else if !path.startsAtRoot, let folder {
             full = folder + "/" + path
         }
         var parts: [String] = []
@@ -808,7 +808,7 @@ private struct DangerSearch {
         if file.bytes.contains(ShellWord.Unknown.process) || file.text.hasPrefix("/dev/fd/") {
             // Another command writes it, so there is nothing to look at yet.
             add(.runsUnseen, program, file)
-        } else if let first = file.bytes.first, ShellWord.Unknown.contains(first), !file.dropping(1).text.hasPrefix("/"),
+        } else if let first = file.bytes.first, ShellWord.Unknown.contains(first), !file.dropping(1).text.startsAtRoot,
             let variable = file.variables.first, variable.name == nil || !variable.isQuoted {
             // It could even be an option, and what follows a command.
             add(.unknownProgram, program, file)
@@ -970,7 +970,7 @@ private struct DangerSearch {
     private mutating func contain(_ path: String, isPattern: Bool) -> Bool {
         steps += folders.count
         if isExhausted || isUnsure && path.utf8.contains(where: ShellWord.Unknown.contains) { return true }
-        if foldersAreUnsure, !path.hasPrefix("/"), !path.hasPrefix("~") { return true }
+        if foldersAreUnsure, !path.startsAtRoot, !path.hasPrefix("~") { return true }
         return SpecialFiles.contain(path, from: folders, isPattern: isPattern || foldersArePatterns)
     }
 

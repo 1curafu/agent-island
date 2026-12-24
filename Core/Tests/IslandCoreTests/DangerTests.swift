@@ -245,7 +245,7 @@ struct DangerTests {
 
     @Test func `edits of special files are held`() throws {
         for path in [
-            "\(home)/.zshrc", "/work/app/.claude/settings.local.json", ".claude/settings.json", "x/../.git/hooks/a", "/work/app/.GIT/Hooks/a", "/etc/hosts", "\(home)/.ssh/config", "/work/app/.mcp.json", "~/.gitconfig",
+            "\(home)/.zshrc", "/work/app/.claude/settings.local.json", ".claude/settings.json", "x/../.git/hooks/a", "/work/app/.GIT/Hooks/a", "/etc/hosts", "/\u{301}x/../etc/hosts", "/\u{301}x/../.vol/1/2", "\(home)/.ssh/config", "/work/app/.mcp.json", "~/.gitconfig",
             "\(home)/Library/LaunchAgents/a.plist", "\(home)/Library/LaunchAgents/\u{301}a.plist", ".codex/config.toml", ".agents/hooks.json", ".gemini/a/b", ".git/config", "\(home)/Library/Application Support/AgentIsland/bin/island-hook",
         ] {
             let edit = try request("Edit", ["file_path": .string(path), "old_string": "a", "new_string": "b"])
@@ -256,9 +256,22 @@ struct DangerTests {
         #expect(try request("write_file", ["Path": ".envrc", "Content": "x"], agent: .antigravity).danger != nil)
         #expect(try request("run_command", ["CommandLine": "rm x"], agent: .antigravity).danger != nil)
 
-        for path in ["src/a.swift", "../other/a.swift", ".claude/skills/a.md", "docs/.zshrc.md", "/work/etc/a", ".github/workflows/a.yml"] {
+        for path in ["src/a.swift", ".claude/skills/a.md", "docs/.zshrc.md", "/work/etc/a", ".github/workflows/a.yml"] {
             #expect(try request("Edit", ["file_path": .string(path), "old_string": "a", "new_string": "b"]).danger == nil, "\(path)")
         }
+    }
+
+    @Test func `a command finds the root whatever comes after it`() throws {
+        for path in ["/\u{301}x/../etc/hosts", "/\u{301}x/../.vol/1/2"] {
+            #expect(try danger("echo x > '\(path)'")?.reason == .specialFile, "\(path)")
+            #expect(try danger("cd sub; echo x > '\(path)'")?.reason == .specialFile, "\(path)")
+        }
+    }
+
+    @Test func `a file beside the project is no danger`() throws {
+        let input: [String: JSONValue] = ["file_path": "../other/a.swift", "old_string": "a", "new_string": "b"]
+        #expect(try request("Edit", input, cwd: "/usr").danger == nil)
+        #expect(try request("Edit", input, cwd: "/no/such/folder").danger?.reason == .unknownFile)
     }
 
     @Test func `a link to a special file is held like the file`() throws {

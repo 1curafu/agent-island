@@ -51,7 +51,8 @@ extension FileFacts {
                 let exists = stat(path, &info) == 0
                 // A file with several names is known under this one only.
                 let hasOtherNames = exists && info.st_mode & S_IFMT == S_IFREG && info.st_nlink > 1
-                let real = hasOtherNames ? nil : destination(of: path)
+                // Agents may cut off blanks, so which file is meant would be a guess.
+                let real = hasOtherNames || place.path.hasBlankEnds ? nil : agreedDestination(of: path)
                 found.withLock {
                     $0[index].exists = exists
                     $0[index].realPath = real
@@ -132,6 +133,17 @@ extension FileFacts {
         }
     }
 
+    /// The system follows a link before it goes up to the folder above, agents often cross out both first. Where these two
+    /// are different files, nobody knows which one is meant.
+    private static func agreedDestination(of path: String) -> String? {
+        var parts: [Substring] = []
+        for part in path.utf8.split(separator: UInt8(ascii: "/")).map(Substring.init) {
+            if part == ".." { _ = parts.popLast() } else { parts.append(part) }
+        }
+        let real = destination(of: path)
+        return real == destination(of: "/" + parts.joined(separator: "/")) ? real : nil
+    }
+
     /// Follows links also where nothing is yet: writing to such a link makes the file it leads to.
     private static func destination(of path: String, depth: Int = 0) -> String? {
         if let known = realpath(path, nil) {
@@ -144,7 +156,8 @@ extension FileFacts {
         if let target = try? FileManager.default.destinationOfSymbolicLink(atPath: path) {
             return destination(of: target.startsAtRoot ? target : parent + "/" + target, depth: depth + 1)
         }
-        guard path != "/", let folder = destination(of: parent, depth: depth + 1) else { return nil }
+        // Up from a folder that is not there leads anywhere.
+        guard path != "/", name != "..", let folder = destination(of: parent, depth: depth + 1) else { return nil }
         return name.isEmpty ? folder : (folder == "/" ? "" : folder) + "/" + name
     }
 
@@ -209,7 +222,11 @@ extension FileFacts {
     }
 }
 
-private extension String {
+extension String {
     /// By byte: with an accent after it, "/" is another character to Swift.
     var startsAtRoot: Bool { utf8.first == UInt8(ascii: "/") }
+
+    fileprivate var hasBlankEnds: Bool {
+        [unicodeScalars.first, unicodeScalars.last].contains { $0.map { $0.properties.isWhitespace || $0 == "\u{FEFF}" } ?? true }
+    }
 }
