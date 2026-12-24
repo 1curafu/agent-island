@@ -15,8 +15,8 @@ public struct Danger: Sendable, Equatable {
     public let parts: [Range<String.Index>]
     /// The words that were found, for when they are out of sight. At most 60 characters.
     public let excerpt: String
-    /// Found among the files of a patch, so the headline does not show it.
-    public let isInBody: Bool
+    /// The headline does not show it: one of the files of a patch, or where a link leads.
+    public let isOutOfSight: Bool
 }
 
 extension Danger.Reason {
@@ -49,7 +49,7 @@ extension Danger {
         guard let worst = search.found.min(by: { $0.reason.rawValue < $1.reason.rawValue }) else { return nil }
 
         reason = worst.reason
-        isInBody = false
+        isOutOfSight = false
         excerpt = worst.ranges.merged(in: bytes).map { String(decoding: bytes[$0], as: UTF8.self).visibleLine }
             .joined(separator: " … ").shortened(keepingEnd: false)
 
@@ -62,10 +62,13 @@ extension Danger {
         }
     }
 
-    init?(editing files: [String], isPatch: Bool, in folder: String?, headline: String) {
-        guard let file = files.first(where: { SpecialFiles.contain($0, from: [folder]) }) else { return nil }
+    /// - Parameter real: where the files are when links are followed
+    init?(editing files: [String], isPatch: Bool, leadingTo real: [String], in folder: String?, headline: String) {
+        func special(_ files: [String]) -> String? { files.first { SpecialFiles.contain($0, from: [folder]) } }
+        let named = special(files)
+        guard let file = named ?? special(real) else { return nil }
         reason = .specialFile
-        isInBody = isPatch
+        isOutOfSight = isPatch || named == nil
         parts = [headline.startIndex..<headline.endIndex]
         excerpt = file.visibleLine.shortened(keepingEnd: true)
     }
@@ -73,7 +76,7 @@ extension Danger {
     /// A command that is not even text.
     init(unreadable headline: String) {
         reason = .unknownProgram
-        isInBody = false
+        isOutOfSight = false
         parts = [headline.startIndex..<headline.endIndex]
         excerpt = headline.shortened(keepingEnd: false)
     }

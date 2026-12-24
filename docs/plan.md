@@ -669,12 +669,12 @@ public enum Diff {
 // PermissionRequest.body: String? becomes content: Content?, enum Content { case text(String), diff([DiffLine], rest: String?) }
 ```
 
-- [ ] **Step 0: Look first:** a bridge started by an agent in a terminal and in Claude Desktop opens a file in a project under Documents; macOS must not ask.
-- [ ] **Step 1: Failing tests for the diff:** `same` and `removed` lines together (with the folded ones) are the old text, `same` and `added` the new one, for 200 random pairs; unchanged runs are folded beyond 3 lines around a change, as "12 unchanged lines"; lines that differ only in blanks at the end or in `\r` say so; a missing last newline shows; over 2,000 lines there is no matching, all old lines come first; hidden characters are spelled out as everywhere. A Codex patch keeps every line, file headers included; one that cannot be read is shown as plain text.
-- [ ] **Step 2: Failing tests for the bridge:** the first line of `old_string`, and how often it occurs with `replace_all`; at most 2 MB per file, 50 files and 200 ms in all, regular files only; a FIFO, a folder, a missing or unreadable file → no facts, and the request goes out in time all the same.
-- [ ] **Step 3: Failing test:** a link that leads to a special file is dangerous like the file itself.
-- [ ] **Step 4:** run → fails. **Step 5: Implement**; run → passes.
-- [ ] **Step 6: The view:** full width, SF Mono 12.5, rows 22 high; number and sign end at x 71, text starts at 85; removed `#FFA294` on red 17 %, added `#93E3B0` on green 15 %, unchanged `#A6A6A6`. Long lines wrap. Above 160 pt it scrolls, with the count as before. Note: "Replaces the whole file" or "Creates a file" for `Write`, "3 places" with `replace_all`.
+- [x] **Step 0: Look first:** a bridge started by an agent in a terminal and in Claude Desktop opens a file in a project under Documents; macOS must not ask. Seen from Claude Desktop; from a terminal it is part of Step 7.
+- [x] **Step 1: Failing tests for the diff:** `same` and `removed` lines together (with the folded ones) are the old text, `same` and `added` the new one, for 200 random pairs; unchanged runs are folded beyond 3 lines around a change, as "12 unchanged lines"; lines that differ only in blanks at the end or in `\r` say so; a missing last newline shows; over 2,000 lines there is no matching, all old lines come first; hidden characters are spelled out as everywhere. A Codex patch keeps every line, file headers included; one that cannot be read is shown as plain text.
+- [x] **Step 2: Failing tests for the bridge:** the first line of `old_string`, and how often it occurs with `replace_all`; at most 2 MB per file, 50 files and 200 ms in all, regular files only; a FIFO, a folder, a missing or unreadable file → no facts, and the request goes out in time all the same.
+- [x] **Step 3: Failing test:** a link that leads to a special file is dangerous like the file itself.
+- [x] **Step 4:** run → fails. **Step 5: Implement**; run → passes.
+- [x] **Step 6: The view:** full width, SF Mono 12.5, rows 22 high; number and sign end at x 71, text starts at 85; removed `#FFA294` on red 17 %, added `#93E3B0` on green 15 %, unchanged `#A6A6A6`. Long lines wrap. Above 160 pt it scrolls, with the count as before. Note: "Replaces the whole file" or "Creates a file" for `Write`, "3 places" with `replace_all`.
 - [ ] **Step 7: By hand** with real edits of Claude Code and Codex: numbers match the file in an editor; a project in Documents raises no question from macOS. **Step 8: Commit** `Show edits as diffs`.
 
 ### Task 8: Every screen, and Alcove

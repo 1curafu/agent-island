@@ -6,14 +6,15 @@ struct DangerTests {
     private let home = NSHomeDirectory()
 
     private func request(
-        _ tool: String, _ input: [String: JSONValue], agent: AgentKind = .claude, cwd: String = "/work/app"
+        _ tool: String, _ input: [String: JSONValue], agent: AgentKind = .claude, cwd: String = "/work/app", leadingTo real: String? = nil
     ) throws -> PermissionRequest {
         let call: [String: JSONValue] = agent == .antigravity
             ? ["toolCall": .object(["name": .string(tool), "args": .object(input)])]
             : ["tool_name": .string(tool), "tool_input": .object(input)]
         let message = BridgeMessage(
             id: UUID(), agent: agent, event: "PermissionRequest", needsReply: true,
-            payload: .object(call.merging(["cwd": .string(cwd)]) { $1 }), origin: Origin()
+            payload: .object(call.merging(["cwd": .string(cwd)]) { $1 }), origin: Origin(),
+            files: real.map { [FileFacts(path: "notes.md", realPath: $0, exists: true, line: nil, matches: nil)] }
         )
         return try #require(PermissionRequest(message: message, connectionID: UUID()))
     }
@@ -263,6 +264,22 @@ struct DangerTests {
         }
     }
 
+    @Test func `a link to a special file is held like the file`() throws {
+        for real in ["\(home)/.zshrc", "/work/app/.git/hooks/pre-commit", "/private/etc/hosts"] {
+            for danger in [
+                try request("Edit", ["file_path": "notes.md", "old_string": "a", "new_string": "b"], leadingTo: real).danger,
+                try request("Write", ["file_path": "notes.md", "content": "b"], leadingTo: real).danger,
+                try request("apply_patch", ["command": "*** Begin Patch\n*** Delete File: notes.md\n*** End Patch"], agent: .codex, leadingTo: real).danger,
+            ] {
+                let danger = try #require(danger, "\(real)")
+                #expect(danger.reason == .specialFile)
+                #expect(danger.isOutOfSight && real.hasSuffix(danger.excerpt), "the name of the link would say nothing")
+            }
+        }
+        #expect(try request("Edit", ["file_path": "notes.md", "old_string": "a", "new_string": "b"], leadingTo: "/work/other/notes.md").danger == nil)
+        #expect(try #require(try request("Edit", ["file_path": ".envrc", "old_string": "a"], leadingTo: "/etc/x").danger).isOutOfSight == false)
+    }
+
     @Test func `one special file among ten in a patch is enough`() throws {
         func patch(_ last: String) throws -> Danger? {
             let files = (0..<9).map { "*** Update File: src/\($0).swift\n@@\n-a\n+b" } + [last]
@@ -271,7 +288,7 @@ struct DangerTests {
         let danger = try #require(try patch("*** Update File: .codex/hooks.json\n@@\n-a\n+b"))
         #expect(danger.reason == .specialFile)
         #expect(danger.excerpt == ".codex/hooks.json")
-        #expect(danger.isInBody)
+        #expect(danger.isOutOfSight)
         #expect(try patch("*** Add File: .envrc\n+x") != nil)
         #expect(try patch("*** Update File: a\n*** Move to: .husky/pre-commit") != nil)
         #expect(try patch("  *** Add File:  .envrc \r\n+x") != nil)

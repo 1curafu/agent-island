@@ -13,6 +13,9 @@ extension String {
     /// The same for text that has no business containing line breaks, such as a path.
     var visibleLine: String { spelledOut(keeping: [], locating: []).text }
 
+    /// The same for a line of a file, where tabs are nothing special.
+    var visibleCodeLine: String { spelledOut(keeping: ["\t"], locating: []).text }
+
     /// For drawing. Hebrew and Arabic letters turn the text around them, and "א=1; rm x #א echo" would read
     /// as an echo with a comment. This keeps every line in the order it runs.
     public var leftToRight: String {

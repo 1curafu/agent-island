@@ -70,6 +70,41 @@ struct BridgeTests {
         #expect(BridgeRunner.defaultDeadline < .seconds(600))
     }
 
+    // MARK: What it knows about files
+
+    /// The message as the app gets it.
+    private func message(editing path: String) async throws -> (message: BridgeMessage?, result: BridgeProcess.Result) {
+        let received = AsyncStream.makeStream(of: BridgeMessage.self)
+        let listener = try ScriptedListener { peer in
+            defer { received.continuation.finish() }
+            guard let message = peer.readMessage() else { return }
+            received.continuation.yield(message)
+            peer.send(.accepted(id: message.id))
+            peer.send(.decision(id: message.id, .deferToAgent))
+        }
+        let input = JSONValue.object(["file_path": .string(path), "old_string": "b", "new_string": "c"])
+        let request = JSONValue.object(["hook_event_name": "PermissionRequest", "tool_name": "Edit", "tool_input": input])
+        let json = String(decoding: try JSONEncoder().encode(request), as: UTF8.self)
+        let result = try await run(.claude, socket: listener.path, input: .text(json))
+        return (await received.stream.first { _ in true }, result)
+    }
+
+    @Test func `it tells the app where in the file an edit is`() async throws {
+        let path = NSTemporaryDirectory() + UUID().uuidString
+        try Data("a\nb\n".utf8).write(to: URL(filePath: path))
+        defer { unlink(path) }
+        #expect(try await message(editing: path).message?.files?.map(\.line) == [2])
+    }
+
+    @Test func `a file that never answers does not keep the request`() async throws {
+        let path = NSTemporaryDirectory() + UUID().uuidString
+        #expect(mkfifo(path, 0o600) == 0)
+        defer { unlink(path) }
+        let (message, result) = try await message(editing: path)
+        #expect(message?.files?.map(\.line) == [nil])
+        #expect(result.seconds < 1)
+    }
+
     // MARK: Wrong answers
 
     enum WrongAnswer: CaseIterable, Sendable {

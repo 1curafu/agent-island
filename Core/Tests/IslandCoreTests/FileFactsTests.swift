@@ -1,0 +1,177 @@
+import Foundation
+import IslandCore
+import Testing
+
+@Suite(.timeLimit(.minutes(1)))
+final class FileFactsTests {
+    private let folder: String
+
+    init() throws {
+        let path = NSTemporaryDirectory() + "facts-\(UUID().uuidString)"
+        try FileManager.default.createDirectory(atPath: path, withIntermediateDirectories: true)
+        folder = try #require(realpath(path, nil).map { String(cString: $0) })
+    }
+
+    deinit { try? FileManager.default.removeItem(atPath: folder) }
+
+    private func write(_ text: String, to name: String) throws {
+        try Data(text.utf8).write(to: URL(filePath: folder + "/" + name))
+    }
+
+    private func link(_ name: String, to target: String) throws {
+        try FileManager.default.createSymbolicLink(atPath: folder + "/" + name, withDestinationPath: target)
+    }
+
+    private func facts(
+        _ tool: String, _ input: [String: JSONValue], agent: AgentKind = .claude, within time: Duration = .seconds(10)
+    ) throws -> [FileFacts] {
+        let payload: [String: JSONValue] = agent == .antigravity
+            ? ["hookEventName": "PreToolUse", "toolCall": .object(["name": .string(tool), "args": .object(input)])]
+            : ["hook_event_name": "PermissionRequest", "tool_name": .string(tool), "tool_input": .object(input), "cwd": .string(folder)]
+        let event = try HookEvent(agent: agent, json: JSONEncoder().encode(JSONValue.object(payload)))
+        return FileFacts.gather(for: event, within: time)
+    }
+
+    private func edit(_ name: String, _ old: String, everywhere: Bool = false) throws -> FileFacts {
+        let input: [String: JSONValue] = [
+            "file_path": .string(folder + "/" + name), "old_string": .string(old), "new_string": "x", "replace_all": .bool(everywhere),
+        ]
+        let facts = try facts("Edit", input)
+        #expect(facts.count == 1)
+        return try #require(facts.first)
+    }
+
+    // MARK: Edits
+
+    @Test func `the line an edit starts at`() throws {
+        try write("a\nb\nc\nb\nbb\n", to: "f")
+        #expect(try edit("f", "a").line == 1)
+        #expect(try edit("f", "b").line == 2)
+        #expect(try edit("f", "c\nb\n").line == 3)
+        #expect(try edit("f", "bb").line == 5)
+        #expect(try edit("f", "b").matches == nil)
+        #expect(try edit("f", "b", everywhere: true).matches == 4)
+        #expect(try edit("f", "bb", everywhere: true).matches == 1)
+        #expect(try edit("f", "d", everywhere: true) == FileFacts(path: folder + "/f", realPath: folder + "/f", exists: true, line: nil, matches: nil))
+        #expect(try edit("f", "").line == nil)
+    }
+
+    @Test func `line breaks of Windows do not matter`() throws {
+        try write("a\r\nb\r\nc\r\n", to: "f")
+        #expect(try edit("f", "b\nc").line == 2)
+        #expect(try edit("f", "b\r\nc").line == 2)
+    }
+
+    @Test func `a written file is there or not`() throws {
+        try write("a", to: "f")
+        #expect(try facts("Write", ["file_path": .string(folder + "/f"), "content": "x"]).map(\.exists) == [true])
+        #expect(try facts("Write", ["file_path": .string(folder + "/g"), "content": "x"]).map(\.exists) == [false])
+        #expect(try facts("NotebookEdit", ["notebook_path": .string(folder + "/f"), "new_source": "x"]).map(\.exists) == [true])
+        #expect(try facts("write_file", ["Path": .string(folder + "/f"), "Content": "x"], agent: .antigravity).map(\.exists) == [true])
+        #expect(try facts("edit_file", ["Path": .string(folder + "/f"), "Replacement": "x"], agent: .antigravity).map(\.exists) == [true])
+    }
+
+    @Test func `what is not about files needs no facts`() throws {
+        #expect(try facts("Bash", ["command": "ls", "file_path": "/etc/hosts"]).isEmpty)
+        #expect(try facts("Read", ["file_path": "/etc/hosts"]).isEmpty)
+        #expect(try facts("Edit", ["other": "x"]).isEmpty)
+        #expect(try facts("Edit", ["file_path": .array(["x"])]).isEmpty)
+        #expect(try facts("apply_patch", ["command": "x"], agent: .codex).isEmpty)
+    }
+
+    @Test func `a path that does not start at the root starts in the project`() throws {
+        try write("a", to: "f")
+        #expect(try facts("Write", ["file_path": "f", "content": "x"]) == [FileFacts(path: "f", realPath: folder + "/f", exists: true, line: nil, matches: nil)])
+        // Which home folder the agent takes is not known here.
+        #expect(try facts("Write", ["file_path": "~/f", "content": "x"]).isEmpty)
+        #expect(try facts("write_file", ["Path": "f", "Content": "x"], agent: .antigravity).isEmpty, "it does not say where it works")
+    }
+
+    // MARK: Links
+
+    @Test func `a link says where it leads`() throws {
+        try write("a", to: "f")
+        try link("one", to: "f")
+        try link("two", to: folder + "/one")
+        try link("new", to: ".zshrc")
+        try link("round", to: "round")
+        try link("here", to: ".")
+        #expect(try edit("two", "a").realPath == folder + "/f")
+        #expect(try edit("two", "a").line == 1)
+        #expect(try edit("new", "a").realPath == folder + "/.zshrc", "writing makes the file it leads to")
+        #expect(try edit("new", "a").exists == false)
+        #expect(try edit("here/here/sub/deep/file", "a").realPath == folder + "/sub/deep/file")
+        #expect(try edit("here/../x", "a").realPath != folder + "/x", "the folder above the one the link leads to")
+        _ = try edit("round", "a")
+    }
+
+    // MARK: Anything but a file
+
+    @Test func `nothing but a normal file is opened`() throws {
+        #expect(mkfifo(folder + "/pipe", 0o600) == 0)
+        try FileManager.default.createDirectory(atPath: folder + "/sub", withIntermediateDirectories: true)
+        try write("a", to: "locked")
+        chmod(folder + "/locked", 0)
+        try write("a\n" + String(repeating: "x", count: 2 * 1024 * 1024), to: "huge")
+        try link("zero", to: "/dev/zero")
+        let start = ContinuousClock.now
+        for name in ["pipe", "sub", "locked", "huge", "zero"] {
+            let fact = try edit(name, "a", everywhere: true)
+            #expect(fact.exists && fact.line == nil && fact.matches == nil, "\(name)")
+        }
+        #expect(ContinuousClock.now - start < .seconds(2))
+    }
+
+    @Test func `there is an end to the waiting`() throws {
+        try write("a", to: "f")
+        #expect(try facts("Write", ["file_path": .string(folder + "/f"), "content": "x"], within: .zero).count <= 1)
+    }
+
+    // MARK: Patches
+
+    private func patch(_ lines: String...) throws -> [FileFacts] {
+        try facts("apply_patch", ["command": .string((["*** Begin Patch"] + lines + ["*** End Patch"]).joined(separator: "\n"))], agent: .codex)
+    }
+
+    @Test func `every part of a patch is found after the one before it`() throws {
+        try write("a\nb\nc\na\nb\nclass X\na\nb\n", to: "f")
+        #expect(try patch("*** Update File: f", "@@", " a", "-b", "+x").map(\.line) == [1])
+        #expect(try patch("*** Update File: f", "@@", "-a", "@@", "-a", "@@", "-a").map(\.line) == [1, 4, 7])
+        #expect(try patch("*** Update File: f", "@@ class X", " a", "-b").map(\.line) == [7])
+        #expect(try patch("*** Update File: f", "@@", " a", "-b", "*** End of File").map(\.line) == [7])
+        #expect(try patch("*** Update File: f", "@@", "-B", "@@", "-c").map(\.line) == [nil, 3])
+        #expect(try patch("*** Update File: f", "@@ class Y", "-a").map(\.line) == [nil])
+        #expect(try patch("*** Update File: f", "@@", "+new").map(\.line) == [nil], "only Codex knows where that goes")
+        #expect(try patch("*** Update File: f", "@@", " a", "-b", " c", " a", " b", " class X", " a", " b", " c").map(\.line) == [nil])
+    }
+
+    @Test func `a patch of several files`() throws {
+        try write("a\nb\n", to: "f")
+        try write("a\nb\n", to: "g")
+        try link("target", to: ".envrc")
+        let facts = try patch(
+            "*** Update File: f", "@@", "-b", "*** Add File: new", "+b", "*** Delete File: g",
+            "*** Update File: g", "*** Move to: target", "@@", "-a", "@@", "-b", "*** Update File: f", "@@", "-a"
+        )
+        try #require(facts.count == 7)
+        #expect(facts.map(\.path) == ["f", "new", "g", "g", "g", "target", "f"])
+        #expect(facts.map(\.line) == [2, nil, nil, 1, 2, nil, 1])
+        #expect(facts.map(\.exists) == [true, false, true, true, true, false, true])
+        #expect(facts[5].realPath == folder + "/.envrc")
+    }
+
+    @Test func `the numbers land on the lines they were found for`() throws {
+        try write("a\nb\n", to: "f")
+        try write("a\nb\n", to: "g")
+        let text = "*** Begin Patch\n*** Add File: n\n+x\n*** Update File: g\n*** Move to: h\n@@\n-b\n*** Delete File: n\n*** Update File: f\n@@\n-a\n@@\n-b\n*** End Patch"
+        let lines = try #require(Diff.lines(patch: text, facts: facts("apply_patch", ["command": .string(text)], agent: .codex)))
+        #expect(lines.filter { $0.kind == .removed }.map(\.number) == [2, 1, 2])
+    }
+
+    @Test func `beyond fifty files nothing is looked up`() throws {
+        try write("a\n", to: "f")
+        let many = (0..<60).flatMap { ["*** Delete File: \($0)"] }
+        #expect(try patch((many + ["*** Update File: f", "@@", "-a"]).joined(separator: "\n")).count == 50)
+        #expect(try patch((["*** Update File: f"] + (0..<60).flatMap { _ in ["@@", "-b"] }).joined(separator: "\n")).count == 60)
+    }
+}
