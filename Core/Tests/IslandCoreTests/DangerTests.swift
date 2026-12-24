@@ -122,9 +122,58 @@ struct DangerTests {
     @Test(arguments: [
         "echo {a,b,rm}", "cp a.{txt,md} b/", "\"$(npm bin)/eslint\" .", "find . -exec echo {} \\;", "ls {1..9}", "git -c user.name=x commit -m rm", "git -c core.pager=cat log", "git -c core.hooksPath=/dev/null commit", "git -c alias.x=status x",
         "GIT_EDITOR=true git rebase main", "EDITOR=vim git commit", "ls | xargs", "ls | xargs -n 1 echo", "ls | xargs git add", "ls *.(js|ts)", "awk '$1 > 5 || $2' x", "awk '{ print | \"sort\" }' x", "sed 's/w .zshrc/x/' y", "node --version", "source x.sh",
-        "A=1; B=2; if t; then A=3; fi; echo $A$B", "L='a b'; for f in $L; do echo $f; done", "xargs -I {} cp {} x < y", "f=$(mktemp); ls > \"$f\"", "eval a=1",
+        "A=1; B=2; if t; then A=3; fi; echo $A$B", "L='a b'; for f in $L; do echo $f; done", "xargs -I {} cp {} x < y", "ls | xargs -I {} sh -c 'echo {}'", "for a in 1 2 3 4 5 6 7 8 9; do for b in 1 2 3 4 5 6 7 8 9; do echo $a-$b > $a.$b; done; done", "echo x > \"$name.json\"", "echo x > \"$D/config\"",
+        "git -c color.ui=always -c core.quotePath=off -c user.email=\"$X\" log", "git clone -c core.autocrlf=false x", "git log --oneline --exclude=rm", "sed 's/show/rm/' x", "sed -n '/w/p' .zshrc", "cp x/hooks.json y", "cd a && ls && cd .. && ls > b", "parallel echo ::: rm x", "rsync -avz -e ssh a b:", "ssh -o StrictHostKeyChecking=no host ls",
+        "echo {1..20} > x", "timeout \"$T\" npm test", "GIT_CONFIG_GLOBAL=/dev/null git log", "bash \"$script\"", "for i in {1..9}; do echo $i > \"out$i.txt\"; done", "cat > Dockerfile <<EOF\nRUN a \\\n  && rm b\nEOF",
+        "cd a && ls > x; cd ../b && ls > x; cd ../c && ls > x; cd ../d && ls > x; cd ../e && ls > x; cd ../f && ls > x; cd ../g && ls > x", "touch {a,b,c}/{d,e,f}/{1,2,3}.txt", "mv $X* a/", "f=$(mktemp); ls > \"$f\"", "eval a=1",
     ])
     func `and what stays harmless is not`(command: String) throws {
+        #expect(try danger(command) == nil)
+    }
+
+    /// The numbers in the names only tell the cases apart.
+    private static let many = (1...70).map { "f=a\($0); " }.joined()
+
+    @Test(arguments: [
+        // Quotes and braces
+        ("bash {-c,'rm x,}'}", .deletes), ("echo x > ~/.zshr{c..c}", .specialFile), ("tee .{a..b,envrc}", .specialFile), ("bash -c \"{'$X',b} x\"", .unknownProgram),
+        ("{,rm,-rf,x}", .deletes), ("{,''rm} x", .deletes), ("git {,''push}", .publishes), ("env -u {'',rm} x", .deletes), ("bash -c \"ls; $(echo rm x)/y\"", .unknownProgram),
+        // More values and folders than are followed
+        (many + "f=~/.zshrc; echo x > $f", .specialFile), (many + "f=hooks/a; echo x > .git/$f", .specialFile), (many + "f=rm; $f x", .unknownProgram),
+        ("cd a; cd b; cd c; cd d; cd ~/.ssh; echo x > a", .specialFile), ((1...80).map { "cd a\($0); " }.joined() + "cd .git; echo x > hooks/a", .specialFile),
+        (String(repeating: "a;", count: 30_000) + "echo x > ~/.zshrc", .specialFile), (String(repeating: "a;", count: 30_000), .unknownProgram),
+        // Names that are known in part
+        ("echo x > \"$X\"shrc", .specialFile), ("echo x > \"${X}ssh/a\"", .specialFile), ("echo x > \"$X.zshrc\"", .specialFile), ("echo x > .git/$X", .specialFile), ("echo x > ~/.zsh(rc|x)", .specialFile),
+        // xargs and its like
+        ("echo rm | xargs -I % % x", .unknownProgram), ("echo rm | xargs -IX sh -c 'X y'", .runsUnseen), ("echo rm | xargs -I % sh -c %", .runsUnseen), ("echo push | xargs -J % git % origin", .unknownProgram), ("echo rm | gxargs --replace=X X y", .unknownProgram),
+        ("parallel sh -c ::: 'rm x'", .deletes), ("parallel {} ::: 'rm x'", .deletes), ("echo push | parallel git", .unknownProgram),
+        // More of git
+        ("git -c remote.o.uploadpack='rm x' fetch o", .deletes), ("git -c trailer.a.command='rm x' commit", .deletes), ("git -c submodule.a.update='!rm x' submodule update", .deletes), ("git -c init.templateDir=x init", .runsUnseen), ("git -c protocol.ext.allow=always fetch", .runsUnseen),
+        ("git rebase --exe 'rm x' main", .deletes), ("git fetch --upload-pack='rm x' o", .deletes), ("git clone -u 'rm x' y", .deletes), ("git clone -c core.sshCommand='rm x' y", .deletes), ("git clone --config core.sshCommand='rm x' y", .deletes), ("git difftool -x 'rm x'", .deletes),
+        // sed writes without a blank, and only the rest of the line is the name
+        ("sed 'w.envrc' x", .specialFile), ("sed -n 's/a/b/w .envrc' x", .specialFile), ("sed -e 'p\nw\t.envrc\np' x", .specialFile),
+        // Quoted arguments that set something
+        ("env 'A=b c' rm x", .deletes), ("env \"A=$B\" rm x", .deletes), ("env -S 'sh -c' 'rm x'", .deletes), ("env -S '-i sh -c' 'rm x'", .deletes), ("env -S 'a; b' x", .unknownProgram), ("env -S 'bash -c' 'A=r; ${A}m x'", .deletes), ("env -i '-Sbash -c' 'A=r; ${A}m x'", .deletes), ("IFS=,; X=rm,x; $X", .deletes),
+        ("GIT_CONFIG_GLOBAL=x git log", .runsUnseen), ("BASH_ENV=x bash y", .runsUnseen), ("bash $(echo -c) 'rm x'", .unknownProgram), ("python3 $(echo -c) 'x'", .unknownProgram), ("S=ls; declare 'S=rm'; $S x", .deletes), ("alias 'x=rm y'", .deletes),
+        // Letters the disk takes for others
+        ("/uſr/bin/ſudo x", .administrator), ("baſh -c 'rm x'", .deletes),
+        // Here-documents end at what is written, not at what it stands for
+        ("cat <<$X\na\n$X\nrm x", .deletes), ("cat <<\"$X\"\na\n$X\nrm x", .deletes), ("cat <<EOF\nE\\\nOF\nrm x\nEOF", .deletes), ("cat <<EOF\na\\\nEOF\nrm x\nEOF", .deletes),
+        // Further helpers
+        ("arch -arm64e rm x", .deletes), ("arch -e A=1 rm x", .deletes), ("repeat 3 rm x", .deletes), ("env -C ~/.ssh tee config", .specialFile), ("rsync -e 'rm x' a b", .deletes), ("ssh -o ProxyCommand='rm x' host", .deletes),
+        // Further ways to write
+        ("echo x >! ~/.zshrc", .specialFile), ("echo x >>! ~/.zshrc", .specialFile), ("truncate -s 0 ~/.zshrc", .specialFile), ("ed ~/.zshrc <<< w", .specialFile), ("sort -o ~/.zshrc x", .specialFile), ("cp x/hooks.json .codex", .specialFile), ("cp x/.zshrc $PWD/../../.", .specialFile),
+        // Not understood, but the name is there
+        ("echo 'a; echo x > ~/.zshrc", .specialFile), ("echo 'a; git -C ../x push", .publishes),
+    ] as [(String, Danger.Reason)])
+    func `nor does it help to hide it better`(command: String, reason: Danger.Reason) throws {
+        #expect(try danger(command)?.reason == reason, "\(command.suffix(60))")
+    }
+
+    @Test(arguments: [
+        "bash -c \"echo {'$X',b}\"", "bash -c \"echo '$X' {a,b}\"", "eval \"echo {\\\\$X,'$(b)'}\"", "bash -c \"cat <<'E'\n$X\nE\"", "echo {'{',b}", "echo {\"a,b\",c}",
+    ])
+    func `nothing unknown inside of quotes is lost`(command: String) throws {
         #expect(try danger(command) == nil)
     }
 

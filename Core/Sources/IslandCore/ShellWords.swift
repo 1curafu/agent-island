@@ -22,21 +22,26 @@ struct ShellWord {
     var variables: [Variable] = []
     /// All of it in the command the panel shows, with its quotes.
     var range = 0..<0
-    /// The first byte that was quoted: such a word is no keyword, and what is quoted no name of a variable.
-    var firstQuoted: Int?
+    /// Which bytes were quoted, in order. "''" leaves an empty range.
+    private(set) var quotes: [Range<Int>] = []
     /// Contains "*", "?", "[" or "{", which stand for something else.
     var hasPattern = false
 
     var text: String { String(decoding: bytes, as: UTF8.self) }
     var isKnown: Bool { !bytes.contains(where: Unknown.contains) }
+    /// A word with quotes is no keyword, and what is quoted no name of a variable.
+    var firstQuoted: Int? { quotes.first?.lowerBound }
 
-    /// These bytes, with the variables among them.
+    /// These bytes, with the variables and quotes among them.
     func part(_ range: Range<Int>) -> ShellWord {
         var word = self
         let before = bytes[..<range.lowerBound].count(where: Unknown.contains)
+        let start = range.lowerBound
         word.bytes = Array(bytes[range])
         word.places = Array(places[range])
-        word.variables = Array(variables[before...].prefix(word.bytes.count(where: Unknown.contains)))
+        word.variables = Array(variables.dropFirst(before).prefix(word.bytes.count(where: Unknown.contains)))
+        word.quotes = quotes.filter { $0.lowerBound <= range.upperBound && $0.upperBound >= start }
+            .map { max($0.lowerBound, start) - start..<min($0.upperBound, range.upperBound) - start }
         return word
     }
 
@@ -47,46 +52,89 @@ struct ShellWord {
         word.bytes += second.bytes
         word.places += second.places
         word.variables += second.variables
+        word.quotes += second.quotes.map { $0.lowerBound + first.bytes.count..<$0.upperBound + first.bytes.count }
         return word
     }
 
-    /// "a{b,c}" as "ab" and "ac". Whether a brace was quoted is not known here, so there may be more than a shell makes.
+    /// - Returns: `nil` when `mark` is not in it.
+    func replacing(_ mark: [UInt8], with other: ShellWord) -> ShellWord? {
+        guard !mark.isEmpty, bytes.count >= mark.count else { return nil }
+        var word = self
+        (word.bytes, word.places, word.variables, word.quotes) = ([], [], [], [])
+        var variable = variables.makeIterator(), index = 0, isFound = false
+        while index < bytes.count {
+            if bytes[index] == mark[0], bytes[index...].starts(with: mark) {
+                word.bytes += other.bytes
+                word.places += other.bytes.map { _ in places[index] }
+                word.variables += other.variables
+                index += mark.count
+                isFound = true
+            } else {
+                word.bytes.append(bytes[index])
+                word.places.append(places[index])
+                if Unknown.contains(bytes[index]), let known = variable.next() { word.variables.append(known) }
+                index += 1
+            }
+        }
+        return isFound ? word : nil
+    }
+
+    /// "a{b,c}" as "ab" and "ac". Of "{1..9}" only is known that it stands for something.
     /// - Returns: `nil` when they are too many.
     var withoutBraces: [ShellWord]? {
-        guard hasPattern, bytes.contains(where: { $0 == "{" }) else { return [self] }
-        guard bytes.count <= 300 else { return nil }
+        guard hasPattern, bytes.contains(where: { $0 == "{" }), hasUnquoted("{") else { return [self] }
+        guard bytes.count <= 300, quotes.count <= 300 else { return nil }
         var waiting = [self], done: [ShellWord] = []
         while let word = waiting.popLast() {
             guard let (range, commas) = word.braces else {
                 done.append(word)
                 continue
             }
-            let edges = [range.lowerBound] + commas + [range.upperBound - 1]
-            for (start, end) in zip(edges, edges.dropFirst()).reversed() {
-                waiting.append(word.part(0..<range.lowerBound) + word.part(start + 1..<end) + word.part(range.upperBound..<word.bytes.count))
+            let before = word.part(0..<range.lowerBound), after = word.part(range.upperBound..<word.bytes.count)
+            if commas.isEmpty {
+                var middle = ShellWord()
+                middle.append(unknown: Unknown.variable, isQuoted: false, at: word.places[range.lowerBound])
+                waiting.append(before + middle + after)
             }
-            guard waiting.count + done.count <= 64 else { return nil }
+            let edges = [range.lowerBound] + commas + [range.upperBound - 1]
+            for (start, end) in zip(edges, edges.dropFirst()).reversed() where !commas.isEmpty {
+                waiting.append(before + word.part(start + 1..<end) + after)
+            }
+            guard waiting.count + done.count <= 128 else { return nil }
         }
-        return done.map { word in
+        // A shell leaves out what is empty, unless there are quotes.
+        return done.filter { !$0.bytes.isEmpty || $0.firstQuoted != nil }.map { word in
             var word = word
-            word.hasPattern = word.bytes.contains { $0 == "*" || $0 == "?" || $0 == "[" || $0 == "{" }
+            word.hasPattern = word.hasUnquoted("*?[{")
             return word
         }
     }
 
-    /// The first pair of braces with a comma in it.
+    private func hasUnquoted(_ signs: String) -> Bool {
+        var rest = quotes[...]
+        for (index, byte) in bytes.enumerated() {
+            while let quote = rest.first, quote.upperBound <= index { rest.removeFirst() }
+            if signs.utf8.contains(byte), !(rest.first?.contains(index) ?? false) { return true }
+        }
+        return false
+    }
+
+    /// The first pair of braces that stands for something: with a comma in it, or with "..".
     private var braces: (range: Range<Int>, commas: [Int])? {
-        for start in bytes.indices where bytes[start] == "{" {
-            var depth = 0, commas: [Int] = []
-            for index in start..<bytes.count {
-                switch bytes[index] {
+        var signs = bytes
+        for quote in quotes { for index in quote { signs[index] = 0 } }
+        for start in signs.indices where signs[start] == "{" {
+            var depth = 0, commas: [Int] = [], hasDots = false
+            for index in start..<signs.count {
+                switch signs[index] {
                 case "{": depth += 1
                 case "}": depth -= 1
                 case "," where depth == 1: commas.append(index)
+                case "." where depth == 1 && signs[index - 1] == ".": hasDots = true
                 default: break
                 }
                 if depth == 0 {
-                    if !commas.isEmpty { return (start..<index + 1, commas) }
+                    if !commas.isEmpty || hasDots { return (start..<index + 1, commas) }
                     break
                 }
             }
@@ -94,7 +142,23 @@ struct ShellWord {
         return nil
     }
 
-    mutating func quote() { firstQuoted = firstQuoted ?? bytes.count }
+    /// What was added since then was in quotes.
+    mutating func quote(from start: Int) {
+        if let last = quotes.last, last.upperBound == start {
+            quotes[quotes.count - 1] = last.lowerBound..<bytes.count
+        } else {
+            quotes.append(start..<bytes.count)
+        }
+    }
+
+    mutating func removeQuotes() { quotes = [] }
+
+    /// "(a|b)" and the like in a pattern of zsh.
+    mutating func append(anythingAt place: Int) {
+        bytes.append(UInt8(ascii: "*"))
+        places.append(place)
+        hasPattern = true
+    }
 
     mutating func append(unknown byte: UInt8, name: String? = nil, isQuoted: Bool = true, at place: Int) {
         bytes.append(byte)
@@ -102,14 +166,20 @@ struct ShellWord {
         variables.append(Variable(name: name, isQuoted: isQuoted))
     }
 
-    /// "NAME=" or "NAME+=" and what follows.
+    /// "NAME=" or "NAME+=" and what follows, where a shell looks for it.
     var assignment: (name: String, value: ShellWord, isAddition: Bool)? {
-        guard let equals = bytes.firstIndex(of: UInt8(ascii: "=")), equals > 0, equals <= firstQuoted ?? equals else { return nil }
+        guard let equals = bytes.firstIndex(of: UInt8(ascii: "=")), equals <= firstQuoted ?? equals else { return nil }
+        return textAssignment
+    }
+
+    /// The same for a program like "env", which does not see any quotes.
+    var textAssignment: (name: String, value: ShellWord, isAddition: Bool)? {
+        guard let equals = bytes.firstIndex(of: UInt8(ascii: "=")), equals > 0 else { return nil }
         let isAddition = bytes[equals - 1] == UInt8(ascii: "+")
         let name = bytes[..<(isAddition ? equals - 1 : equals)]
         guard let first = name.first, !first.isDigit, name.allSatisfy(\.isNamePart) else { return nil }
         var value = dropping(equals + 1)
-        value.firstQuoted = nil
+        value.removeQuotes()
         return (String(decoding: name, as: UTF8.self), value, isAddition)
     }
 }
@@ -371,6 +441,7 @@ struct ShellParser {
             case "#":
                 skipLine()
             case "(":
+                let isAttached = index > 0 && bytes[index - 1] != " " && bytes[index - 1] != "\t"
                 index += 1
                 skipBlanks()
                 if command.words.count == 1, peek() == ")" {
@@ -379,6 +450,7 @@ struct ShellParser {
                 }
                 // Not in a place where a shell expects it. A pattern of zsh can even run something in there.
                 isUnderstood = false
+                if isAttached, !command.words.isEmpty { command.words[command.words.count - 1].append(anythingAt: place(index - 1)) }
                 nested { $0.list(until: .parenthesis, input: .none) }
             default:
                 next = nextWord()
@@ -412,25 +484,49 @@ struct ShellParser {
         } else if peek() == "&" {
             isStream = true
             index += 1
-        } else if peek() == "|" {
+        } else if peek() == "|" || peek() == "!" && sign.hasSuffix(">") {
+            // Both mean "even if the file exists", the second one to zsh.
             index += 1
         }
         skipBlanks()
-        guard let word = nextWord() else {
+        let wordStart = index
+        guard var word = nextWord() else {
             isUnderstood = false
             return
         }
+        if peek() == "(" { word.append(anythingAt: place(index)) }
         switch sign {
         case "<<<":
             command.input = .text(word)
         case "<<":
             command.input = .file
-            documents.append((command, word.bytes, isIndented, word.firstQuoted != nil))
+            documents.append((command, withoutQuotes(wordStart..<index), isIndented, word.firstQuoted != nil))
         case "<":
             command.input = word.bytes.contains(ShellWord.Unknown.process) ? .pipe(nil) : .file
         default:
             if !isStream || !word.bytes.allSatisfy({ $0.isDigit || $0 == "-" }) { command.targets.append(word) }
         }
+    }
+
+    /// The end of a here-document is written like a word, but nothing in it stands for something else.
+    private func withoutQuotes(_ range: Range<Int>) -> [UInt8] {
+        var result: [UInt8] = [], quote: UInt8?
+        var index = range.lowerBound
+        while index < range.upperBound {
+            let byte = bytes[index]
+            index += 1
+            if byte == quote {
+                quote = nil
+            } else if quote == nil, byte == "'" || byte == "\"" {
+                quote = byte
+            } else if byte == "\\", index < range.upperBound, quote == nil || quote == "\"" && "$`\"\\".utf8.contains(bytes[index]) {
+                result.append(bytes[index])
+                index += 1
+            } else {
+                result.append(byte)
+            }
+        }
+        return result
     }
 
     /// The texts after "<<", which start on the next line.
@@ -439,17 +535,28 @@ struct ShellParser {
         documents = []
         for (command, end, isIndented, isQuoted) in waiting {
             let start = index
-            var bodyEnd = limit
-            while index < limit {
+            var found: Int?
+            /// Lines that go on after a "\" at their end.
+            var open: (text: [UInt8], start: Int)?
+            while index < limit, found == nil {
                 let line = index
                 let lineEnd = bytes[index..<limit].firstIndex { $0 == "\n" } ?? limit
                 index = min(lineEnd + 1, limit)
                 let text = isIndented ? bytes[line..<lineEnd].drop { $0 == "\t" } : bytes[line..<lineEnd]
-                if text.elementsEqual(end) {
-                    bodyEnd = line
-                    break
+                let isEnd = text.elementsEqual(end)
+                if !isQuoted, text.last.map({ $0 == "\\" }) ?? false, !text.reversed().prefix(while: { $0 == "\\" }).count.isMultiple(of: 2) {
+                    open = ((open?.text ?? []) + text.dropLast(), open?.start ?? line)
+                } else if let whole = open {
+                    if whole.text + text == end { found = whole.start }
+                    // Shells may differ about this one.
+                    if isEnd { isUnderstood = false }
+                    open = nil
+                } else if isEnd {
+                    found = line
                 }
             }
+            if found == nil { isUnderstood = false }
+            let bodyEnd = found ?? limit
             var body = ShellWord()
             if isQuoted {
                 append(start..<bodyEnd, to: &body)
@@ -499,21 +606,24 @@ struct ShellParser {
                 } else if peek() == nil {
                     isUnderstood = false
                 } else {
-                    word.quote()
+                    let count = word.bytes.count
                     append(index..<index + 1, to: &word)
+                    word.quote(from: count)
                     index += 1
                 }
             case "'":
                 index += 1
-                word.quote()
+                let count = word.bytes.count
                 let end = bytes[index..<limit].firstIndex { $0 == "'" }
                 append(index..<(end ?? limit), to: &word)
+                word.quote(from: count)
                 index = min((end ?? limit) + 1, limit)
                 if end == nil { isUnderstood = false }
             case "\"":
                 index += 1
-                word.quote()
+                let count = word.bytes.count
                 expand(&word, untilQuote: true)
+                word.quote(from: count)
             case "`":
                 backquoted(&word, isQuoted: false)
             case "$":
@@ -523,7 +633,7 @@ struct ShellParser {
                 append(index..<index + 1, to: &word)
                 index += 1
             default:
-                word.append(unknown: byte, at: place(index))
+                word.append(unknown: byte, isQuoted: false, at: place(index))
                 index += 1
             }
         }
@@ -615,8 +725,9 @@ struct ShellParser {
             word.append(unknown: ShellWord.Unknown.variable, name: name, isQuoted: isQuoted, at: place(start))
         case "'" where !isQuoted:
             index += 1
-            word.quote()
+            let count = word.bytes.count
             escaped(&word)
+            word.quote(from: count)
         case "\"" where !isQuoted:
             return
         case let byte? where byte.isNamePart && !byte.isDigit:
@@ -777,6 +888,8 @@ struct ShellParser {
     private func append(_ range: Range<Int>, to word: inout ShellWord) {
         word.bytes.append(contentsOf: bytes[range])
         if let places { word.places.append(contentsOf: places[range]) } else { word.places.append(contentsOf: range) }
+        // In a text that was put together before, there can be something unknown in quotes, too.
+        for byte in bytes[range] where ShellWord.Unknown.contains(byte) { word.variables.append(.init(name: nil, isQuoted: true)) }
     }
 
     private mutating func skipBlanks() {
