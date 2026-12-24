@@ -23,6 +23,9 @@ struct PanelView: View {
         }
         .frame(width: model.geometry.width)
         .modifier(MovingShape(animator: model.animator, geometry: model.geometry, eyes: PanelEyes(model: model), mark: PanelMark(model: model)))
+        .overlay(alignment: .top) {
+            if model.form == .resting { RestingButton(model: model) }
+        }
         // Every frame of the movement is worked out already. Fading in must not animate it once more.
         .transaction(value: model.isVisible) { $0.animation = nil }
         .opacity(model.isVisible ? 1 : 0)
@@ -74,7 +77,7 @@ private struct PanelEyes: View {
 
     private var look: Eyes.Look {
         if let outcome = model.outcome { return outcome.isAllowed ? .squinting : .open }
-        return model.form == .open ? .waiting : .closed
+        return [.open, .resting].contains(model.form) ? .waiting : .closed
     }
 }
 
@@ -88,8 +91,31 @@ private struct PanelMark: View {
                 DrawnMark(isCheck: outcome.isAllowed)
                     .id(outcome.request)
                     .transition(.asymmetric(insertion: .identity, removal: .opacity.animation(.easeOut(duration: 0.11))))
+            } else if model.form == .resting {
+                Text(model.heldBack, format: .number)
+                    .font(.system(size: 13, weight: .semibold))
+                    .monospacedDigit()
+                    .foregroundStyle(.white)
+                    .contentTransition(.numericText())
+                    .animation(.easeOut(duration: 0.2), value: model.heldBack)
+                    .transition(.opacity.animation(.easeOut(duration: 0.16)))
+                    .accessibilityHidden(true)
             }
         }
+    }
+}
+
+/// The whole strip is one button.
+private struct RestingButton: View {
+    let model: PanelModel
+
+    var body: some View {
+        let size = model.geometry.strip.size
+        Button { model.open() } label: { Color.clear.contentShape(Rectangle()) }
+            .buttonStyle(.plain)
+            .frame(width: size.width, height: size.height)
+            .accessibilityLabel("\(model.heldBack) waiting")
+            .accessibilityHint("Shows the request")
     }
 }
 

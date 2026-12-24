@@ -26,7 +26,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return NSApp.terminate(nil)
         }
         let queue = model.queue
-        menuBarItem = MenuBarItem(queue: queue)
+        menuBarItem = MenuBarItem(queue: queue, quiet: model.quiet)
         panel = PanelController(queue: queue, lock: ScreenLock { queue.isPaused = $0 })
     }
 

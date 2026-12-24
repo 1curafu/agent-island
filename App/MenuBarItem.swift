@@ -2,23 +2,43 @@ import AppKit
 import IslandCore
 
 /// The icon on the right of the menu bar. For now it opens a plain menu.
-final class MenuBarItem {
+final class MenuBarItem: NSObject, NSMenuDelegate {
     private let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     private let status = NSMenuItem(title: "", action: nil, keyEquivalent: "")
+    private let request = NSMenuItem(title: String(localized: "Show request"), action: #selector(showRequest), keyEquivalent: "")
+    private let quietMode = NSMenuItem(title: String(localized: "Quiet mode"), action: #selector(switchQuietMode), keyEquivalent: "")
     private var filled: CGFloat = 0
     private var filling: Task<Void, Never>?
+    private let queue: RequestQueue
+    private let quiet: QuietMode
 
-    init(queue: RequestQueue) {
+    init(queue: RequestQueue, quiet: QuietMode) {
+        self.queue = queue
+        self.quiet = quiet
+        super.init()
         let menu = NSMenu()
         menu.addItem(status)
+        menu.addItem(request)
+        menu.addItem(.separator())
+        menu.addItem(quietMode)
         menu.addItem(.separator())
         menu.addItem(withTitle: String(localized: "Quit Agent Island"), action: #selector(NSApplication.terminate), keyEquivalent: "q")
+        for own in [request, quietMode] { own.target = self }
+        menu.delegate = self
         item.menu = menu
         item.button?.wantsLayer = true
         item.button?.image = MenuBarGlyph.image(filled: 0)
         item.button?.setAccessibilityTitle("Agent Island")
 
         track { queue.items.count } apply: { [weak self] in self?.show(waiting: $0) }
+    }
+
+    @objc private func showRequest() { queue.open() }
+    @objc private func switchQuietMode() { quiet.isSwitchedOn.toggle() }
+
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        request.isHidden = queue.current == nil || !queue.isHeldBack
+        quietMode.state = quiet.isSwitchedOn ? .on : .off
     }
 
     private func show(waiting count: Int) {

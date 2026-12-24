@@ -159,6 +159,104 @@ struct RequestQueueTests {
         #expect(answers.all == ["a: allow"])
     }
 
+    // MARK: Quiet mode
+
+    @Test func `in quiet mode nothing comes on screen, and nothing can be answered`() {
+        queue.isQuiet = true
+        let a = add("a")
+        clock.advance(.seconds(60))
+        #expect(queue.onScreen == nil && queue.isHeldBack)
+        #expect(queue.current?.id == a, "but it waits")
+        #expect(!queue.answer(a, .allow))
+        #expect(!queue.answer(a, .deny(message: nil)))
+        #expect(!queue.startHold(a))
+        #expect(!queue.confirm(a))
+        #expect(queue.armsAt == nil)
+        #expect(answers.all.isEmpty)
+    }
+
+    @Test func `asked for, it comes with a new half second and stays until nothing waits`() {
+        queue.isQuiet = true
+        let (a, b) = (add("a"), add("b"))
+        clock.advance(.seconds(60))
+        queue.open()
+        #expect(queue.onScreen?.id == a && !queue.isHeldBack)
+        show()
+        #expect(!queue.answer(a, .allow), "too early")
+        clock.advance(.milliseconds(500))
+        #expect(queue.answer(a, .allow))
+        #expect(queue.onScreen?.id == b, "you are looking already")
+        show()
+        clock.advance(.milliseconds(500))
+        #expect(queue.answer(b, .deny(message: nil)))
+
+        add("c")
+        #expect(queue.onScreen == nil, "quiet again")
+        #expect(answers.all == ["a: allow", "b: deny(message: nil)"])
+    }
+
+    @Test func `when it ends, what waits comes with a new half second`() {
+        queue.isQuiet = true
+        let a = add("a")
+        clock.advance(.seconds(60))
+        queue.isQuiet = false
+        #expect(queue.onScreen?.id == a)
+        #expect(!queue.answer(a, .allow))
+        show()
+        clock.advance(.milliseconds(500))
+        #expect(queue.answer(a, .allow))
+    }
+
+    @Test func `a film that starts takes an open request away`() {
+        let a = add("a")
+        clock.advance(.seconds(1))
+        queue.isQuiet = true
+        #expect(queue.onScreen == nil && queue.armsAt == nil)
+        #expect(!queue.answer(a, .allow))
+    }
+
+    /// Somebody is in the middle of answering.
+    @Test func `the end of quiet mode does not disturb a request you have opened`() {
+        queue.isQuiet = true
+        let a = addDangerous()
+        queue.open()
+        show()
+        clock.advance(.milliseconds(500))
+        #expect(queue.startHold(a))
+        keepHold(for: 500)
+        queue.isQuiet = false
+        keepHold(for: 500)
+        #expect(queue.answer(a, .allow))
+    }
+
+    @Test func `opening counts only for what waits in quiet mode`() {
+        queue.open()
+        queue.isQuiet = true
+        add("a")
+        #expect(queue.onScreen == nil)
+        queue.open()
+        queue.isPaused = true
+        #expect(queue.onScreen == nil, "still nobody can see it")
+        queue.isPaused = false
+        #expect(queue.onScreen != nil)
+    }
+
+    @Test func `what is held back can go back to its agent, and is never allowed by that`() {
+        queue.isQuiet = true
+        add("a")
+        let b = add("b")
+        add("c")
+        queue.handBack { $0.id != b }
+        #expect(answers.all == ["a: deferToAgent", "c: deferToAgent"])
+        #expect(queue.items.map(\.id) == [b])
+
+        queue.open()
+        queue.handBack { _ in true }
+        queue.isQuiet = false
+        queue.handBack { _ in true }
+        #expect(queue.items.map(\.id) == [b], "not from under your eyes")
+    }
+
     /// Codex shows nothing in its terminal while we wait, and here nobody could see it either.
     @Test func `without a display every request goes back at once`() {
         add("a")

@@ -26,6 +26,24 @@ public final class RequestQueue {
         didSet { if isPaused != oldValue { armsAt = nil } }
     }
 
+    /// Requests wait without coming on screen by themselves. One that is there leaves it.
+    public var isQuiet = false {
+        didSet {
+            guard isQuiet != oldValue else { return }
+            // One that has been opened stays when it ends, and somebody may be answering it.
+            if isQuiet { armsAt = nil }
+            isOpened = false
+        }
+    }
+
+    /// You have asked to see what waits.
+    private var isOpened = false
+
+    public var isHeldBack: Bool { isQuiet && !isOpened }
+
+    /// The one to show.
+    public var onScreen: PermissionRequest? { isPaused || isHeldBack ? nil : current }
+
     /// Without one nobody can answer here, and Codex shows nothing in its terminal while our hook waits. So every request
     /// goes back to its agent at once.
     public var hasDisplay = true {
@@ -61,7 +79,7 @@ public final class RequestQueue {
 
     /// The panel has drawn this request. Only now does the time to look at it start.
     public func didShow(_ id: UUID) {
-        guard id == current?.id, !isPaused, armsAt == nil else { return }
+        guard id == onScreen?.id, armsAt == nil else { return }
         armsAt = now() + armDelay
     }
 
@@ -86,7 +104,7 @@ public final class RequestQueue {
     }
 
     private func takesAnswer(_ id: UUID) -> Bool {
-        guard id == current?.id, let armsAt else { return false }
+        guard id == onScreen?.id, let armsAt else { return false }
         return now() >= armsAt
     }
 
@@ -127,6 +145,17 @@ public final class RequestQueue {
         }
         hold = (first, press)
         return answer(id, .allow)
+    }
+
+    /// Shows what quiet mode holds back, until nothing waits any more.
+    public func open() {
+        if isQuiet, !items.isEmpty { isOpened = true }
+    }
+
+    /// The agent's own window is in front, so what quiet mode holds back is asked there.
+    public func handBack(where isInFront: (PermissionRequest) -> Bool) {
+        guard isHeldBack else { return }
+        for request in items.filter(isInFront) { answer(request.id, .deferToAgent) }
     }
 
     /// The request ended elsewhere; there is nobody left to answer.
@@ -187,6 +216,7 @@ public final class RequestQueue {
         let wasCurrent = id == current?.id
         items.removeAll { $0.id == id }
         if wasCurrent { armsAt = nil }
+        if items.isEmpty { isOpened = false }
         return replies.removeValue(forKey: id)
     }
 }
