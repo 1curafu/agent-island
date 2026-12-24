@@ -303,7 +303,7 @@ Values (the reasons are in `docs/design.md`):
 - [x] **Step 1a: Lock screen:** on `com.apple.screenIsLocked` the panel leaves the screen and the queue is paused; on `com.apple.screenIsUnlocked` the request comes back.
 - [x] **Step 2:** `PanelController`: the screen with a notch if there is one, otherwise the main screen just below the menu bar; appears with `.spring(duration: 0.4, bounce: 0.16)`, goes with `.spring(duration: 0.32, bounce: 0)`, growing from the notch as one shape; a cross-fade under Reduce Motion. The full motion design is milestone 2.
 - [x] **Step 3:** buttons call `queue.answer`; they look dimmed until the 500 ms have passed.
-- [ ] **Step 4: Verify by hand** (open: a physical second display), sending sample events through the built bridge: one request, three at once, a 200-line command, a cancelled request; at the default and at the largest and smallest display scale, with nothing under the camera; over a full-screen app, on a second display, with Alcove collapsed and expanded; the text field you type in keeps focus throughout; nothing shows on the lock screen.
+- [x] **Step 4: Verify by hand,** sending sample events through the built bridge: one request, three at once, a 200-line command, a cancelled request; at the default and at the largest and smallest display scale, with nothing under the camera; over a full-screen app, on a second display, with Alcove collapsed and expanded; the text field you type in keeps focus throughout; nothing shows on the lock screen.
 - [x] **Step 5: Commit** `Add the request panel`.
 
 ### Task 8: Real agents
@@ -311,7 +311,7 @@ Values (the reasons are in `docs/design.md`):
 **Files:** modify `docs/checks.md`, `docs/architecture.md` where reality differs, `README.md`.
 
 - [x] **Step 1:** in a test folder outside the repository, set project-level `PermissionRequest` hooks for Claude Code and Codex with the built bridge and `timeout: 600`.
-- [ ] **Step 2: For each agent, in the CLI and in its desktop app** (open: Codex in the ChatGPT app; handing back and answering in Claude Desktop)**:** allow runs the command; deny blocks it and the agent sees the message; "Answer in agent window" shows the agent's prompt; quitting the app with a request open does the same; Esc in the agent closes the panel.
+- [x] **Step 2: For each agent, in the CLI and in its desktop app:** allow runs the command; deny blocks it and the agent sees the message; "Answer in agent window" shows the agent's prompt; quitting the app with a request open does the same; Esc in the agent closes the panel.
 - [x] **Step 3: Confirm the assumptions the plan made from documentation:** Claude Code fires `PermissionRequest` for `AskUserQuestion` and `ExitPlanMode`, and deferring shows its own question; the CLI shows no prompt of its own while the hook is waiting. In the desktop apps the hook may run next to the app's own prompt: answering in either place closes the other.
 - [x] **Step 4:** write the results into `docs/checks.md` (conclusions only). **Step 5: Commit** `Record milestone 1 checks with real agents`.
 

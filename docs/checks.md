@@ -87,7 +87,7 @@ Claude Code 2.1.357 and Codex CLI 0.172, driven in a terminal against the real s
 | Quit the app with both waiting | its own prompt works | its own prompt appears |
 | App not running | its own prompt at once | its own prompt at once |
 
-- Claude Desktop (Code tab): allow and deny from the panel work the same way. Handing a request back there and answering in its own window are not checked yet.
+- Claude Desktop (Code tab): allow and deny from the panel work the same way. A request that is handed back is asked in its own window, and nothing runs before the answer there. Answered in that window while it is on the panel, it leaves the panel as soon as the tool has run.
 - Two agents at once share one queue; each answer reached the right one.
 - Claude Code fires `PermissionRequest` for `AskUserQuestion` and `ExitPlanMode` too. Handing it back shows its own question or plan dialog, as wanted.
 - **Hooks Claude Code needs besides `PermissionRequest`:** `PostToolUse`, `PostToolUseFailure`, `PostToolBatch`, `Stop`, `SubagentStop`. Without them a request answered in the terminal stays on the panel.
@@ -95,8 +95,10 @@ Claude Code 2.1.357 and Codex CLI 0.172, driven in a terminal against the real s
 - The panel on a real notch: above Alcove's windows, over a full-screen window, never takes the keyboard, clicks beside it reach the windows below. A 95 KB command opens in 0.18 s.
 - **Codex in the ChatGPT app:** allow, deny and handing back work. Requests reach the panel in the "Approve for me" mode too. There, a request handed back goes to Codex's own automatic review, which may allow it without asking anybody.
 - **A real mouse:** Allow, Deny and the window icon each answer the right request. A click next to the panel reaches the window behind it, and the app in front stays in front.
-- **Displays,** with a virtual second display, not a physical one: with a notch the panel stays there when a display is plugged in or unplugged while a request is open. Without a notch (simulated) it appears on the display of the app in front, at 1920 × 1080 @2x, 2560 × 1440 @1x and 1280 × 720 @1x, and moves over when that display is unplugged.
+- **Displays,** on a 1920 × 1080 @1x monitor above a laptop with a notch, and on virtual ones at 1920 × 1080 @2x, 2560 × 1440 @1x and 1280 × 720 @1x:
+  - With a notch the panel stays there, whichever display you work on, also when a display is plugged in or unplugged while a request is open.
+  - Without a notch (simulated) it appears on the display you work on, 8 pt below its menu bar. When the cable of that monitor is pulled, the open request is on the other display within 20 ms and can be answered there.
+  - Between the monitor and the notch, as when the lid is opened or closed (simulated), the open panel changes its shape as well.
 - **Release builds:** a library that says "allow", injected with `DYLD_INSERT_LIBRARIES`, takes over a debug build of the bridge started directly, but not a release build, whether signed ad hoc or with a certificate. Xcode gave release builds the `get-task-allow` entitlement, which lets a debugger attach; it is now left out.
 - **Alcove expanded** (by eye): the panel stays on top of it.
 - **The real lock screen:** macOS reports the lock about 0.2 s after it has happened. The panel is gone within 5 ms of that report; in the time before, Allow and Deny already refuse, because they ask the system. After 15 s locked the request came back and could be answered.
-- Not checked yet: a physical external display.
