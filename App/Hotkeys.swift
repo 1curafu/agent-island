@@ -13,8 +13,10 @@ final class Hotkeys: NSObject {
     /// Presses made earlier (in seconds since the Mac started) but delivered late, because the app was busy.
     @ObservationIgnored var ignoresPressesBefore: TimeInterval = 0
     @ObservationIgnored private var wanted: [Shortcut] = []
-    @ObservationIgnored private var registered: [UInt32: (shortcut: Shortcut, key: EventHotKeyRef)] = [:]
+    @ObservationIgnored private var registered: [UInt32: (shortcut: Shortcut, code: UInt32, key: EventHotKeyRef)] = [:]
     @ObservationIgnored private var count: UInt32 = 0
+    @ObservationIgnored private var chords: [Shortcut: Chord] = [:]
+    @ObservationIgnored private var waiting: Task<Void, Never>?
     @ObservationIgnored private let onPress: (Shortcut) -> Void
     @ObservationIgnored private let onRelease: (Shortcut) -> Void
 
@@ -51,13 +53,36 @@ final class Hotkeys: NSObject {
             == [.maskControl, .maskAlternate]
     }
 
+    /// The whole shortcut is held right now, whatever has been reported.
+    func isHeld(_ shortcut: Shortcut) -> Bool {
+        Self.areModifiersDown && registered.values.contains { $0.shortcut == shortcut && Self.isDown($0.code) }
+    }
+
+    private static func isDown(_ code: UInt32) -> Bool { CGEventSource.keyState(.combinedSessionState, key: CGKeyCode(code)) }
+
+    /// To be called every 30 ms or so while a request is open: finds presses that are no hot key to the system.
+    func look() {
+        let areModifiersDown = Self.areModifiersDown, now = ContinuousClock.now
+        for (shortcut, code, _) in registered.values
+        where chords[shortcut, default: Chord()].look(isKeyDown: Self.isDown(code), areModifiersDown: areModifiersDown, at: now) {
+            onPress(shortcut)
+        }
+    }
+
     /// The letters can be on other keys now.
     @objc private func renew() {
-        let old = registered.values
-        old.forEach { UnregisterEventHotKey($0.key) }
+        waiting?.cancel()
+        // A key that is down stays until it is let go: its repeats would all go to the app in front, and nobody would hear
+        // when it is let go.
+        guard !registered.values.contains(where: { Self.isDown($0.code) }) else {
+            waiting = Task {
+                try? await Task.sleep(for: .milliseconds(20))
+                if !Task.isCancelled { renew() }
+            }
+            return
+        }
+        registered.values.forEach { UnregisterEventHotKey($0.key) }
         registered = [:]
-        // Nobody would hear of it when a key that is down now is let go.
-        old.forEach { onRelease($0.shortcut) }
         for shortcut in wanted {
             guard let code = shortcut.keyCode() else { continue }
             // A new number each time, so that a late event of an old key means nothing.
@@ -67,7 +92,7 @@ final class Hotkeys: NSObject {
                 code, UInt32(controlKey | optionKey), EventHotKeyID(signature: Self.signature, id: count), GetEventDispatcherTarget(),
                 OptionBits(kEventHotKeyExclusive), &key
             )
-            if status == noErr, let key { registered[count] = (shortcut, key) }
+            if status == noErr, let key { registered[count] = (shortcut, code, key) }
         }
         let active = Set(registered.values.map(\.shortcut))
         if active != self.active { self.active = active }
@@ -83,7 +108,7 @@ final class Hotkeys: NSObject {
         }
         if GetEventKind(event) == UInt32(kEventHotKeyReleased) {
             onRelease(shortcut)
-        } else if GetEventTime(event) >= ignoresPressesBefore {
+        } else if chords[shortcut, default: Chord()].press(), GetEventTime(event) >= ignoresPressesBefore {
             onPress(shortcut)
         }
         return noErr

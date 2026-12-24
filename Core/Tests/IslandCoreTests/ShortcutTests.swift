@@ -35,3 +35,44 @@ struct ShortcutTests {
         #expect([Shortcut.allow, .deny, .always].map(\.title) == ["⌃⌥Y", "⌃⌥N", "⌃⌥A"])
     }
 }
+
+/// What a person's three fingers do, looked at every 30 ms.
+struct ChordTests {
+    private let start = ContinuousClock.now
+    private func at(_ milliseconds: Int) -> ContinuousClock.Instant { start + .milliseconds(milliseconds) }
+
+    /// - Returns: when the chord was found, with the letter and both modifiers going down at these times.
+    private func looks(letter: Int, modifiers: Int, until end: Int = 1500, from first: Int = 0, every pause: Int = 30) -> [Int] {
+        var chord = Chord()
+        return stride(from: first, to: end, by: pause).filter { chord.look(isKeyDown: $0 >= letter, areModifiersDown: $0 >= modifiers, at: at($0)) }
+    }
+
+    @Test(arguments: [2, 10, 17, 40])
+    func `the letter may come first by a hair`(gap: Int) {
+        for letter in 100..<130 {
+            let found = looks(letter: letter, modifiers: letter + gap)
+            #expect(found.count == 1 && found[0] < letter + gap + 30, "\(letter)")
+        }
+    }
+
+    @Test func `a letter that was typed before is not meant`() {
+        for letter in 100..<130 { #expect(looks(letter: letter, modifiers: letter + 101).isEmpty, "\(letter)") }
+        #expect(looks(letter: 100, modifiers: 5000).isEmpty)
+        // Already down when the request came, or when the app was busy.
+        #expect(looks(letter: 0, modifiers: 10, from: 20).isEmpty)
+        #expect(looks(letter: 100, modifiers: 110, every: 300).isEmpty)
+    }
+
+    @Test func `what the system reports itself is not found again`() {
+        var chord = Chord()
+        var found = chord.look(isKeyDown: false, areModifiersDown: true, at: at(0))
+        let isNew = chord.press()
+        found = chord.look(isKeyDown: true, areModifiersDown: true, at: at(30)) || found
+        found = chord.look(isKeyDown: false, areModifiersDown: true, at: at(60)) || found
+        #expect(isNew && !found)
+        // The next one is, and then the system comes too late.
+        let next = chord.look(isKeyDown: true, areModifiersDown: true, at: at(90))
+        let isNewAgain = chord.press()
+        #expect(next && !isNewAgain)
+    }
+}

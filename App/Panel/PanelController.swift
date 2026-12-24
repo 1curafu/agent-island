@@ -177,7 +177,7 @@ final class PanelController: NSObject {
         guard model.form == .open, model.isArmed, let request = model.item?.request else { return }
         switch shortcut {
         // Letting go of ⌃ or ⌥ first is letting go as well.
-        case .allow where request.danger != nil: startHold(request.id) { Hotkeys.areModifiersDown }
+        case .allow where request.danger != nil: startHold(request.id) { [hotkeys] in hotkeys?.isHeld(.allow) ?? false }
         case .allow: _ = answer(request.id, .allow)
         case .deny: _ = answer(request.id, .deny(message: nil))
         default: break
@@ -193,7 +193,8 @@ final class PanelController: NSObject {
             while !Task.isCancelled {
                 let areDown = Hotkeys.areModifiersDown
                 if areDown != model.showsKeys { model.showsKeys = areDown }
-                try? await Task.sleep(for: .milliseconds(50))
+                hotkeys.look()
+                try? await Task.sleep(for: .milliseconds(30))
             }
         }
     }
