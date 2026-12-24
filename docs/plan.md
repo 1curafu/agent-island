@@ -20,7 +20,7 @@ _Written 2026-12-23. Milestone 1 is done; milestone 2 was planned and approved o
 | **2. The panel as designed** | It looks and moves like the mockups | shape morph with the wing edge, the eyes' flight and moods, three display modes, Alcove, hotkeys, hold-to-allow for dangerous commands, diffs, "Don't ask again" (Claude Code), quiet mode, Reduce Motion |
 | **3. Who is doing what** | Overview of all sessions, "done" notifications, a click opens the agent's window | session store, our own menu, overview, notifications, window focus |
 | **4. Set up without a terminal** | "Connect agents" adds and removes hooks safely; settings; Antigravity | hook installer, our own settings window with the live panel, close ≠ quit, launch at login, Antigravity |
-| **5. Release** | A signed app others can install, then the website | Live Activities for PROLED Macs, app icon, Developer ID and notarization, licence and distribution choice |
+| **5. Release** | A signed app others can install, then the website | Live Activities for PROLED Macs, app icon, Developer ID and notarization, licence and distribution choice, and everything around the app (list below) |
 
 Decisions already made for later milestones, so nothing in milestone 1 blocks them:
 
@@ -32,6 +32,16 @@ Decisions already made for later milestones, so nothing in milestone 1 blocks th
 - **Status events (3).** Installed with `"async": true` for Claude Code and Codex, so they never slow the agent down.
 - **Antigravity (4).** The `PreToolUse` matcher lists only tools that change something (`run_command`, `write_file`, `edit_file`, `call_mcp_tool`, `mcp_.*`, `browser_.*`); reading files never involves us. A missing or crashed bridge counts as "allow" there, so the hook command itself needs a shell fallback that prints `force_ask`.
 - **Languages.** Strings go through a String Catalog; English first, Russian in milestone 4.
+
+**A complete product, not only an app (5).** The owner wants the repository to look and work like a finished product:
+
+- **README as the product page:** a short motion video at the top, what the app does in one sentence, how to install it, which agents work, why it never allows anything by itself, what stays on the Mac. The build instructions move to `CONTRIBUTING.md`.
+- **Product video,** 20 to 40 seconds, made with the real panel and its real motion, not a mockup: a request arrives, is answered with a key, a dangerous one is held. An MP4 for the website and a light version for the README. Demo project and commands only, nothing private in the picture.
+- **Semantic versioning:** 0.1.0 today, 0.2.0 when milestone 2 is merged, one minor version per milestone, 1.0.0 for the release. `CHANGELOG.md`, a git tag and a GitHub release for each, with the signed and notarized app attached from 1.0.0 on.
+- **Checks on every pull request** (GitHub Actions): the tests and a build of the app.
+- **Dependabot** for GitHub Actions, and for Swift packages if there ever are any. The app has no third-party dependencies, so there is nothing else for it to watch.
+- **The usual files:** `LICENSE` (once chosen), `CONTRIBUTING.md`, templates for issues and pull requests, and `SECURITY.md`: this app answers for people, so there must be a private way to report a hole.
+- **Updates and installation:** how the app updates itself, and Homebrew. To decide together with distribution.
 
 ## Global constraints
 
