@@ -139,6 +139,23 @@ struct PermissionRequestTests {
         #expect(request.note == "Edit files")
     }
 
+    /// Codex sends a reason with some requests and an empty field with the others.
+    @Test func `the reason Codex gives is the note, a missing one is nothing`() throws {
+        let patch = JSONValue.string("*** Begin Patch")
+        let reasoned = try #require(request("apply_patch", .object(["command": patch, "description": "Fix the typo"]), agent: .codex))
+        #expect(reasoned.note == "Fix the typo")
+        #expect(reasoned.body == "*** Begin Patch")
+
+        let bare = try #require(request("apply_patch", .object(["command": patch, "description": .null]), agent: .codex))
+        #expect(bare.note == "Edit files")
+        #expect(bare.body == "*** Begin Patch")
+        #expect(request("mcp__a__b", .object(["description": .null]), agent: .codex)?.body == nil)
+
+        // For a connected tool it may be one of its own arguments.
+        #expect(try #require(request("mcp__a__b", .object(["description": "x"]), agent: .codex)?.body).contains("description"))
+        #expect(try #require(request("mcp__a__b", .object(["description": .null]), agent: .claude)?.body).contains("description"))
+    }
+
     @Test func `a page shows its address`() throws {
         let request = try #require(request("WebFetch", .object(["url": "https://example.com/a", "prompt": "Summarize"])))
         #expect(request.headline == "https://example.com/a")
@@ -281,6 +298,19 @@ struct PermissionRequestTests {
         #expect(long.note.count == 120)
         #expect(long.note.hasSuffix("…"))
         #expect(request("Bash", .object(["command": "ls", "description": " \n"]))?.note == "Run a command")
+    }
+
+    @Test func `a description of any length takes no time`() throws {
+        let description = JSONValue.string(String(repeating: "word ", count: 600_000))
+        let start = ContinuousClock.now
+        let request = try #require(request("Bash", .object(["command": "ls", "description": description])))
+        #expect(start.duration(to: .now) < .milliseconds(500))
+        #expect(request.note.count == 120)
+        #expect(request.note.hasSuffix("…"))
+        // Cut off in a gap, it still says that there was more.
+        let gap = try #require(self.request("Bash", .object(["command": "ls", "description": .string("one" + String(repeating: " ", count: 5000) + "two")])))
+        #expect(gap.note.hasPrefix("one"))
+        #expect(gap.note.hasSuffix("…"))
     }
 
     @Test func `text nobody can review on a panel goes to the agent's window`() {

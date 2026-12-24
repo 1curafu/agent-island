@@ -71,4 +71,40 @@ struct HookEventTests {
         #expect(event.payload["tool_input"]?["command"] == "ls")
         #expect(event.sessionID == "s")
     }
+
+    // MARK: What gets lost between JSON and Swift
+
+    private func request(_ input: String) -> Data {
+        Data(#"{"hook_event_name":"PermissionRequest","tool_name":"mcp__a__b","tool_input":\#(input)}"#.utf8)
+    }
+
+    /// Swift takes the first of two equal keys, and "é" for equal to "e" with an accent. The panel would
+    /// show one argument and the tool might use the other.
+    @Test(arguments: [
+        #"{"a":1,"a":2}"#, "{\"\u{E9}\":1,\"e\u{301}\":2}", #"{"\u00e9":1,"e\u0301":2}"#, #"{"x":[{"a":1,"a":2}]}"#,
+    ])
+    func `a request with an argument that would vanish is refused`(input: String) {
+        #expect(throws: HookEventError.notFaithful) { try HookEvent(agent: .claude, json: request(input)) }
+    }
+
+    /// Numbers keep 38 digits; more would be rounded without a word.
+    @Test(arguments: ["1234567890123456789012345678901234567890", "1.00000000000000000000000000000000000000001", "[0.5,-1234567890123456789012345678901234567890e2]"])
+    func `a request with a number that would be rounded is refused`(number: String) {
+        #expect(throws: HookEventError.notFaithful) { try HookEvent(agent: .claude, json: request(#"{"n":\#(number)}"#)) }
+    }
+
+    @Test func `everything else comes through as it is`() throws {
+        let digits = "12345678901234567890123456789012345678"
+        let input = #"{"n":\#(digits),"small":[1.5e10,-2,0],"text":"a:b \\\":\\\" 1234567890123456789012345678901234567890 {\\","o":{"é":1,"e":{}}}"#
+        let event = try HookEvent(agent: .claude, json: request(input))
+        #expect(event.payload["tool_input"]?["n"] == .number(try #require(Decimal(string: digits))))
+        #expect(event.payload["tool_input"]?["text"]?.string == #"a:b \":\" 1234567890123456789012345678901234567890 {\"#)
+        #expect(event.payload["tool_input"]?["o"]?["é"] == .number(1))
+    }
+
+    /// Nobody approves these; a long number in a result must not cost us the news that the tool has run.
+    @Test func `other events are not as strict`() throws {
+        let json = #"{"hook_event_name":"PostToolUse","tool_response":{"n":1234567890123456789012345678901234567890,"a":1,"a":2}}"#
+        #expect(try HookEvent(agent: .claude, json: Data(json.utf8)).name == "PostToolUse")
+    }
 }

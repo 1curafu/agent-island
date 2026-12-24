@@ -24,7 +24,8 @@ public struct PermissionRequest: Sendable, Equatable, Identifiable {
         let call = ToolCall(message)
         guard let tool = call.name, !tool.isEmpty, !["AskUserQuestion", "ExitPlanMode"].contains(tool) else { return nil }
         let cwd = message.payload["cwd"]?.string
-        let (headline, body, note) = Self.describe(tool, call.input, by: message.agent, cwd: cwd)
+        let input = message.agent == .codex ? call.input?.withoutEmptyReason : call.input
+        let (headline, body, note) = Self.describe(tool, input, by: message.agent, cwd: cwd)
         guard headline.utf8.count + (body?.utf8.count ?? 0) <= Self.maxBytes else { return nil }
         self.headline = headline.visible
         self.body = body?.visible
@@ -83,7 +84,8 @@ public struct PermissionRequest: Sendable, Equatable, Identifiable {
             if let edit = describeEdit(input, path: "Path", new: "Replacement", cwd: cwd) { return edit }
         case (.codex, "apply_patch"):
             guard let patch = input?["command"]?.string else { break }
-            return ("Patch", lines(patch, arguments(input, except: ["command"])), "Edit files")
+            let rest = arguments(input, except: ["command", "description"])
+            return ("Patch", lines(patch, rest), input?["description"]?.string?.note ?? "Edit files")
         case (.claude, "WebFetch"):
             guard let address = input?["url"]?.string else { break }
             return (address.visibleLine, arguments(input, except: ["url", "prompt"]), "Open a page")
@@ -188,6 +190,15 @@ private struct ToolCall: Equatable {
     }
 }
 
+private extension JSONValue {
+    /// Codex adds the field to every request, `null` when it has no reason to give.
+    var withoutEmptyReason: JSONValue {
+        guard case .object(var fields) = self, fields["description"] == .null else { return self }
+        fields["description"] = nil
+        return .object(fields)
+    }
+}
+
 private extension String {
     var orEmptyMark: String { allSatisfy(\.isWhitespace) ? "(empty command)" : self }
 
@@ -201,8 +212,11 @@ private extension String {
 
     /// One short line, or `nil` when there is nothing to say.
     var note: String? {
-        let words = visible.split { $0.isWhitespace }.joined(separator: " ")
+        // Only the start is read; agents can send megabytes.
+        let start = String(unicodeScalars.prefix(1000))
+        let words = start.visible.split { $0.isWhitespace }.joined(separator: " ")
         guard !words.isEmpty else { return nil }
-        return words.count > 120 ? words.prefix(119) + "…" : words
+        let isCut = start.utf8.count < utf8.count
+        return words.count > 120 || isCut ? words.prefix(119) + "…" : words
     }
 }
