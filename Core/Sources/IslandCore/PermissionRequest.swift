@@ -33,7 +33,7 @@ public struct PermissionRequest: Sendable, Equatable, Identifiable {
 
     /// Headline and body together.
     public var lineCount: Int {
-        [headline, body].compactMap { $0 }.reduce(0) { $0 + $1.split(separator: "\n", omittingEmptySubsequences: false).count }
+        [headline, body].compactMap { $0 }.reduce(0) { $0 + $1.unicodeScalars.count { $0 == "\n" } + 1 }
     }
 
     /// Fields are looked up by agent and tool, never by guessing: what is shown has to be what runs.
@@ -161,7 +161,9 @@ extension String {
     /// `nil` for an empty text.
     fileprivate func prefixingLines(_ mark: String) -> String? {
         guard !isEmpty else { return nil }
-        return split(separator: "\n", omittingEmptySubsequences: false).map { mark + $0 }.joined(separator: "\n")
+        // By scalar: Swift counts "\r\n" as one character that is not equal to "\n".
+        return unicodeScalars.split(separator: "\n", omittingEmptySubsequences: false)
+            .map { mark + String($0) }.joined(separator: "\n")
     }
 
     /// One short line, or `nil` when there is nothing to say.

@@ -81,6 +81,18 @@ struct PermissionRequestTests {
         #expect(request.lineCount == 3)
     }
 
+    @Test func `every line of a change carries its mark, whatever the line ending`() throws {
+        let text = JSONValue.string("one\r\ntwo\r\n\r\nthree\n\u{301}four")
+        let edit = try #require(request("Edit", .object(["file_path": "/a", "old_string": text, "new_string": text])))
+        let write = try #require(request("Write", .object(["file_path": "/a", "content": text])))
+        #expect(write.body == "+ one⟨U+000D⟩\n+ two⟨U+000D⟩\n+ ⟨U+000D⟩\n+ three\n+ \u{301}four")
+        #expect(write.lineCount == 6)
+        for body in [edit.body, write.body] {
+            let lines = try #require(body).unicodeScalars.split(separator: "\n", omittingEmptySubsequences: false)
+            #expect(lines.allSatisfy { $0.starts(with: "+ ".unicodeScalars) || $0.starts(with: "- ".unicodeScalars) })
+        }
+    }
+
     @Test func `a file that ends up empty says so`() {
         #expect(request("Write", .object(["file_path": "/a", "content": ""]))?.body == "(empty)")
     }
