@@ -12,7 +12,16 @@ final class PanelModel {
         var id: UUID { request.id }
     }
 
+    /// What you have just answered, and how. Never set for a request that ended in another way.
+    struct Outcome {
+        let request: UUID
+        let isAllowed: Bool
+    }
+
+    var form = PanelForm.hidden
     var item: Item?
+    var outcome: Outcome?
+    var gaze = Eyes.Gaze.ahead
     /// The request that is fading out while the panel closes.
     var leaving: UUID?
     /// Others in the queue.
@@ -25,11 +34,10 @@ final class PanelModel {
     var isArmed = false
     var geometry: PanelGeometry
     @ObservationIgnored let animator: PanelAnimator
-    @ObservationIgnored let answer: (UUID, HookDecision) -> Bool
+    @ObservationIgnored var answer: (UUID, HookDecision) -> Bool = { _, _ in false }
 
-    init(geometry: PanelGeometry, answer: @escaping (UUID, HookDecision) -> Bool) {
+    init(geometry: PanelGeometry) {
         self.geometry = geometry
-        self.answer = answer
         animator = PanelAnimator(at: geometry.hidden)
     }
 }
@@ -41,22 +49,23 @@ final class PanelController: NSObject {
     private let window: NotchPanel
     private let shadow = PanelShadow()
     private var topSpace: TopSpace?
+    private let gaze: PanelGaze
     private var arming: Task<Void, Never>?
-    private var isShown = false
+    private var reaction: Task<Void, Never>?
+    /// The fade that takes the panel away. A new request makes it meaningless.
+    private var leaving: UUID?
 
     init(queue: RequestQueue) {
         self.queue = queue
-        model = PanelModel(geometry: PanelGeometry(screen: Self.screen)) { id, decision in
-            // The notification about the lock may still be on its way.
-            guard decision == .deferToAgent || !ScreenLock.isLocked else { return false }
-            return queue.answer(id, decision)
-        }
+        model = PanelModel(geometry: PanelGeometry(screen: Self.screen))
         window = NotchPanel(content: PanelView(model: model))
+        gaze = PanelGaze(model: model, view: window.contentView)
         super.init()
+        model.answer = { [weak self] in self?.answer($0, $1) ?? false }
         shadow.level = window.level
         shadow.collectionBehavior = window.collectionBehavior
         model.animator.onFrame = { [shadow] in shadow.follow($0) }
-        model.animator.onRest = { [weak self] in self?.leaveIfClosed() }
+        model.animator.onRest = { [weak self] in self?.leaveIfHidden() }
         NotificationCenter.default.addObserver(
             self, selector: #selector(place), name: NSApplication.didChangeScreenParametersNotification, object: nil
         )
@@ -73,10 +82,15 @@ final class PanelController: NSObject {
         defer { startLookingTime(of: request.id) }
         model.othersWaiting = count - 1
         model.leaving = nil
-        if model.item?.id != request.id { model.item = .init(request: request, app: AgentApp(request.origin)) }
-        guard !isShown else { return }
+        if model.item?.id != request.id {
+            model.item = .init(request: request, app: AgentApp(request.origin))
+            Self.reducesMotion ? gaze.stop() : gaze.start()
+            tap()
+            announce(request)
+        }
+        guard model.form != .open else { return }
 
-        // Before it counts as shown: placing the window lays out the request, and an open panel would not grow.
+        // Before it counts as open: placing the window lays out the request, and an open panel would not grow.
         if !window.isVisible {
             place()
             riseAboveAlcove()
@@ -84,8 +98,10 @@ final class PanelController: NSObject {
             shadow.alphaValue = Self.reducesMotion ? 0 : 1
             window.orderFrontRegardless()
         }
-        isShown = true
-        withAnimation(fade(in: true)) { model.isVisible = true }
+        leaving = nil
+        forgetAnswer()
+        model.form = .open
+        withAnimation(fadeIn) { model.isVisible = true }
         shadow.fade(to: 1, over: Self.crossFade)
         fit()
     }
@@ -93,9 +109,58 @@ final class PanelController: NSObject {
     /// Opens around the request, or follows it to another height.
     private func fit() {
         // Right after a request has come, it has not been laid out yet.
-        guard isShown, model.contentHeight > 0 else { return }
-        let target = model.geometry.open(height: model.contentHeight)
+        guard model.form == .open, model.contentHeight > 0 else { return }
         if Self.reducesMotion { model.animator.jump(to: target) } else { model.animator.move(to: target, on: Self.screen) }
+    }
+
+    // MARK: The answer
+
+    private func answer(_ id: UUID, _ decision: HookDecision) -> Bool {
+        // The notification about the lock may still be on its way.
+        guard decision == .deferToAgent || !ScreenLock.isLocked else { return false }
+        guard queue.answer(id, decision) else { return false }
+        tap()
+        switch decision {
+        case .allow: react(to: id, isAllowed: true)
+        case .deny: react(to: id, isAllowed: false)
+        case .deferToAgent: break
+        }
+        return true
+    }
+
+    /// For a moment with the next request, longer when the panel has nothing else to show.
+    private func react(to id: UUID, isAllowed: Bool) {
+        forgetAnswer()
+        model.outcome = .init(request: id, isAllowed: isAllowed)
+        reaction = Task {
+            do {
+                try await Task.sleep(for: .milliseconds(700))
+                guard model.form == .strip else { return model.outcome = nil }
+                try await Task.sleep(for: .milliseconds(800))
+            } catch { return }
+            hide()
+        }
+    }
+
+    private func forgetAnswer() {
+        reaction?.cancel()
+        model.outcome = nil
+    }
+
+    private func tap() {
+        NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+    }
+
+    /// The panel never takes the keyboard, so VoiceOver would not notice it.
+    private func announce(_ request: PermissionRequest) {
+        var parts = [request.agent.name, String(request.headline.prefix(300)), request.note]
+        // Never sounds like the whole command when it is not.
+        let length = request.headline.count
+        if length > 300 { parts[1] += "…"; parts.insert(String(localized: "\(length) characters"), at: 2) }
+        NSAccessibility.post(element: window, notification: .announcementRequested, userInfo: [
+            .announcement: parts.filter { !$0.isEmpty }.joined(separator: ". "),
+            .priority: NSAccessibilityPriorityLevel.high.rawValue,
+        ])
     }
 
     /// Laying out a long text can take a while. The half second in which the buttons ignore clicks starts
@@ -108,47 +173,77 @@ final class PanelController: NSObject {
         }
     }
 
+    // MARK: Leaving
+
+    /// Shows the answer for a moment, if the request that was open has got one here.
     private func close() {
-        guard isShown else { return }
-        isShown = false
+        guard model.form == .open else { return }
+        guard let outcome = model.outcome, outcome.request == model.item?.id else { return hide() }
+        gaze.stop()
         model.leaving = model.item?.id
-        withAnimation(fade(in: false)) {
-            model.isVisible = model.geometry.notch != nil && !Self.reducesMotion
-        } completion: { [self] in
-            if Self.reducesMotion { leaveIfClosed() }
-        }
-        if Self.reducesMotion {
-            shadow.fade(to: 0, over: Self.crossFade)
-        } else {
-            model.animator.move(to: model.geometry.hidden, on: Self.screen)
-            // It had not begun to open, so there is no movement to wait for.
-            if model.animator.motion.isSettled { takeAway() }
+        model.form = .strip
+        guard Self.reducesMotion else { return model.animator.move(to: target, on: Self.screen) }
+        shadow.fade(to: 0, over: Self.crossFade)
+        withAnimation(fadeIn) { model.isVisible = false } completion: { [self] in
+            guard model.form == .strip else { return }
+            model.animator.jump(to: target)
+            withAnimation(fadeIn) { model.isVisible = true }
         }
     }
 
-    private func leaveIfClosed() {
-        if !isShown { takeAway() }
+    private func hide() {
+        guard model.form != .hidden else { return }
+        let wasOpen = model.form == .open
+        gaze.stop()
+        forgetAnswer()
+        model.leaving = model.item?.id
+        model.form = .hidden
+
+        if Self.reducesMotion {
+            shadow.fade(to: 0, over: Self.crossFade)
+        } else {
+            model.animator.move(to: target, on: Self.screen)
+        }
+        // After the movement has begun: with nothing to fade this is over at once, and the panel would be taken
+        // away where it stands.
+        let id = UUID()
+        leaving = id
+        withAnimation(Self.reducesMotion ? fadeIn : .easeOut(duration: 0.18).delay(wasOpen ? 0.14 : 0)) {
+            // The notch is as black as the panel.
+            model.isVisible = model.geometry.notch != nil && !Self.reducesMotion
+        } completion: { [weak self] in
+            guard let self, leaving == id else { return }
+            leaving = nil
+            leaveIfHidden()
+        }
+    }
+
+    /// Once it has both faded and come to rest.
+    private func leaveIfHidden() {
+        if model.form == .hidden, leaving == nil, Self.reducesMotion || model.animator.motion.isSettled { takeAway() }
     }
 
     /// At once: a locked screen must not show what an agent wants to do.
     private func takeAway() {
-        isShown = false
+        gaze.stop()
+        forgetAnswer()
+        leaving = nil
+        model.form = .hidden
         window.orderOut(nil)
         model.isVisible = false
         model.item = nil
         model.leaving = nil
         model.contentHeight = 0
-        model.animator.jump(to: model.geometry.hidden)
+        model.animator.jump(to: target)
     }
 
     /// Instead of any movement, for people who want less of it.
     private static let crossFade = 0.16
     private static var reducesMotion: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
 
-    private func fade(in isComing: Bool) -> Animation? {
+    private var fadeIn: Animation? {
         if Self.reducesMotion { return .easeOut(duration: Self.crossFade) }
-        guard model.geometry.notch == nil else { return nil }
-        return isComing ? .easeOut(duration: 0.12) : .easeOut(duration: 0.18).delay(0.14)
+        return model.geometry.notch == nil ? .easeOut(duration: 0.12) : nil
     }
 
     private func arm(at instant: ContinuousClock.Instant?) {
@@ -170,6 +265,15 @@ final class PanelController: NSObject {
         NSScreen.screens.first { $0.safeAreaInsets.top > 0 } ?? NSScreen.main ?? NSScreen.screens[0]
     }
 
+    private var target: PanelMotion.Target {
+        switch model.form {
+        case .hidden: model.geometry.hidden
+        case .strip: model.geometry.strip
+        // Until the request has been laid out there is nothing to open around.
+        case .open: model.contentHeight > 0 ? model.geometry.open(height: model.contentHeight) : model.geometry.hidden
+        }
+    }
+
     @objc private func place() {
         guard !NSScreen.screens.isEmpty else { return }
         let geometry = PanelGeometry(screen: Self.screen)
@@ -179,9 +283,9 @@ final class PanelController: NSObject {
         let frame = CGRect(x: geometry.anchor.x - size.width / 2, y: geometry.anchor.y - size.height, width: size.width, height: size.height)
         window.setFrame(frame, display: true)
         shadow.place(under: frame, isAtEdge: geometry.notch != nil)
-        model.animator.jump(to: isShown && model.contentHeight > 0 ? geometry.open(height: model.contentHeight) : geometry.hidden)
-        // The displays have changed while it was closing.
-        if !isShown, window.isVisible { takeAway() }
+        model.animator.jump(to: target)
+        // The displays have changed while it was leaving.
+        if model.form == .hidden, window.isVisible { takeAway() }
     }
 
     private func riseAboveAlcove() {

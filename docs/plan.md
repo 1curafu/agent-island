@@ -497,24 +497,24 @@ Springs (response / damping): opening 0.4 / 0.84, closing 0.32 / 1, eyes across 
 - [x] **Step 2:** run → fails. **Step 3: Implement** the motion; run → passes.
 - [x] **Step 4:** `PanelAnimator` on `NSScreen.displayLink`, stopped when settled. Only the shape, its clip and the eyes read the motion; the request is laid out once, not on every frame.
 - [x] **Step 5: Reduce Motion:** the motion jumps to its target, content cross-fades in 0.16 s, no wing. **Reduce Transparency:** no blur.
-- [ ] **Step 6: By hand,** at the notch and as a pill: open, close, close while opening, three requests in a row with different heights, a 95 KB command; Instruments shows no dropped frame at 120 Hz; a click beside a rounded corner reaches the window below. Tune the timings with the owner, at a fifth of the speed too, and write them into `design.md`.
+- [x] **Step 6: By hand,** at the notch and as a pill: open, close, close while opening, three requests in a row with different heights, a 95 KB command; Instruments shows no dropped frame at 120 Hz; a click beside a rounded corner reaches the window below. Tune the timings with the owner, at a fifth of the speed too, and write them into `design.md`. Seen and approved by the owner; Instruments is left for Task 11.
 - [x] **Step 7: Commit** `Move the panel as one shape with a wing`.
 
 ### Task 3: The eyes
 
 **You will see:** the eyes light up in the notch, fly down to the command, glance at it and look at you; after the answer they nod or shake, with a check or a cross beside the camera.
 
-**Files:** modify `App/Eyes.swift`, `PanelView.swift`, `PanelController.swift`, `App/MenuBarItem.swift`.
+**Files:** create `App/Panel/PanelGaze.swift`; modify `App/Eyes.swift`, `PanelView.swift`, `PanelController.swift`, `PanelGeometry.swift`, `App/MenuBarItem.swift`.
 
-**Consumes:** `eyes`, `eyeStretch` and `PanelForm` from Task 2. **Produces:** `Eyes(look:gesture:gaze:height:)` with `enum Gesture { case nod, shake }`; `PanelModel.outcome: Outcome?` (`.allowed`, `.denied`).
+**Consumes:** `eyes` and `eyeStretch` from Task 2. **Produces:** `Eyes(look:gaze:gesture:height:)`, where a gesture has a kind (`.nod`, `.shake`) and an id, so that the same one can be played twice; `PanelForm` (`.hidden`, `.strip`, `.open`); `PanelModel.outcome: Outcome?` (`request`, `isAllowed`).
 
-- [ ] **Step 1: Flight:** one pair of eyes for strip and panel, placed by the motion, stretched along the way by at most 14 %. Glance: 4/24 of their height towards the command at 260 ms, back at 900.
-- [ ] **Step 2: Life:** a blink every 3 to 7 s, each pair on its own clock; on the open panel they follow the pointer by up to 3.2 across and 3.4 down (of 24), full at 70 pt. Mouse monitors run only while the panel is open.
-- [ ] **Step 3: The answer:** `outcome` is set only when the queue has taken the answer. Allowed: squint and nod (5 pt down, 0.46 s). Denied: white and shake (6 pt). The last request closes into the strip with a check or a cross for 1.5 s; with another one waiting the panel stays open and the eyes react for 0.7 s. A request that ends elsewhere closes without a mark.
-- [ ] **Step 4: Menu bar icon:** the outline fills up from below in 0.2 s when somebody waits, and empties again.
-- [ ] **Step 5:** a light haptic tap when a request appears and when it is answered. VoiceOver announces agent, command and explanation, because the panel never takes the keyboard.
-- [ ] **Step 6:** under Reduce Motion no flight, blink, nod or shake: only the state changes.
-- [ ] **Step 7: By hand:** allow, deny, "answer there", Esc in the agent, a new request while the check is still shown; two requests in a row. **Step 8: Commit** `Bring the eyes to life`.
+- [x] **Step 1: Flight:** one pair of eyes for strip and panel, placed by the motion, stretched along the way by at most 14 %. Glance: 4/24 of their height towards the command at 260 ms, back at 900.
+- [x] **Step 2: Life:** a blink every 3 to 7 s, each pair on its own clock; on the open panel they follow the pointer by up to 3.2 across and 3.4 down (of 24), full at 70 pt. Mouse monitors run only while the panel is open.
+- [x] **Step 3: The answer:** `outcome` is set only when the queue has taken the answer. Allowed: squint and nod (5 pt down, 0.46 s). Denied: white and shake (6 pt). The last request closes into the strip with a check or a cross for 1.5 s; with another one waiting the panel stays open and the eyes react for 0.7 s. A request that ends elsewhere closes without a mark.
+- [x] **Step 4: Menu bar icon:** the outline fills up from below in 0.2 s when somebody waits, and empties again.
+- [x] **Step 5:** a light haptic tap when a request appears and when it is answered. VoiceOver announces agent, command and explanation, because the panel never takes the keyboard.
+- [x] **Step 6:** under Reduce Motion no flight, blink, nod or shake: only the state changes.
+- [x] **Step 7: By hand:** allow, deny, "answer there", Esc in the agent, a new request while the check is still shown; two requests in a row. Done on the stand with synthetic presses; the haptic tap, VoiceOver and the icon are for a person, at the latest in Task 11. **Step 8: Commit** `Bring the eyes to life`.
 
 ### Task 4: Dangerous requests
 

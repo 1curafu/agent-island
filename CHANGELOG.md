@@ -7,6 +7,8 @@ What people using the app will notice. The format follows [Keep a Changelog](htt
 ### Changed
 
 - The panel moves as one shape: it grows out of the notch, its lower edge opens like a bat's wing while it moves, and the eyes fly along. Without a notch it grows from a small pill below the menu bar. With Reduce Motion it only fades.
+- The eyes are alive: they glance at the command, follow the pointer and blink. After an answer they nod or shake, and a check or a cross stands beside the camera for a moment.
+- The menu bar icon fills up when somebody waits. VoiceOver announces requests, and the trackpad taps when one appears and when it is answered.
 - The open panel has a soft shadow. Clicks in the shadow go to the window behind it.
 
 ### Fixed

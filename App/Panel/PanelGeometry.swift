@@ -1,6 +1,15 @@
 import AppKit
 import IslandCore
 
+/// What the panel is at the moment.
+enum PanelForm {
+    /// Behind the camera, or not there at all.
+    case hidden
+    /// As high as the menu bar, with the answer you have just given.
+    case strip
+    case open
+}
+
 /// Where the panel is and how large its fixed parts are, read from the screen it is on.
 struct PanelGeometry: Equatable {
     /// `nil` on a screen without a camera.
@@ -45,6 +54,16 @@ struct PanelGeometry: Equatable {
         let eyes = EyesPlace(x: 17, y: (notch.height - height) / 2, height: height)
         return .init(size: notch, eyes: eyes, stripHeight: notch.height, notchWidth: notch.width, isOpen: false)
     }
+
+    /// The eyes on one side of the camera, a mark on the other.
+    var strip: PanelMotion.Target {
+        var target = hidden
+        if let notch { target.size.width = notch.width + 92 }
+        return target
+    }
+
+    /// From the right edge of the strip to the middle of its mark.
+    var markInset: CGFloat { notch == nil ? 26 : 24 }
 
     /// Around a content of this height.
     func open(height: CGFloat) -> PanelMotion.Target {
