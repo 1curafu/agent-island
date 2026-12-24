@@ -97,4 +97,6 @@ Claude Code 2.1.357 and Codex CLI 0.172, driven in a terminal against the real s
 - **A real mouse:** Allow, Deny and the window icon each answer the right request. A click next to the panel reaches the window behind it, and the app in front stays in front.
 - **Displays,** with a virtual second display, not a physical one: with a notch the panel stays there when a display is plugged in or unplugged while a request is open. Without a notch (simulated) it appears on the display of the app in front, at 1920 × 1080 @2x, 2560 × 1440 @1x and 1280 × 720 @1x, and moves over when that display is unplugged.
 - **Release builds:** a library that says "allow", injected with `DYLD_INSERT_LIBRARIES`, takes over a debug build of the bridge started directly, but not a release build, whether signed ad hoc or with a certificate. Xcode gave release builds the `get-task-allow` entitlement, which lets a debugger attach; it is now left out.
-- Not checked yet: Alcove expanded, the real lock screen, a physical external display.
+- **Alcove expanded** (by eye): the panel stays on top of it.
+- **The real lock screen:** macOS reports the lock about 0.2 s after it has happened. The panel is gone within 5 ms of that report; in the time before, Allow and Deny already refuse, because they ask the system. After 15 s locked the request came back and could be answered.
+- Not checked yet: a physical external display.

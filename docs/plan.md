@@ -303,7 +303,7 @@ Values (the reasons are in `docs/design.md`):
 - [x] **Step 1a: Lock screen:** on `com.apple.screenIsLocked` the panel leaves the screen and the queue is paused; on `com.apple.screenIsUnlocked` the request comes back.
 - [x] **Step 2:** `PanelController`: the screen with a notch if there is one, otherwise the main screen just below the menu bar; appears with `.spring(duration: 0.4, bounce: 0.16)`, goes with `.spring(duration: 0.32, bounce: 0)`, growing from the notch as one shape; a cross-fade under Reduce Motion. The full motion design is milestone 2.
 - [x] **Step 3:** buttons call `queue.answer`; they look dimmed until the 500 ms have passed.
-- [ ] **Step 4: Verify by hand** (open: a physical second display, Alcove expanded, the real lock screen), sending sample events through the built bridge: one request, three at once, a 200-line command, a cancelled request; at the default and at the largest and smallest display scale, with nothing under the camera; over a full-screen app, on a second display, with Alcove collapsed and expanded; the text field you type in keeps focus throughout; nothing shows on the lock screen.
+- [ ] **Step 4: Verify by hand** (open: a physical second display), sending sample events through the built bridge: one request, three at once, a 200-line command, a cancelled request; at the default and at the largest and smallest display scale, with nothing under the camera; over a full-screen app, on a second display, with Alcove collapsed and expanded; the text field you type in keeps focus throughout; nothing shows on the lock screen.
 - [x] **Step 5: Commit** `Add the request panel`.
 
 ### Task 8: Real agents
