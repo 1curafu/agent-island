@@ -325,3 +325,5 @@ Values (the reasons are in `docs/design.md`):
 - A gap of more than 80 blanks or 5 line breaks shows as `⟨1500 blank characters⟩`, so that it cannot push the rest out of sight.
 - "N lines" counts only the text that scrolls, and gives way to "N characters" when a line is longer than 120.
 - "Answer in the agent's window" waits for the half second too: hit by accident, it would bring another app to the front.
+- A lock notification is believed at once and checked with the system after 10 seconds, because any program can post it.
+- The step from the server to the queue is in `RequestQueue.handle(_:)`, where `EndToEndTests` cover it together with the real bridge.

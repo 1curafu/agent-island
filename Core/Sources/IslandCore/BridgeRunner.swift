@@ -110,15 +110,21 @@ extension Origin {
         var process = getppid()
         while process > 1, parents.count < 8 {
             parents.append(process)
-            var info = proc_bsdinfo()
-            let size = Int32(MemoryLayout<proc_bsdinfo>.size)
-            guard proc_pidinfo(process, PROC_PIDTBSDINFO, 0, &info, size) == size else { break }
-            process = Int32(bitPattern: info.pbi_ppid)
+            guard let next = parent(of: process) else { break }
+            process = next
         }
         return Origin(
             termProgram: environment["TERM_PROGRAM"], bundleIdentifier: environment["__CFBundleIdentifier"],
             parentPIDs: parents
         )
+    }
+
+    static func parent(of process: Int32) -> Int32? {
+        // The short form is the one the system also gives out about processes of other users.
+        var info = proc_bsdshortinfo()
+        let size = Int32(MemoryLayout<proc_bsdshortinfo>.size)
+        guard proc_pidinfo(process, PROC_PIDT_SHORTBSDINFO, 0, &info, size) == size else { return nil }
+        return Int32(bitPattern: info.pbsi_ppid)
     }
 }
 

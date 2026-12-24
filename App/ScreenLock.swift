@@ -3,11 +3,14 @@ import AppKit
 /// Tells whether the screen is locked. While it is, nobody can see what they would be allowing.
 final class ScreenLock: NSObject {
     private let onChange: (Bool) -> Void
-    private var unlocking: Task<Void, Never>?
+    private let grace: Duration
+    private var checking: Task<Void, Never>?
 
     /// `onChange` is called right away with the current state.
-    init(onChange: @escaping (Bool) -> Void) {
+    /// - Parameter grace: how long the system may take to say itself that the screen is locked.
+    init(grace: Duration = .seconds(10), onChange: @escaping (Bool) -> Void) {
         self.onChange = onChange
+        self.grace = grace
         super.init()
         let center = DistributedNotificationCenter.default()
         // Never active, this app would otherwise get these only when it is too late.
@@ -22,20 +25,31 @@ final class ScreenLock: NSObject {
         onChange(Self.isLocked)
     }
 
+    // Any program can post these notifications, so the system is asked as well.
+
+    /// Believed at once. A false report must not keep requests away until the next real unlock, though.
     @objc private func locked() {
-        unlocking?.cancel()
         onChange(true)
+        check { [grace] in
+            try? await Task.sleep(for: grace)
+            return !Self.isLocked
+        }
     }
 
-    /// Any program can post this notification, so the system is asked as well.
     @objc private func unlocked() {
-        unlocking?.cancel()
-        unlocking = Task {
+        check {
             while !Task.isCancelled, Self.isLocked {
                 try? await Task.sleep(for: .milliseconds(100))
             }
-            // Locked again in the meantime.
-            guard !Task.isCancelled else { return }
+            return true
+        }
+    }
+
+    private func check(_ isUnlocked: @escaping () async -> Bool) {
+        checking?.cancel()
+        checking = Task {
+            // Cancelled: locked or unlocked again in the meantime.
+            guard await isUnlocked(), !Task.isCancelled else { return }
             onChange(false)
         }
     }
