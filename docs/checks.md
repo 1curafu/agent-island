@@ -91,8 +91,8 @@ Claude Code 2.1.357 and Codex CLI 0.172, driven in a terminal against the real s
 - Quitting the app with a request open, and Esc in the agent, were checked in the CLIs only. The desktop apps use the same hook.
 - Two agents at once share one queue; each answer reached the right one.
 - Claude Code fires `PermissionRequest` for `AskUserQuestion` and `ExitPlanMode` too. Handing it back shows its own question or plan dialog, as wanted.
-- **Hooks Claude Code needs besides `PermissionRequest`:** `PostToolUse`, `PostToolUseFailure`, `PostToolBatch`, `Stop`, `SubagentStop`. Without them a request answered in the terminal stays on the panel.
-- Known gap: a long command allowed in the terminal keeps its request on the panel until it finishes.
+- **Hooks Claude Code needs besides `PermissionRequest`:** `PostToolUse`, `PostToolUseFailure`, `PostToolBatch`, `Stop`, `SubagentStop`, and since milestone 2 `Interrupt` and `UserPromptSubmit`. Without them a request answered in the terminal stays on the panel.
+- Known gap, closed in milestone 2: a long command allowed in the terminal kept its request on the panel until it finished.
 - The panel on a real notch: above Alcove's windows, over a full-screen window, never takes the keyboard, clicks beside it reach the windows below. A 95 KB command opens in 0.18 s.
 - **Codex in the ChatGPT app:** allow, deny and handing back work. Requests reach the panel in the "Approve for me" mode too. There, a request handed back goes to Codex's own automatic review, which may allow it without asking anybody.
 - **A real mouse:** Allow, Deny and the window icon each answer the right request. A click next to the panel reaches the window behind it, and the app in front stays in front.
@@ -116,3 +116,7 @@ Small probes on macOS 27.3 with Claude Code 2.1.358, a laptop with a notch and a
 - **Full screen:** the type of a display's current space tells it (private API). Neither the public window list nor the behaviour of our own window does: below the notch a full-screen window has the same frame as a large one.
 - **What keeps the display awake** is public (`IOPMCopyAssertionsByProcess`), with the process that asks for it. `caffeinate` does it too, so only the full-screen app's own request may count.
 - **Do Not Disturb:** the system's file is closed without Full Disk Access. `INFocusStatusCenter` needs the user's permission and, as far as developers report, the entitlement for communication notifications; Focus filters are reported broken on macOS. To try again with a Developer ID.
+
+## Milestone 2 (from 2026-12-24)
+
+- **Allowed in the terminal,** with the app, the real bridge and a transcript written by hand: the bridge is let go 2 ms after the `call-started` line and the panel is gone after its closing animation. Of two equal requests only the one that started leaves. A request without a transcript leaves when its tool has run, as before. The transcript is closed again when nothing waits. Still to do by hand with Claude Code and Claude Desktop.

@@ -6,11 +6,27 @@ import Observation
 final class AppModel {
     let queue = RequestQueue()
     let server = IslandServer(socketPath: Wire.socketPath)
+    /// By path, one for every session with a request waiting.
+    private var transcripts: [String: TranscriptWatch] = [:]
 
     func start() throws(ServerError) {
         let events = try server.start()
         Task {
             for await event in events { queue.handle(event) }
+        }
+        track { [queue] in Set(queue.items.compactMap(\.transcriptPath)) } apply: { [weak self] in self?.watch($0) }
+    }
+
+    /// Notices requests that are allowed in the terminal while they are on the panel.
+    private func watch(_ paths: Set<String>) {
+        for (path, transcript) in transcripts where !paths.contains(path) {
+            transcript.stop()
+            transcripts[path] = nil
+        }
+        for path in paths where transcripts[path] == nil {
+            transcripts[path] = TranscriptWatch(path: path) { [weak queue] call in
+                Task { @MainActor in queue?.started(call) }
+            }
         }
     }
 

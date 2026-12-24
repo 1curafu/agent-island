@@ -430,7 +430,7 @@ App/
 ```swift
 public struct StartedCall: Sendable, Equatable {
     public let session: String, callID: String, tool: String, input: JSONValue
-    init?(line: Data)   // {"type":"call-started","sessionId":…,"toolUseId":…,"name":…,"input":…}, nil for anything else
+    public init?(line: Data)   // {"type":"call-started","sessionId":…,"toolUseId":…,"name":…,"input":…}, nil for anything else
 }
 public final class TranscriptWatch: Sendable {   // reports only what is written after it was created
     public init?(path: String, onStart: @escaping @Sendable (StartedCall) -> Void)   // nil: not a regular file
@@ -442,8 +442,8 @@ extension PermissionRequest { public var transcriptPath: String? { get } }   // 
 
 `AppModel` keeps one watch per transcript while a request from it waits. The format is Claude Code's own and may change; then everything works as in milestone 1.
 
-- [ ] **Step 1: Failing tests for the watch,** on a temporary file: a line written in two halves gives one call; other lines, garbage and what was there before give none; a missing file, a folder and a FIFO give `nil` without blocking; a line over 16 MB is skipped; truncating or replacing the file does not crash.
-- [ ] **Step 2: Failing tests for the queue:**
+- [x] **Step 1: Failing tests for the watch,** on a temporary file: a line written in two halves gives one call; other lines, garbage and what was there before give none; a missing file, a folder and a FIFO give `nil` without blocking; a line over 16 MB is skipped; truncating or replacing the file does not crash.
+- [x] **Step 2: Failing tests for the queue:**
 
 | Situation | Expected |
 |---|---|
@@ -452,10 +452,11 @@ extension PermissionRequest { public var transcriptPath: String? { get } }   // 
 | A allowed on the panel, B equal and waiting; A starts, then ends (`PostToolUse`) | B stays |
 | A allowed in the terminal and started, B equal and waiting; A ends | B stays |
 | A allowed on the panel but never ran; `Interrupt` or `UserPromptSubmit` of the session; B equal, allowed in the terminal | B leaves |
+| A allowed in the terminal, its end arrives before its start is noticed; B equal and waiting | B stays |
 | a request of a subagent (`agent_id`) | not matched with the main transcript, leaves with its `PostToolUse` as before |
 
   Calls are told apart by `tool_use_id`, which `PostToolUse` carries and `PermissionRequest` does not.
-- [ ] **Step 3:** run → fails. **Step 4: Implement** with a dispatch source for file changes; run → passes.
+- [x] **Step 3:** run → fails. **Step 4: Implement** with a dispatch source for file changes; run → passes.
 - [ ] **Step 5: By hand,** Claude Code CLI and Claude Desktop with a 30-second command allowed there: gone within 1 s, and the command keeps running. Add `Interrupt` and `UserPromptSubmit` to the hooks listed in `checks.md`.
 - [ ] **Step 6: Commit** `Notice commands allowed in the terminal at once`.
 

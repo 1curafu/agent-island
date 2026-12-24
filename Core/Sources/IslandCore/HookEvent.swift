@@ -29,7 +29,7 @@ public struct HookEvent: Sendable, Equatable {
             }
             self.payload = payload
         } else {
-            guard let payload = try? JSONDecoder().decode(WithoutResults.self, from: json).value else { throw .notAnObject }
+            guard let payload = try? JSONDecoder().decode(WithoutTexts.self, from: json).value else { throw .notAnObject }
             self.payload = payload
         }
     }
@@ -66,16 +66,17 @@ private struct Name: Decodable {
     }
 }
 
-/// The agent's JSON without what its tools returned: that can be megabytes from outside, and nobody here reads it.
-private struct WithoutResults: Decodable {
-    private static let results: Set<String> = ["tool_response", "tool_calls"]
+/// The agent's JSON without what its tools returned and what people wrote to it. The first can be megabytes
+/// from outside, the second is private, and nobody here reads either.
+private struct WithoutTexts: Decodable {
+    private static let texts: Set<String> = ["tool_response", "tool_calls", "prompt"]
 
     let value: JSONValue
 
     init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: Key.self)
         var fields: [String: JSONValue] = [:]
-        for key in container.allKeys where !Self.results.contains(key.stringValue) {
+        for key in container.allKeys where !Self.texts.contains(key.stringValue) {
             fields[key.stringValue] = try container.decode(JSONValue.self, forKey: key)
         }
         value = .object(fields)

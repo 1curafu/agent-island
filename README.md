@@ -43,7 +43,7 @@ Claude Code — `.claude/settings.local.json` in the project (use the full path 
 }
 ```
 
-`PostToolUse` takes a request off the panel when you answer it in the terminal instead. Add the same entry under `PostToolUseFailure`, `PostToolBatch`, `Stop` and `SubagentStop`.
+`PostToolUse` takes a request off the panel when you answer it in the terminal instead. Add the same entry under `PostToolUseFailure`, `PostToolBatch`, `Stop`, `SubagentStop`, `UserPromptSubmit` and `Interrupt`.
 
 Codex — `.codex/hooks.json` in the project, with `--agent codex` and only the `PermissionRequest` entry; then approve the hook with `/hooks`.
 

@@ -4,6 +4,11 @@ What people using the app will notice. The format follows [Keep a Changelog](htt
 
 ## Unreleased
 
+### Fixed
+
+- A command allowed in Claude Code's own window leaves the panel at once, not when it has finished. Web pages and connected tools still stay until they are done.
+- A command that was allowed on the panel but never ran no longer keeps a later, equal one there. Needs two more hooks, `UserPromptSubmit` and `Interrupt`; see the README.
+
 ## 0.1.0 — 2026-12-24
 
 The first version that can be used, set up by hand.

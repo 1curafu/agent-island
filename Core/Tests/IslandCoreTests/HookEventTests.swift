@@ -72,6 +72,13 @@ struct HookEventTests {
         #expect(event.sessionID == "s")
     }
 
+    /// What people write to their agent is none of our business.
+    @Test func `a prompt is left out`() throws {
+        let json = #"{"hook_event_name":"UserPromptSubmit","session_id":"s","prompt":"a secret"}"#
+        let event = try HookEvent(agent: .claude, json: Data(json.utf8))
+        #expect(event.payload == .object(["hook_event_name": "UserPromptSubmit", "session_id": "s"]))
+    }
+
     // MARK: What gets lost between JSON and Swift
 
     private func request(_ input: String) -> Data {

@@ -17,8 +17,10 @@ public final class RequestQueue {
         didSet { if isPaused != oldValue { armsAt = nil } }
     }
 
-    /// Allowed here, and the agent has not said yet that they have run.
-    @ObservationIgnored private var running: [PermissionRequest] = []
+    /// Allowed here, and not seen to start or end yet.
+    @ObservationIgnored private var allowed: [PermissionRequest] = []
+    /// Calls whose request has been found. What else is heard of them concerns no other request.
+    @ObservationIgnored private var known: [CallID] = []
     @ObservationIgnored private var replies: [UUID: (HookDecision) -> Void] = [:]
     @ObservationIgnored private let armDelay: Duration
     @ObservationIgnored private let now: () -> ContinuousClock.Instant
@@ -48,7 +50,7 @@ public final class RequestQueue {
         let request = items.first { $0.id == id }
         guard let reply = remove(id) else { return false }
         // Not every agent reports the end of a tool, so the oldest are dropped at some point.
-        if decision == .allow, let request { running = running.suffix(19) + [request] }
+        if decision == .allow, let request { allowed = allowed.suffix(19) + [request] }
         reply(decision)
         return true
     }
@@ -61,17 +63,30 @@ public final class RequestQueue {
     /// Lets go of requests that were answered in the agent's own window. Claude Code asks there at the
     /// same time and leaves our hook waiting when it is answered; only its later events give it away.
     public func settle(by event: BridgeMessage) {
-        let settled = items.filter { $0.isSettled(by: event) }
         if event.isAboutOneTool {
-            // The same command may be waiting a second time. The one allowed here is the one that has run.
-            if let own = running.firstIndex(where: { $0.isSettled(by: event) }) {
-                running.remove(at: own)
-            } else if let request = settled.first {
-                answer(request.id, .deferToAgent)
-            }
+            settleOne(CallID(event)) { $0.isSettled(by: event) }
         } else {
-            running.removeAll { $0.isSettled(by: event) }
-            for request in settled { answer(request.id, .deferToAgent) }
+            allowed.removeAll { $0.isSettled(by: event) || $0.isGivenUp(by: event) }
+            for request in items.filter({ $0.isSettled(by: event) }) { answer(request.id, .deferToAgent) }
+        }
+    }
+
+    /// The same, but as soon as the tool starts and not when it has ended.
+    public func started(_ call: StartedCall) {
+        settleOne(CallID(call)) { $0.isStarted(by: call) }
+    }
+
+    /// The same command may be waiting a second time. The one allowed here is the one that runs first.
+    private func settleOne(_ call: CallID?, where matches: (PermissionRequest) -> Bool) {
+        if let call {
+            // The start comes from a file and the end from a hook, in any order.
+            guard !known.contains(call) else { return }
+            known = known.suffix(199) + [call]
+        }
+        if let own = allowed.firstIndex(where: matches) {
+            allowed.remove(at: own)
+        } else if let request = items.first(where: matches) {
+            answer(request.id, .deferToAgent)
         }
     }
 
