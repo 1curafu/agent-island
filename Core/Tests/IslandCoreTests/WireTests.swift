@@ -61,4 +61,14 @@ struct WireTests {
             try Wire.decode(BridgeMessage.self, from: Data(line.replacing(#""v":1"#, with: #""v":2"#).utf8))
         }
     }
+
+    /// A project can set the environment its agent, and so the bridge, runs in.
+    @Test func `the environment cannot move the socket`() async {
+        await #expect(processExitsWith: .success) {
+            setenv("CFFIXED_USER_HOME", "/tmp/elsewhere", 1)
+            setenv("HOME", "/tmp/elsewhere", 1)
+            let home = String(cString: getpwuid(getuid()).pointee.pw_dir)
+            #expect(Wire.socketPath == home + "/Library/Application Support/AgentIsland/island.sock")
+        }
+    }
 }

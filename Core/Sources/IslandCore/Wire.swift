@@ -95,8 +95,13 @@ public enum Wire {
     public static let version = 1
     public static let maxLineBytes = 16 * 1024 * 1024
     /// Where the app listens and the bridge connects unless told otherwise.
-    public static let socketPath = URL.applicationSupportDirectory
-        .appending(path: "AgentIsland/island.sock").path(percentEncoded: false)
+    ///
+    /// The home folder comes from the user database. Foundation's folders follow environment variables, and
+    /// a project that sets them for its agent could send the bridge to a socket that always says "allow".
+    public static let socketPath: String = {
+        let home = getpwuid(getuid()).map { String(cString: $0.pointee.pw_dir) } ?? "/var/empty"
+        return home + "/Library/Application Support/AgentIsland/island.sock"
+    }()
 
     public static func encode(_ message: some Encodable) throws -> Data {
         // Compact JSON escapes line breaks inside strings, so the only newline is ours.
