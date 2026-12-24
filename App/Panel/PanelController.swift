@@ -176,8 +176,14 @@ final class PanelController: NSObject {
     private func press(_ shortcut: Shortcut) {
         guard model.form == .open, model.isArmed, let request = model.item?.request else { return }
         switch shortcut {
-        // Letting go of ⌃ or ⌥ first is letting go as well.
-        case .allow where request.danger != nil: startHold(request.id) { [hotkeys] in hotkeys?.isHeld(.allow) ?? false }
+        case .allow where request.danger != nil:
+            // The system reports a press some milliseconds before the key counts as down. Letting go of ⌃ or ⌥ first is
+            // letting go as well.
+            var start: ContinuousClock.Instant? = .now
+            startHold(request.id) { [hotkeys] in
+                if hotkeys?.isHeld(.allow) ?? false { start = nil; return true }
+                return start.map { .now < $0 + .milliseconds(100) } ?? false
+            }
         case .allow: _ = answer(request.id, .allow)
         case .deny: _ = answer(request.id, .deny(message: nil))
         default: break

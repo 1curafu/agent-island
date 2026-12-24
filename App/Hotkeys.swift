@@ -108,7 +108,7 @@ final class Hotkeys: NSObject {
         }
         if GetEventKind(event) == UInt32(kEventHotKeyReleased) {
             onRelease(shortcut)
-        } else if chords[shortcut, default: Chord()].press(), GetEventTime(event) >= ignoresPressesBefore {
+        } else if chords[shortcut, default: Chord()].press(at: .now), GetEventTime(event) >= ignoresPressesBefore {
             onPress(shortcut)
         }
         return noErr

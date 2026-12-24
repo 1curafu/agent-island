@@ -66,13 +66,24 @@ struct ChordTests {
     @Test func `what the system reports itself is not found again`() {
         var chord = Chord()
         var found = chord.look(isKeyDown: false, areModifiersDown: true, at: at(0))
-        let isNew = chord.press()
-        found = chord.look(isKeyDown: true, areModifiersDown: true, at: at(30)) || found
-        found = chord.look(isKeyDown: false, areModifiersDown: true, at: at(60)) || found
+        let isNew = chord.press(at: at(10))
+        // The report comes some milliseconds before the key counts as down.
+        found = chord.look(isKeyDown: false, areModifiersDown: true, at: at(12)) || found
+        found = chord.look(isKeyDown: true, areModifiersDown: true, at: at(42)) || found
+        found = chord.look(isKeyDown: true, areModifiersDown: true, at: at(72)) || found
+        found = chord.look(isKeyDown: false, areModifiersDown: true, at: at(102)) || found
         #expect(isNew && !found)
         // The next one is, and then the system comes too late.
-        let next = chord.look(isKeyDown: true, areModifiersDown: true, at: at(90))
-        let isNewAgain = chord.press()
+        let next = chord.look(isKeyDown: true, areModifiersDown: true, at: at(132))
+        let isNewAgain = chord.press(at: at(133))
         #expect(next && !isNewAgain)
+    }
+
+    @Test func `a tap too short to be seen does not block the next one`() {
+        var chord = Chord()
+        let first = chord.press(at: at(0))
+        for time in stride(from: 5, to: 200, by: 30) { _ = chord.look(isKeyDown: false, areModifiersDown: true, at: at(time)) }
+        let second = chord.press(at: at(200))
+        #expect(first && second)
     }
 }

@@ -6,6 +6,8 @@ public struct Chord: Sendable {
 
     private var lastUp: ContinuousClock.Instant?
     private var isFound = false
+    /// When the system reported a press of a key that has not been seen down yet: the report comes some milliseconds earlier.
+    private var reported: ContinuousClock.Instant?
 
     public init() {}
 
@@ -13,10 +15,12 @@ public struct Chord: Sendable {
     /// - Returns: `true` once for each press.
     public mutating func look(isKeyDown: Bool, areModifiersDown: Bool, at time: ContinuousClock.Instant) -> Bool {
         guard isKeyDown else {
+            if let reported, time <= reported + Self.window { return false }
             lastUp = time
             isFound = false
             return false
         }
+        reported = nil
         guard areModifiersDown, !isFound, let lastUp, time <= lastUp + Self.window else { return false }
         isFound = true
         return true
@@ -24,8 +28,10 @@ public struct Chord: Sendable {
 
     /// The system has reported this press itself.
     /// - Returns: `false` when it had been found before.
-    public mutating func press() -> Bool {
-        defer { isFound = true }
-        return !isFound
+    public mutating func press(at time: ContinuousClock.Instant) -> Bool {
+        guard !isFound else { return false }
+        isFound = true
+        reported = time
+        return true
     }
 }
