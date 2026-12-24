@@ -149,11 +149,13 @@ struct PermissionRequestTests {
         let bare = try #require(request("apply_patch", .object(["command": patch, "description": .null]), agent: .codex))
         #expect(bare.note == "Edit files")
         #expect(bare.body == "*** Begin Patch")
-        #expect(request("mcp__a__b", .object(["description": .null]), agent: .codex)?.body == nil)
+    }
 
-        // For a connected tool it may be one of its own arguments.
-        #expect(try #require(request("mcp__a__b", .object(["description": "x"]), agent: .codex)?.body).contains("description"))
-        #expect(try #require(request("mcp__a__b", .object(["description": .null]), agent: .claude)?.body).contains("description"))
+    /// There "description" is one of the tool's own arguments, and an empty one may clear what is there.
+    @Test(arguments: [AgentKind.codex, .claude], [JSONValue.string("x"), .null])
+    func `a connected tool's description is shown`(agent: AgentKind, description: JSONValue) throws {
+        let request = try #require(request("mcp__a__b", .object(["id": .number(5), "description": description]), agent: agent))
+        #expect(try #require(request.body).contains("description"))
     }
 
     @Test func `a page shows its address`() throws {
@@ -215,7 +217,38 @@ struct PermissionRequestTests {
         #expect(request("Write", .object(["file_path": "/a", "content": text]))?.body == "+ a\(mark)b")
     }
 
-    @Test(arguments: ["👩‍💻", "❤️", "1️⃣", "👨‍👩‍👧", "می‌خواهم", "Привет", "日本語"])
+    /// To a shell none of these is a space: "echo done #note; rm -rf ~/work" is no comment with one of them
+    /// before the "#", and it looks exactly the same.
+    @Test(arguments: [
+        "\u{A0}", "\u{2000}", "\u{2003}", "\u{2007}", "\u{200A}", "\u{202F}", "\u{205F}", "\u{3000}", "\u{2800}", "\u{FFFC}",
+    ])
+    func `a blank that is not a space does not pass for one`(blank: String) throws {
+        let hex = String(blank.unicodeScalars.first!.value, radix: 16, uppercase: true)
+        let mark = "⟨U+" + String(repeating: "0", count: max(0, 4 - hex.count)) + hex + "⟩"
+        let text = JSONValue.string("echo done\(blank)#note; rm -rf ~/work")
+        let shown = "echo done\(mark)#note; rm -rf ~/work"
+        #expect(request("Bash", .object(["command": text]))?.headline == shown)
+        #expect(request("Write", .object(["file_path": "/a", "content": text]))?.body == "+ " + shown)
+        #expect(request("Bash", .object(["command": "ls"]), cwd: .string("/work/a\(blank)b"))?.project == "a\(mark)b")
+    }
+
+    /// French and Japanese are full of them, and an explanation is not run.
+    @Test func `other spaces are just spaces in the explanation`() {
+        let note = JSONValue.string("Lancer les tests\u{A0}: \u{3000} vite\u{202F}!")
+        #expect(request("Bash", .object(["command": "ls", "description": note]))?.note == "Lancer les tests : vite !")
+    }
+
+    /// Accents piled up on one letter reach into the lines above and below, such as from the explanation
+    /// into the command.
+    @Test func `piled up accents are spelled out`() throws {
+        let pile = "e" + String(repeating: "\u{301}", count: 5)
+        let shown = "e\u{301}\u{301}\u{301}⟨U+0301⟩⟨U+0301⟩"
+        let request = try #require(request("Bash", .object(["command": .string(pile), "description": .string(pile)])))
+        #expect(request.headline.unicodeScalars.elementsEqual(shown.unicodeScalars))
+        #expect(request.note.unicodeScalars.elementsEqual(shown.unicodeScalars))
+    }
+
+    @Test(arguments: ["שָּׁלוֹם", "Tiếng Việt".decomposedStringWithCanonicalMapping, "ที่นี่", "हिन्दी", "👩‍💻", "❤️", "1️⃣", "👨‍👩‍👧", "می‌خواهم", "Привет", "日本語"])
     func `ordinary text and emoji stay as they are`(text: String) {
         #expect(request("Bash", .object(["command": .string("echo \(text)")]))?.headline == "echo \(text)")
     }

@@ -24,8 +24,7 @@ public struct PermissionRequest: Sendable, Equatable, Identifiable {
         let call = ToolCall(message)
         guard let tool = call.name, !tool.isEmpty, !["AskUserQuestion", "ExitPlanMode"].contains(tool) else { return nil }
         let cwd = message.payload["cwd"]?.string
-        let input = message.agent == .codex ? call.input?.withoutEmptyReason : call.input
-        let (headline, body, note) = Self.describe(tool, input, by: message.agent, cwd: cwd)
+        let (headline, body, note) = Self.describe(tool, call.input, by: message.agent, cwd: cwd)
         guard headline.utf8.count + (body?.utf8.count ?? 0) <= Self.maxBytes else { return nil }
         self.headline = headline.visible
         self.body = body?.visible
@@ -190,15 +189,6 @@ private struct ToolCall: Equatable {
     }
 }
 
-private extension JSONValue {
-    /// Codex adds the field to every request, `null` when it has no reason to give.
-    var withoutEmptyReason: JSONValue {
-        guard case .object(var fields) = self, fields["description"] == .null else { return self }
-        fields["description"] = nil
-        return .object(fields)
-    }
-}
-
 private extension String {
     var orEmptyMark: String { allSatisfy(\.isWhitespace) ? "(empty command)" : self }
 
@@ -213,10 +203,12 @@ private extension String {
     /// One short line, or `nil` when there is nothing to say.
     var note: String? {
         // Only the start is read; agents can send megabytes.
-        let start = String(unicodeScalars.prefix(1000))
-        let words = start.visible.split { $0.isWhitespace }.joined(separator: " ")
+        let start = unicodeScalars.prefix(1000)
+        // French and Japanese have spaces of their own. This text is not run, so they are just spaces.
+        let plain = start.map { $0.properties.generalCategory == .spaceSeparator ? " " : String($0) }.joined()
+        let words = plain.visible.split { $0.isWhitespace }.joined(separator: " ")
         guard !words.isEmpty else { return nil }
-        let isCut = start.utf8.count < utf8.count
+        let isCut = start.endIndex < unicodeScalars.endIndex
         return words.count > 120 || isCut ? words.prefix(119) + "…" : words
     }
 }

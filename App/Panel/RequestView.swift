@@ -59,6 +59,8 @@ struct RequestView: View {
             Text(request.note)
                 .foregroundStyle(Color.dim)
                 .fixedSize(horizontal: false, vertical: true)
+                // Whatever the agent writes here must not reach into the command.
+                .clipped()
             Spacer(minLength: 0)
             if let length {
                 Text(length).foregroundStyle(.white)

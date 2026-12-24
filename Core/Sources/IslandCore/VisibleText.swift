@@ -1,7 +1,7 @@
 /// How the panel shows text that somebody else wrote: what is read has to be what runs.
 extension String {
-    /// Nothing stays hidden: characters that are invisible or reorder the text appear as ⟨U+202E⟩,
-    /// and a long gap, which would push the rest out of sight, as its length.
+    /// Nothing stays hidden: characters that are invisible, look like a space or reorder the text appear as
+    /// ⟨U+202E⟩, and a long gap, which would push the rest out of sight, as its length.
     var visible: String { spelledOut(keeping: ["\n", "\t"]) }
 
     /// The same for text that has no business containing line breaks, such as a path.
@@ -19,6 +19,7 @@ extension String {
         let scalars = Array(unicodeScalars)
         var result = String.UnicodeScalarView()
         var index = 0
+        var marks = 0
         while index < scalars.count {
             let gap = scalars[index...].prefix(while: \.isBlank)
             if gap.count > 80 || gap.count(where: { $0 == "\n" }) > 5 {
@@ -33,7 +34,11 @@ extension String {
                 let scalar = scalars[position]
                 let previous = position > 0 ? scalars[position - 1] : nil
                 let next = position + 1 < scalars.count ? scalars[position + 1] : nil
-                if allowed.contains(scalar) || !scalar.isHidden || scalar.isPartOfGlyph(after: previous, before: next) {
+                marks = scalar.isMark ? marks + 1 : 0
+                // More of them than any script needs would reach into the lines above and below.
+                let isPiledUp = marks > 3
+                if allowed.contains(scalar)
+                    || !isPiledUp && (!scalar.isHidden || scalar.isPartOfGlyph(after: previous, before: next)) {
                     result.append(scalar)
                 } else {
                     result.append(contentsOf: scalar.code.unicodeScalars)
@@ -54,9 +59,15 @@ private extension Unicode.Scalar {
     var isHidden: Bool {
         switch properties.generalCategory {
         case .control, .format, .lineSeparator, .paragraphSeparator: true
-        default: properties.isDefaultIgnorableCodePoint
+        // To a shell the others are part of a word: "x⟨U+00A0⟩#y; rm z" is no comment, but would look like one.
+        case .spaceSeparator: self != " "
+        // The last two are drawn as nothing, though Unicode does not say so.
+        default: properties.isDefaultIgnorableCodePoint || self == "\u{2800}" || self == "\u{FFFC}"
         }
     }
+
+    /// An accent or the like, drawn over the character before it.
+    var isMark: Bool { [.nonspacingMark, .enclosingMark].contains(properties.generalCategory) }
 
     /// Takes up room without showing anything. The braille pattern without dots is no space to Unicode.
     var isBlank: Bool { properties.isWhitespace || self == "\u{2800}" }
