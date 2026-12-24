@@ -610,6 +610,8 @@ private struct DangerSearch {
         if command.isEmpty, end == rest.count { return read(input, by: program, level: level) }
         var items = rest[end...].filter { !$0.text.hasPrefix(":::") }
         if end == rest.count || rest[end...].contains(where: { $0.text.hasPrefix("::::") }) { items.append(Self.items(for: program)) }
+        // Of several signs only the last one counts, and "-I rm" would hide what is run.
+        if marks.count > 1 { run(rest[..<end], level: level) }
         for item in items where !isExhausted {
             let replaced = command.map { Self.replace(marks, in: $0, with: item) }
             let isReplaced = replaced.contains { $0 != nil }
@@ -617,6 +619,7 @@ private struct DangerSearch {
             run(words[...], level: level)
             look(atText: words, by: program, level: level)
         }
+        if marks.count > 1 { look(atText: command, by: program, level: level) }
     }
 
     /// - Returns: `nil` when it depends on something that is not known.
@@ -1018,12 +1021,16 @@ private struct Helper {
     var others = 0
     /// Puts its words together and gives them to a shell.
     var takesText = false
+    /// Which "a=b" before the program sets a variable. Everywhere else that is the name of a program.
+    var takes = Variables.none
+
+    enum Variables { case none, valid, any }
 
     static let all: [String: Helper] = {
         var all: [String: Helper] = [
-            "env": .init(short: "uCPS", long: ["unset", "chdir", "split-string"]),
+            "env": .init(short: "uCPS", long: ["unset", "chdir", "split-string"], takes: .any),
             "exec": .init(short: "a", long: []),
-            "time": .init(short: "fo", long: ["format", "output"]),
+            "time": .init(short: "fo", long: ["format", "output"], takes: .valid),
             "nice": .init(short: "n", long: ["adjustment"]),
             "ionice": .init(short: "cnp", long: ["class", "classdata"]),
             "stdbuf": .init(short: "ioe", long: ["input", "output", "error"]),
@@ -1036,7 +1043,7 @@ private struct Helper {
             "script": .init(short: "tTF", long: [], others: 1),
             "sudo": .init(short: "ugpCcrtTUDRh", long: [
                 "user", "group", "host", "prompt", "chdir", "chroot", "close-from", "role", "type", "command-timeout", "other-user", "login-class",
-            ]),
+            ], takes: .any),
             "doas": .init(short: "Cau", long: []),
             "su": .init(short: "", long: [], takesText: true),
             "xargs": .init(
@@ -1074,10 +1081,11 @@ private struct Helper {
                     values.append(index)
                     index += 1
                 }
-            } else if !takesText, let end = word.bytes.firstIndex(of: UInt8(ascii: "=")), end > 0,
+            } else if takes != .none, let (name, value, _) = word.textAssignment {
+                assignments.append((name, value))
+            } else if takes == .any, let end = word.bytes.firstIndex(of: UInt8(ascii: "=")), end > 0,
                 !word.bytes[..<end].contains(where: ShellWord.Unknown.contains) {
-                // "env" takes any name, also one that no shell would.
-                if let (name, value, _) = word.textAssignment { assignments.append((name, value)) }
+                // Also with a name that no shell would take.
             } else if text != "-" {
                 index -= 1
                 break

@@ -176,6 +176,10 @@ struct DangerTests {
         ("env $(echo rm x)=c", .unknownProgram), ("time $(ls)a=b", .unknownProgram), ("git a$X.y=z", .unknownProgram),
         // A variable that was only set for one program, or perhaps not at all
         ("S=ls true; $S rm x", .deletes), ("env S=ls true; $S rm x", .deletes), ("false && S=ls; $S rm x", .deletes), ("S=ls true; $S x", .unknownProgram), ("(A=ls; B=ls); $A $B rm x", .deletes),
+        ("cat <<$'E'\na\n$E\nr''m x\nE", .unknownProgram), ("cat <<$'E'\na\nE\nr''m x\n$E", .deletes), ("arch -arm64 -e A=1 rm x", .deletes),
+        ("parallel -I rm -I % rm -rf % ::: x", .deletes), ("parallel -I sh -I % 'sh -c \"rm %\"' ::: x", .deletes),
+        ("nohup /tmp/a=b/../../bin/rm x", .deletes), ("timeout 5 a=b/rm x", .deletes), ("command a=b/rm x", .deletes), ("nice a.b=c/rm x", .deletes),
+        ("time a.b=c/rm x", .deletes), ("time A=b rm x", .deletes), ("sudo A=b rm x", .deletes), ("sudo a-b=c rm x", .deletes),
         // Not understood, but the name is there
         ("echo 'a; echo x > ~/.zshrc", .specialFile), ("echo 'a; git -C ../x push", .publishes),
     ] as [(String, Danger.Reason)])
