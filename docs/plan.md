@@ -471,34 +471,34 @@ extension PermissionRequest { public var transcriptPath: String? { get } }   // 
 ```swift
 public struct EyesPlace: Sendable, Equatable { public var x, y, height: Double }
 public struct PanelMotion: Sendable, Equatable {
-    public struct Target: Sendable, Equatable { public var size: CGSize, eyes: EyesPlace, stripHeight: Double, isOpen: Bool, hasNotch: Bool }
+    public struct Target: Sendable, Equatable { public var size: CGSize, eyes: EyesPlace, stripHeight: Double, notchWidth: Double?, isOpen: Bool }
     public init(at target: Target)
     public var target: Target
     public var size: CGSize { get }, eyes: EyesPlace { get }, eyeStretch: Double { get }, wing: Double { get }, isSettled: Bool { get }
-    public mutating func advance(by seconds: Double)      // in steps of 4 ms or less
+    public mutating func advance(by seconds: Double)      // the exact solution, so any step gives the same movement
     public func outline(flared: Bool) -> CGPath           // from the middle of the upper edge, y down
 }
-enum PanelForm: Equatable { case hidden, strip(StripMark), open }   // StripMark: .check, .cross, .count(Int)
+enum PanelForm: Equatable { case hidden, strip(StripMark), open }   // StripMark: .check, .cross, .count(Int); comes with the first strip, in Task 3
 ```
 
 Values:
 
 | | At the notch | Below the menu bar |
 |---|---|---|
-| hidden | exactly the notch, the eyes behind the camera | the pill, faded out |
+| hidden | exactly the notch, the eyes 16 high, 17 from its left edge | the pill, faded out |
 | strip | the notch plus 46 on each side; eyes 16 high, 17 from the left | 92 × 34; eyes 14 high, 18 from the left |
 | open | the size of the content; eyes 22 high at x 27, 20 below the top row | the same |
 | lower corners, with p = (height − strip) / 130 from 0 to 1 | 12 + 22 p | 17 + 15 p, all four |
 | upper edge | widens into the screen's edge by 6 + 6 p | — |
 
-Springs (response / damping): opening 0.4 / 0.84, closing 0.32 / 1, eyes across 0.46 / 0.8, eyes down 0.46 / 0.74, eye height 0.4 / 0.9. Wing: four scallops between the lower corners, depth 0.014 × the speed of the edge in pt/s, from −8 to 20. Content: 10 pt down, blur 4 → 0 over 0.32 s, top row and command after 60 ms, explanation after 90, buttons after 190 (0.24 s); it leaves in 110 ms. Shadow of the open panel: black 34 %, 22 wide, 10 down.
+Springs (response / damping): opening 0.4 / 0.84, closing 0.32 / 1, eyes across 0.46 / 0.8, eyes down 0.46 / 0.74, eye height 0.4 / 0.9. Wing: four scallops between the lower corners, depth 0.014 × the speed of the edge in pt/s, from −8 to 20 and at most 0.4 of a hollow's width. Content: 10 pt down, blur 4 → 0 over 0.32 s, top row and command after 60 ms, explanation after 90, buttons after 190 (0.24 s); it leaves in 110 ms. Shadow of the open panel: black 34 %, 22 wide, 10 down.
 
-- [ ] **Step 1: Failing tests:** after 1.5 s the motion is settled exactly at its target; settled, `wing` is 0 and the box of the outline without the flare is the size; opening to 640 pt never leaves −8…20; a new target halfway changes neither position nor speed at that moment; one step of 1/60 s and two of 1/120 s end within 0.5 pt; a pause of 2 s ends settled; no size gives a NaN.
-- [ ] **Step 2:** run → fails. **Step 3: Implement** the motion; run → passes.
-- [ ] **Step 4:** `PanelAnimator` on `NSView.displayLink`, stopped when settled. Only the shape, its clip and the eyes read the motion; the request is laid out once, not on every frame.
-- [ ] **Step 5: Reduce Motion:** the motion jumps to its target, content cross-fades in 0.16 s, no wing. **Reduce Transparency:** no blur.
+- [x] **Step 1: Failing tests:** after 1.5 s the motion is settled exactly at its target; settled, `wing` is 0 and the box of the outline without the flare is the size; opening to 640 pt never leaves −8…20; a new target halfway changes neither position nor speed at that moment; one step of 1/60 s and two of 1/120 s end within 0.5 pt; a pause of 2 s ends settled; no size gives a NaN.
+- [x] **Step 2:** run → fails. **Step 3: Implement** the motion; run → passes.
+- [x] **Step 4:** `PanelAnimator` on `NSScreen.displayLink`, stopped when settled. Only the shape, its clip and the eyes read the motion; the request is laid out once, not on every frame.
+- [x] **Step 5: Reduce Motion:** the motion jumps to its target, content cross-fades in 0.16 s, no wing. **Reduce Transparency:** no blur.
 - [ ] **Step 6: By hand,** at the notch and as a pill: open, close, close while opening, three requests in a row with different heights, a 95 KB command; Instruments shows no dropped frame at 120 Hz; a click beside a rounded corner reaches the window below. Tune the timings with the owner, at a fifth of the speed too, and write them into `design.md`.
-- [ ] **Step 7: Commit** `Move the panel as one shape with a wing`.
+- [x] **Step 7: Commit** `Move the panel as one shape with a wing`.
 
 ### Task 3: The eyes
 
