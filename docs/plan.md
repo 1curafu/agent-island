@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-_Written 2026-12-23. Milestone 1 is done; milestone 2 was planned on 2026-12-24. Each later milestone gets its own detailed tasks here when the previous one works._
+_Written 2026-12-23. Milestone 1 is done; milestone 2 was planned and approved on 2026-12-24. Each later milestone gets its own detailed tasks here when the previous one works._
 
 **Goal:** a macOS app that shows coding-agent permission requests at the top of the screen and sends the answer back.
 
@@ -333,7 +333,7 @@ Values (the reasons are in `docs/design.md`):
 
 **Goal:** the panel looks and moves like the mockups, can be answered from the keyboard, and makes a dangerous request harder to allow than a harmless one.
 
-**Branch:** `milestone-2`, one commit per task or more. After every task the app can be used as it is.
+**Branch:** `milestone-2`, started from this plan, one commit per task or more. After every task the app can be used as it is.
 
 **Order.** Task 1 is small and removes what is annoying today. Tasks 2 and 3 come next because everything later is drawn inside that shape. Danger (4) comes before keys (5) and "Don't ask again" (6): a key has to be held for a dangerous command, and a rule must not cover one. Diffs (7) depend on nothing. The display modes (8) decide where something may stay on screen, which the two tasks about not being seen (9, 10) need. Real agents come last (11).
 
