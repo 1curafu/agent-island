@@ -675,7 +675,7 @@ public enum Diff {
 - [x] **Step 3: Failing test:** a link that leads to a special file is dangerous like the file itself.
 - [x] **Step 4:** run → fails. **Step 5: Implement**; run → passes.
 - [x] **Step 6: The view:** full width, SF Mono 12.5, rows 22 high; number and sign end at x 71, text starts at 85; removed `#FFA294` on red 17 %, added `#93E3B0` on green 15 %, unchanged `#A6A6A6`. Long lines wrap. Above 160 pt it scrolls, with the count as before. Note: "Replaces the whole file" or "Creates a file" for `Write`, "3 places" with `replace_all`.
-- [ ] **Step 7: By hand** with real edits of Claude Code and Codex: numbers match the file in an editor; a project in Documents raises no question from macOS. **Step 8: Commit** `Show edits as diffs`.
+- [x] **Step 7: By hand** with real edits of Claude Code and Codex: numbers match the file in an editor; a project in Documents raises no question from macOS. Done with Claude Code; Codex comes with Task 11. **Step 8: Commit** `Show edits as diffs`.
 
 ### Task 8: Every screen, and Alcove
 
