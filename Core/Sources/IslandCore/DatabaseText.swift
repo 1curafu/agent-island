@@ -13,35 +13,22 @@ struct DatabaseText {
     private(set) var startsUnknown = false
     private(set) var variables = Variables()
 
-    /// psql's own: ":a" is replaced by what "a" was set to before anything is read, so any part of a command can come from one.
+    /// psql's own: ":a" is replaced by what "a" was set to before anything is read, so it can be any part of a command. In
+    /// quotes, ":'a'", it stays a value.
     struct Variables {
         var areSet = false
-        /// One of them is more than a plain word or number, or a word that starts a copy.
-        var areOdd = false
         var areUsed = false
-        /// A whole statement, a part of a word, or something in a copy comes from one.
-        var areUsedAsCode = false
 
-        var hideCommand: Bool { areOdd && areUsed || areSet && areUsedAsCode }
+        var hideCommand: Bool { areSet && areUsed }
 
-        /// - Parameter value: `nil` if only the client knows it
-        mutating func set(_ name: String, to value: ArraySlice<UInt8>?) {
-            guard !["ON_ERROR_STOP", "ON_ERROR_ROLLBACK", "ECHO", "ECHO_HIDDEN", "VERBOSITY", "SHOW_CONTEXT", "QUIET", "AUTOCOMMIT"].contains(name) else { return }
-            areSet = true
-            guard var value else {
-                areOdd = true
-                return
-            }
-            if value.count > 1, value.first == "'", value.last == "'" { value = value.dropFirst().dropLast() }
-            let isPlain = value.allSatisfy { $0.isNamePart || "-+.,/@".utf8.contains($0) }
-            if !isPlain || ["copy", "to", "from", "program"].contains(String(decoding: value, as: UTF8.self).lowercased()) { areOdd = true }
+        mutating func set(_ name: String) {
+            // Those psql itself reads take only words it knows.
+            let own = ["ON_ERROR_STOP", "ON_ERROR_ROLLBACK", "ECHO", "ECHO_HIDDEN", "VERBOSITY", "SHOW_CONTEXT", "QUIET", "AUTOCOMMIT"]
+            if !own.contains(name) { areSet = true }
         }
 
         static func + (first: Variables, second: Variables) -> Variables {
-            Variables(
-                areSet: first.areSet || second.areSet, areOdd: first.areOdd || second.areOdd,
-                areUsed: first.areUsed || second.areUsed, areUsedAsCode: first.areUsedAsCode || second.areUsedAsCode
-            )
+            Variables(areSet: first.areSet || second.areSet, areUsed: first.areUsed || second.areUsed)
         }
     }
 
@@ -151,11 +138,8 @@ struct DatabaseText {
                     let (variable, value) = self.word(at: next, to: line.upperBound)
                     if variable == "SHELL" { startsUnknown = true }
                     if value < line.upperBound, addQuoted(from: value, to: line.upperBound) == nil { addCommand(value..<line.upperBound) }
-                case "set":
-                    let (variable, value) = self.word(at: next, to: line.upperBound)
-                    let end = bytes[value..<line.upperBound].lastIndex { !$0.isSpace }.map { $0 + 1 } ?? value
-                    variables.set(variable, to: bytes[value..<end])
-                case "gset", "getenv", "prompt": variables.set("", to: nil)
+                case "set": variables.set(self.word(at: next, to: line.upperBound).text)
+                case "gset", "getenv", "prompt": variables.areSet = true
                 case "o", "out", "g", "gx", "w", "write", "s", "copy", "lo_export", "T", "cd": writesFiles = true
                 default: break
                 }
@@ -287,34 +271,23 @@ struct DatabaseText {
     }
 
     private mutating func readVariables() {
-        var index = 0, hasCopy = false, isStart = true
-        while index < bytes.count {
-            let byte = bytes[index]
-            if byte.isNamePart {
-                let start = index
-                index = bytes[start...].firstIndex { !$0.isNamePart } ?? bytes.count
-                if index - start == 4, String(decoding: bytes[start..<index], as: UTF8.self).lowercased() == "copy" { hasCopy = true }
-                isStart = false
+        var index = 0
+        while let colon = bytes[index...].firstIndex(of: UInt8(ascii: ":")), colon + 1 < bytes.count {
+            index = colon + 1
+            if bytes[index] == ":" {
+                // "a::text" is a type, but "\::a" is a colon and a variable.
+                if colon > 0, bytes[colon - 1] == "\\" { variables.areUsed = true }
+                index += 1
                 continue
             }
-            index += 1
-            if byte == ":", index < bytes.count, bytes[index] == ":" {
-                // "a::text", a type
-                (index, isStart) = (index + 1, false)
-            } else if byte == ":", index < bytes.count, bytes[index].isVariablePart {
-                let end = bytes[index...].firstIndex { !$0.isVariablePart } ?? bytes.count
-                variables.areUsed = true
-                let isPart = index > 1 && bytes[index - 2].isVariablePart || end + 1 < bytes.count && bytes[end] == ":" && bytes[end + 1].isVariablePart
-                if isStart || isPart { variables.areUsedAsCode = true }
-                (index, isStart) = (end, false)
-            } else if byte == ";" || byte == 10 {
-                isStart = true
-            } else if !byte.isSpace {
-                isStart = false
-            }
+            let end = bytes[index...].firstIndex { !$0.isVariablePart } ?? bytes.count
+            guard end > index else { continue }
+            variables.areUsed = true
+            // psql fills these.
+            let name = end - index > 24 ? "" : String(decoding: bytes[index..<end], as: UTF8.self)
+            if ["LAST_ERROR_MESSAGE", "DBNAME", "USER", "HOST", "PORT", "HISTFILE"].contains(name) { variables.areSet = true }
+            index = end
         }
-        // In another statement as well: where one ends is not known for sure.
-        if hasCopy, variables.areUsed { variables.areUsedAsCode = true }
     }
 
     private func skipComments(from index: Int) -> Int {

@@ -1361,8 +1361,7 @@ private struct DangerSearch {
         }
         if ["psql", "pgcli", "usql"].contains(name) {
             for setting in Self.values(of: "v", long: "set", isShort: true, in: arguments) + Self.values(of: nil, long: "variable", isShort: true, in: arguments) {
-                let parts = setting.bytes.split(separator: UInt8(ascii: "="), maxSplits: 1, omittingEmptySubsequences: false)
-                if parts.count > 1 { variables.set(String(decoding: parts[0], as: UTF8.self), to: parts[1]) }
+                variables.set(String(decoding: setting.bytes.prefix { $0 != "=" }, as: UTF8.self))
             }
             if variables.hideCommand { add(.unknownProgram, program) }
         }
