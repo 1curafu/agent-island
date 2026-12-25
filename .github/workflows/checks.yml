@@ -2,6 +2,8 @@ name: Checks
 
 on:
   pull_request:
+    # "edited": also when the pull request goes to another branch than before.
+    types: [opened, synchronize, reopened, edited]
   push:
     branches: [main]
   workflow_dispatch:
@@ -44,7 +46,8 @@ jobs:
       - name: What it is built with
         run: sw_vers && xcodebuild -version && swift --version
       - name: Tests
-        run: swift test --package-path Core
+        # One after another: many of them measure time, and the machine is small.
+        run: swift test --package-path Core --no-parallel
       - name: App
         run: |
           brew install --quiet xcodegen
