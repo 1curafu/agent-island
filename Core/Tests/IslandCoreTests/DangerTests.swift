@@ -676,6 +676,36 @@ struct DangerTests {
         #expect(try danger(command)?.reason == reason)
     }
 
+    /// Tried with psql 18 and sqlite3 3.54: they put the command together themselves, so it is not known what it does.
+    @Test(arguments: [
+        "psql <<'E'\n\\set c 'ls'\ncopy a to program :'c';\nE",
+        "psql <<'E'\ncopy a from program :'c';\nE",
+        "psql <<'E'\ncopy a to program /* /* */ */ 'ls';\nE",
+        "psql <<'E'\ncopy a to program -- b\r 'ls';\nE",
+        "psql <<'E'\ncopy a to/**/program /**/ $$ls$$;\nE",
+        "psql <<'E'\n\\setenv PSQL_EDITOR 'r\\155 x'\n\\e\nE",
+        "psql <<'E'\n\\setenv PSQL_EDITOR 'r'm' x'\n\\e\nE",
+        "psql <<'E'\n\\setenv PSQL_EDITOR r'm x'\n\\e\nE",
+        "psql <<'E'\n\\setenv PSQL_EDITOR :b' x'\n\\e\nE",
+        "psql <<'E'\n\\o '|r\\155 x'\nE",
+        "psql <<'E'\nselect 1 \\g :b\nE",
+        "psql <<'E'\nselect 1 \\gx :'b'\nE",
+        "psql <<'E'\n\\o '|r'':b\nE",
+        "psql <<'E'\nselect 1;\\w '|r\\155 x'\nE",
+        "psql <<'E'\nselect 1 \\g (format=csv) '|r\\155 x'\nE",
+        "psql <<'E'\n\\set b r\n\\echo `:b'm' x`\nE",
+        "psql <<'E'\n\\set c '\\134! r\\155 x'\n:c\nE",
+        "psql <<'E'\n\\set c '\\\\! r\\155 x'\n:c\nE",
+        "sqlite3 a.db <<'E'\n.\"sh\\145ll\" r'm' x\nE",
+        "sqlite3 a.db <<'E'\n.shell \"r\\155 x\"\nE",
+        "sqlite3 a.db <<'E'\n.once \"|r\\155 x\"\nselect 1;\nE",
+        "sqlite3 a.db <<'E'\n.read \"\\174r'm' x\"\nE",
+        "sqlite3 a.db <<'E'\n.sh r\"\\155\" x\nE",
+    ])
+    func `a command that cannot be read as it stands is held`(command: String) throws {
+        #expect(try danger(command) != nil)
+    }
+
     @Test(arguments: [
         "psql -c \"select E'a\\\\n' || b\"",
         "psql <<'E'\n\\d a\n\\o |less\nselect * from b;\nE",
@@ -706,6 +736,20 @@ struct DangerTests {
         "psql -v ON_ERROR_STOP=1 -f a.sql",
         "psql -c 'select 5 !!'",
         "sqlite3 -header -column a.db 'select 1'",
+        "psql <<'E'\n\\o out.txt\nselect 1;\n\\o\nE",
+        "psql <<'E'\nselect 1 \\g 'out put.txt'\nE",
+        "psql <<'E'\nselect 1 \\g (format=csv) out.csv\nE",
+        "psql <<'E'\n\\echo 'a\\tb'\nE",
+        "psql <<'E'\n\\set a 5\nselect * from b where c = :a;\nE",
+        "psql <<'E'\n\\set a `date +%H:%M`\n\\echo :a\nE",
+        "psql <<'E'\n\\copy (select 'a\\tb') to out.csv\nE",
+        "psql <<'E'\n\\setenv PGTZ 'UTC'\nselect a::date from b;\nE",
+        "psql -c \"select regexp_replace(a, '(\\w+) (b)', '\\2 \\1') from c\"",
+        "psql -c 'select * from program'",
+        "psql -c 'select * from program; select 1'",
+        "sqlite3 a.db <<'E'\n.separator \"\\t\"\nselect 1;\nE",
+        "sqlite3 a.db <<'E'\n.mode csv\n.once \"out put.csv\"\nselect 1;\nE",
+        "sqlite3 a.db <<'E'\n.print \"a\\n\"\nE",
     ])
     func `and what only looks like them`(command: String) throws {
         #expect(try danger(command) == nil)
@@ -721,7 +765,7 @@ struct DangerTests {
                 #expect(DatabaseText(bytes, hasQuotedNames: hasQuotedNames).commands.allSatisfy { $0.upperBound <= bytes.count }, "\(String(decoding: bytes, as: UTF8.self))")
             }
         }
-        for part in ["a;", "\\a", "\\a ", "\\g |a ", "\\g '|a' ", "\\!a\n", "`", "edit(", "edit( ", "program ", "program $", "program '", "$", "$a", ";", " ", "'", "\\o `a` ", "/*", "--", "program /*", "program $a$", "edit('", "\\setenv a '", "\\'", "|'", "!!"] {
+        for part in ["a;", "\\a", "\\a ", "\\g |a ", "\\g '|a' ", "\\!a\n", "`", "edit(", "edit( ", "program ", "program $", "program '", "$", "$a", ";", " ", "'", "\\o `a` ", "/*", "--", "program /*", "program $a$", "edit('", "\\setenv a '", "\\'", "|'", "!!", "\\o 'a", "\\echo `:a", "\\o :a ", "to program ", ".sh \"\\"] {
             for start in ["", "edit(", "program ", "\\echo ", "\\g "] {
                 let bytes = Array((start + String(repeating: part, count: 100_000 / part.utf8.count)).utf8)
                 let time = ContinuousClock().measure { _ = DatabaseText(bytes, hasQuotedNames: false) }

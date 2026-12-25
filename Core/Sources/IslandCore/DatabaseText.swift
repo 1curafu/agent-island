@@ -3,7 +3,8 @@ import Foundation
 /// What the client of a database does with a text besides sending it: it starts programs and writes files.
 ///
 /// Each client reads its text in a way of its own, and which one it is does not matter here: whatever starts a program in one
-/// of them counts in all. Tried with psql 18 and sqlite3 3.54; mysql, snowsql, sqlcmd and cockroach by their documentation.
+/// of them counts in all. A command that the client puts together itself, out of escapes, variables or pieces, is not known.
+/// What a statement puts together in the database cannot be seen here. Tried with psql 18 and sqlite3 3.54; mysql, snowsql, sqlcmd and cockroach by their documentation.
 struct DatabaseText {
     /// Where the texts for a shell are.
     private(set) var commands: [Range<Int>] = []
@@ -56,17 +57,21 @@ struct DatabaseText {
     private mutating func readDot(_ line: Range<Int>) {
         var start = skipSpace(from: line.lowerBound, to: line.upperBound)
         guard start < line.upperBound else { return }
+        let hasEscapes = bytes[line].firstIndex(of: UInt8(ascii: "\"")).map { bytes[$0..<line.upperBound].contains(UInt8(ascii: "\\")) } ?? false
         var name: String, rest: Int
         if bytes[start].isQuote, let end = bytes[(start + 1)..<line.upperBound].firstIndex(of: bytes[start]) {
             start += 1
             name = end - start > 24 ? "" : String(decoding: bytes[start..<end], as: UTF8.self)
             rest = end + 1
+            if hasEscapes, name.contains("\\") { startsUnknown = true }
         } else {
             (name, rest) = word(at: start, to: line.upperBound)
         }
         guard !name.isEmpty else { return }
         if "shell".hasPrefix(name) || "system".hasPrefix(name) { addCommand(rest..<line.upperBound) }
         readPipes(rest..<line.upperBound)
+        let starters = ["shell", "system", "output", "once", "excel", "read", "import", "open"]
+        if hasEscapes, starters.contains(where: { $0.hasPrefix(name) }) { startsUnknown = true }
         let writers = ["output", "once", "excel", "log", "trace", "save", "backup", "clone", "cd"]
         if writers.contains(where: { $0.hasPrefix(name) }) { writesFiles = true }
     }
@@ -102,6 +107,7 @@ struct DatabaseText {
             case let letter where letter.isNamePart:
                 let (word, next) = word(at: index, to: line.upperBound), name = word.prefix { $0 != "\\" }
                 given = given ?? next
+                readArguments(next..<line.upperBound, of: name)
                 switch name {
                 case "P":
                     addCommand(next..<line.upperBound)
@@ -120,6 +126,45 @@ struct DatabaseText {
         guard let given else { return }
         readPipes(given..<line.upperBound)
         if !hasQuotedNames { readBackquotes(given..<line.upperBound) }
+    }
+
+    /// Whether psql takes what is given to a command as it stands: 'a\155' is "am", 'a'b is "ab", and :a is a variable.
+    private mutating func readArguments(_ range: Range<Int>, of name: Substring) {
+        let isStarter = ["setenv", "o", "out", "g", "gx", "w", "write"].contains(name)
+        var index = range.lowerBound, isQuoted = false
+        func startsVariable(at index: Int) -> Bool {
+            guard bytes[index] == ":", bytes[index - 1] != ":", index + 1 < bytes.count else { return false }
+            return bytes[index + 1].isQuote || bytes[index + 1] == "{" || bytes[index + 1].isNamePart && !bytes[index + 1].isDigit
+        }
+        while index < range.upperBound {
+            let byte = bytes[index], before = bytes[index - 1]
+            index += 1
+            if isQuoted {
+                if byte == "\\" {
+                    if isStarter || name == "set" { startsUnknown = true }
+                    return
+                }
+                guard byte == "'" else { continue }
+                isQuoted = false
+                if isStarter, index < range.upperBound, !bytes[index].isSpace, !";)".utf8.contains(bytes[index]) { startsUnknown = true }
+                continue
+            }
+            switch byte {
+            // The next command, or the rest of the line as it stands.
+            case "\\": return
+            case "|" where before.isSpace: return
+            case "'":
+                isQuoted = true
+                if isStarter, !before.isSpace, !"=(".utf8.contains(before) { startsUnknown = true }
+            case "`":
+                let end = bytes[index...].firstIndex(of: UInt8(ascii: "`")) ?? bytes.count
+                if !hasQuotedNames, (index..<end).contains(where: startsVariable) { startsUnknown = true }
+                index = end + 1
+            case ":" where isStarter && startsVariable(at: index - 1): startsUnknown = true
+            default: break
+            }
+            if startsUnknown { return }
+        }
     }
 
     private mutating func readPipes(_ range: Range<Int>) {
@@ -153,13 +198,14 @@ struct DatabaseText {
     // MARK: Words of the statements
 
     private mutating func readWords() {
-        var index = 0, isEditing = false
+        var index = 0, isEditing = false, last = ""
         while let start = bytes[index...].firstIndex(where: \.isNamePart) {
             index = bytes[start...].firstIndex { !$0.isNamePart } ?? bytes.count
-            guard index - start < 10 else { continue }
-            switch String(decoding: bytes[start..<index], as: UTF8.self).lowercased() {
+            let name = index - start > 10 ? "" : String(decoding: bytes[start..<index], as: UTF8.self).lowercased()
+            defer { last = name }
+            switch name {
             case "copy", "outfile", "dumpfile", "writefile", "lo_export", "vacuum", "attach", "export": writesFiles = true
-            case "program": index = readProgram(at: index)
+            case "program": index = readProgram(at: index, after: last)
             case "edit":
                 // "edit(value, 'command')" in sqlite3. The command can be put together in any way.
                 var open = index
@@ -176,9 +222,14 @@ struct DatabaseText {
 
     /// "copy a to program 'command'"
     /// - Returns: where to go on.
-    private mutating func readProgram(at index: Int) -> Int {
+    private mutating func readProgram(at index: Int, after last: String) -> Int {
         var start = skipComments(from: index)
+        // Where a comment ends is not the same everywhere.
+        if last == "to" || last == "from", start != skipSpace(from: index, to: bytes.count) { startsUnknown = true }
         guard start < bytes.count else { return start }
+        // A table can have this name: "select a from program".
+        let isText = bytes[start].isQuote || "$EeUu".utf8.contains(bytes[start])
+        if last == "to" && !isText || last == "from" && bytes[start] == ":" { startsUnknown = true }
         if ShellWord.Unknown.contains(bytes[start]) { startsUnknown = true }
         let isEscaped = bytes[start] == "E" || bytes[start] == "e"
         if isEscaped { start += 1 }
