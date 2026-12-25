@@ -898,12 +898,22 @@ private struct DangerSearch {
         }
     }
 
+    /// Options of package managers that take no value. A "--no-" says nothing: npm looks for one behind "--no-otp" as well.
+    private static let flags: Set = [
+        "--provenance", "--json", "--silent", "--force", "--ignore-scripts", "--recursive", "-r", "--no-git-checks", "--build", "--skip-existing",
+    ]
+
     /// "--dry-run", and nothing that takes it back: "--no-dry-run", "--dry-run false", or "--no-dry", which npm reads as the same.
     private static func isTrial(_ name: String, _ arguments: [ShellWord]) -> Bool {
-        // Yarn does not know the option and publishes, and bun may take it for the value of the one before it.
-        guard name != "yarn", name != "bun", arguments.allSatisfy(\.isKnown) else { return false }
+        // Yarn does not know the option and publishes.
+        guard name != "yarn", arguments.allSatisfy(\.isKnown) else { return false }
         let texts = arguments.map(\.text)
         guard let trial = texts.prefix(while: { $0 != "--" }).firstIndex(of: "--dry-run") else { return false }
+        // "npm publish --otp --dry-run" publishes, with "--dry-run" for the password. Cargo and uv refuse that.
+        if trial > 0, name != "cargo", name != "uv" {
+            let before = texts[trial - 1]
+            guard before.first != "-" || before.contains("=") || flags.contains(before) else { return false }
+        }
         let about = texts.filter { text in
             guard text.first == "-" else { return false }
             var option = text.drop { $0 == "-" }.prefix { $0 != "=" }

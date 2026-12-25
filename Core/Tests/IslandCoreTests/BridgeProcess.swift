@@ -47,18 +47,21 @@ final class BridgeProcess: Sendable {
         }
         process.standardOutput = childEnd
 
-        let (exits, continuation) = AsyncStream.makeStream(of: Int32.self)
-        process.terminationHandler = { continuation.yield($0.terminationStatus); continuation.finish() }
+        let (exits, continuation) = AsyncStream.makeStream(of: (status: Int32, seconds: Double).self)
         let start = ContinuousClock.now
+        // The time is taken here: a task would first wait until the other tests leave it a thread.
+        process.terminationHandler = {
+            continuation.yield(($0.terminationStatus, start.duration(to: .now) / .seconds(1)))
+            continuation.finish()
+        }
         try process.run()
         try? childEnd.close()
 
         processID = process.processIdentifier
         input = stdin.fileHandleForWriting
         exit = Task {
-            var status: Int32 = -1
-            for await value in exits { status = value }
-            return (status, start.duration(to: .now) / .seconds(1))
+            for await end in exits { return end }
+            return (-1, .infinity)
         }
 
         // The program may exit without reading everything.

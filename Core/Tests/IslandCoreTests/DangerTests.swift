@@ -362,6 +362,7 @@ struct DangerTests {
         ("yarn workspace a publish", .publishes), ("yarn workspace a npm publish", .publishes), ("yarn workspaces foreach -A npm publish", .publishes),
         ("npm publish --dry-run --dry-run=false", .publishes), ("npm publish --dry-run --no-dry", .publishes), ("npm publish --dry-run --dry-r=false", .publishes),
         ("npm publish --dry-run -no-dry-run", .publishes), ("npm publish --dry-run $X", .publishes), ("bun publish --tag --dry-run", .publishes),
+        ("npm publish --otp --dry-run", .publishes), ("npm publish --no-otp --dry-run", .publishes), ("npm publish --access --dry-run", .publishes), ("pnpm publish --registry --dry-run", .publishes),
         ("yarn publish --dry-run", .publishes), ("yarn workspace a exec rm x", .deletes), ("yarn workspaces foreach -A exec rm x", .deletes),
         ("yarn --cwd b workspace a dlx rimraf y", .deletes), ("yarn workspaces foreach -A --include a npm publish", .publishes),
         ("npm publish -- --dry-run", .publishes), ("uv --directory run run rm x", .deletes),
@@ -386,7 +387,8 @@ struct DangerTests {
         "node -e \"set.delete('x')\"", "node -e \"localStorage.removeItem('x')\"", "python3 -c \"print(open('.zshrc').read())\"", "python3 -c \"print('a'.replace('a', 'b'))\"", "uv run pytest", "uv run python app.py", "uv sync",
         "uv pip install x", "poetry run pytest", "npx eslint .", "npx prettier --write src", "npm exec eslint", "pnpm exec tsc", "npm run x", "npm install x", "mise install", "bundle exec rspec",
         "gh pr view 12", "gh pr create --fill", "gh pr checks", "gh repo view", "gh repo create x --private", "gh api repos/x/y", "gh release list", "git subtree add --prefix x y z", "git lfs pull",
-        "npm publish --dry-run", "npm publish --access public --dry-run", "npm publish --tag=next --dry-run", "yarn workspace a run build", "yarn workspaces foreach -A run build", "cargo publish --dry-run", "npm run publish", "npm view publish", "bun run build", "bun -e \"console.log(1)\"", "claude mcp list", "codex mcp list", "crontab -l", "crontab -u me -l", "launchctl list", "launchctl print gui/501", "cat ~/.codex/rules/default.rules",
+        "npm publish --dry-run", "npm publish --access public --dry-run", "npm publish --tag=next --dry-run", "npm publish --provenance --dry-run", "pnpm publish --no-git-checks --dry-run", "cargo publish --allow-dirty --dry-run",
+        "cargo publish -p x --dry-run", "bun publish --dry-run", "yarn workspace a run build", "yarn workspaces foreach -A run build", "cargo publish --dry-run", "npm run publish", "npm view publish", "bun run build", "bun -e \"console.log(1)\"", "claude mcp list", "codex mcp list", "crontab -l", "crontab -u me -l", "launchctl list", "launchctl print gui/501", "cat ~/.codex/rules/default.rules",
         "echo x > .claude/skills/a.md",
     ])
     func `and nothing beside it`(command: String) throws {
@@ -483,7 +485,8 @@ struct DangerTests {
         #expect(try request("mcp__files__read", ["path": "rm"]).danger == nil)
     }
 
-    @Test(arguments: [
+    /// One after another: all at once they leave no thread to the tests that wait for an answer.
+    @Test(.serialized, arguments: [
         "$a ", "a=ls;$a $a ",
         "x", "\"$a\" ", "$(a) ", "a|", "a=b;$a ", "cat <<E\nx\nE\n", "rm x; ", "((a) b) ", "find . -exec ", "sudo env ", "a=$a$a$a;$a ", ">a ",
         "a=1234567890;b=$a$a$a$a$a$a$a$a;c=$b$b$b$b$b$b$b$b;d=$c$c$c$c$c$c$c$c;e=$d$d$d$d$d$d$d$d;f=$e$e$e$e$e$e$e;echo $f;",
