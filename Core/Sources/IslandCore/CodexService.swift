@@ -37,8 +37,8 @@ struct RunningProcess: Equatable {
         var bytes = [UInt8](repeating: 0, count: size)
         guard sysctl(&name, 3, &bytes, &size, nil, 0) == 0, size > 4 else { return nil }
         // Their number, the path of the program with zeros behind it, the arguments and then the environment.
-        let count = bytes.withUnsafeBytes { $0.loadUnaligned(as: Int32.self) }
-        let texts = bytes[4..<size].drop { $0 != 0 }.drop { $0 == 0 }.split(separator: 0, maxSplits: Int(max(count, 0)), omittingEmptySubsequences: false)
+        let count = max(0, bytes.withUnsafeBytes { $0.loadUnaligned(as: Int32.self) })
+        let texts = bytes[4..<size].drop { $0 != 0 }.drop { $0 == 0 }.split(separator: 0, maxSplits: Int(count), omittingEmptySubsequences: false)
         return texts.count > count ? texts.prefix(Int(count)).map { String(decoding: $0, as: UTF8.self) } : nil
     }
 
