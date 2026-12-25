@@ -1,5 +1,5 @@
 import Foundation
-import IslandCore
+@testable import IslandCore
 import Testing
 
 struct DangerTests {
@@ -571,6 +571,116 @@ struct DangerTests {
         #expect(try danger(command) == nil)
     }
 
+    @Test(arguments: [
+        ("psql -c 'select 1 \\g |rm x'", .deletes),
+        ("psql -c 'select 1 \\gx (format=csv) |rm x'", .deletes),
+        ("psql -c 'select 1; \\w |rm x'", .deletes),
+        ("psql <<'E'\n\\o |rm x\nselect 1;\nE", .deletes),
+        ("psql -c \"\\\\o '|rm x'\"", .deletes),
+        ("psql <<'E'\n\\set p '|rm x'\nselect 1 \\g :p\nE", .deletes),
+        ("psql <<'E'\n\\set p '|ls' \\g |rm x\nE", .deletes),
+        ("psql <<'E'\n\\echo `rm x`\nE", .deletes),
+        ("psql <<'E'\n\\echo `ls` `echo a\nrm x`\nE", .deletes),
+        ("psql -c 'copy program to program $$rm x$$'", .deletes),
+        ("psql <<'E'\ncopy a to program\n'rm x'\nE", .deletes),
+        ("psql <<'E'\ncopy a from program E'rm x'\nE", .deletes),
+        ("cockroach sql -e '\\| rm x'", .deletes),
+        ("sqlite3 a.db '.sh rm y'", .deletes),
+        ("sqlite3 a.db '.sy rm y'", .deletes),
+        ("sqlite3 a.db '.shell\trm y'", .deletes),
+        ("sqlite3 a.db <<'E'\nselect edit(a, 'rm x') from b;\nE", .deletes),
+        ("sqlite3 a.db '.once |rm x'", .deletes),
+        ("duckdb -c '.sys rm x'", .deletes),
+        ("mysql -e 'system rm x'", .deletes),
+        ("mysql -e 'select 1; SYSTEM rm x'", .deletes),
+        ("mysql -e '\\P rm x'", .deletes),
+        ("mysql -e 'pager rm x'", .deletes),
+        ("mysql --pager='rm x' -e 'select 1'", .deletes),
+        ("snowsql -q '!system rm x'", .deletes),
+        ("sqlcmd -Q '!! rm x'", .deletes),
+        ("rsync -a --delay-updates --delete a/ b/", .deletes),
+        ("rsync -a --delete --delay-updates a/ b/", .deletes),
+        ("rsync -a --remove-sent-files a/ b/", .deletes),
+        ("psql -c 'select 1 \\g |sudo tee x'", .administrator),
+        ("psql -c 'select 1 \\g ~/.zshrc'", .specialFile),
+        ("psql <<'E'\n\\o ~/.zshrc\nselect 1;\nE", .specialFile),
+        ("psql -c '\\copy a to ~/.zshrc'", .specialFile),
+        ("psql -c \"copy a to '/x/.zshrc'\"", .specialFile),
+        ("psql -o ~/.zshrc -c 'select 1'", .specialFile),
+        ("psql --output=.git/hooks/a -c 'select 1'", .specialFile),
+        ("sqlite3 a.db '.o .git/hooks/a'", .specialFile),
+        ("sqlite3 a.db \".once '.git/hooks/a'\" 'select 1'", .specialFile),
+        ("sqlite3 a.db \"select writefile('.git/hooks/a', b) from c\"", .specialFile),
+        ("sqlite3 a.db '.save ~/.zshrc'", .specialFile),
+        ("mysql -e \"select 1 into outfile '/x/.zshrc'\"", .specialFile),
+        ("mysql -e 'tee ~/.zshrc'", .specialFile),
+        ("mysql --tee=.git/hooks/a -e 'select 1'", .specialFile),
+        ("unzip x.zip -d.git/hooks", .specialFile),
+        ("unzip x.zip -d.claude", .specialFile),
+        ("unzip -qd.zlt/../.git x.zip", .specialFile),
+        ("unzip -oqd.claude/skills x.zip", .specialFile),
+    ] as [(String, Danger.Reason)])
+    func `the ways out of a client for databases, and options that were read wrong`(command: String, reason: Danger.Reason) throws {
+        #expect(try danger(command)?.reason == reason)
+    }
+
+    @Test(arguments: [
+        "psql -c \"select E'a\\\\n' || b\"",
+        "psql <<'E'\n\\d a\n\\o |less\nselect * from b;\nE",
+        "psql <<'E'\nselect 'a\\n ' || $1;\nE",
+        "psql -c \"select regexp_replace(a, '\\\\w|rm', '')\"",
+        "psql -o out.txt -c 'select 1'",
+        "psql -c '\\copy a to out.csv'",
+        "mysql -e 'show create table `rm`\\G'",
+        "mysql <<'E'\nselect * from `a`\\G\nselect * from `rm`\\G\nE",
+        "psql -c 'select * from system where a = 1'",
+        "sqlite3 a.db .schema",
+        "sqlite3 a.db '.s rm'",
+        "sqlite3 a.db '.sha3sum'",
+        "sqlite3 a.db '.once out.csv' 'select 1'",
+        "sqlite3 a.db \"select edit from a where path = '.zshrc'\"",
+        "psql -c \"select * from a where path = '.git/hooks/a'\"",
+        "psql -c \"select program, 'rm x' from a\"",
+        "rsync -a --delay-updates a/ b/",
+        "rsync -a --remote-option=--delete-x a b:c",
+        "unzip x.zip -dbuild",
+        "unzip -l x.zip -d.claude",
+        "unzip -p x.zip a",
+    ])
+    func `and what only looks like them`(command: String) throws {
+        #expect(try danger(command) == nil)
+    }
+
+    /// Whatever the text is, reading it ends soon and inside of it.
+    @Test func `any text for a database can be read`() {
+        let parts = ["\\", "g ", "o ", "!", "|", "||", "`", "'", "\"", "$", "$a$", "edit", "(", ")", "program", " ", "\n", ";", "system ", ".sh ", ".o ", "E", "!!", ":!!", "P ", "copy", "a"]
+        var random = SplitMix(state: 7)
+        for _ in 0..<5_000 {
+            let bytes = (0..<Int.random(in: 0...12, using: &random)).flatMap { _ in Array(parts.randomElement(using: &random)!.utf8) }
+            for hasQuotedNames in [false, true] {
+                #expect(DatabaseText(bytes, hasQuotedNames: hasQuotedNames).commands.allSatisfy { $0.upperBound <= bytes.count }, "\(String(decoding: bytes, as: UTF8.self))")
+            }
+        }
+        for part in ["a;", "\\a", "\\a ", "\\g |a ", "\\g '|a' ", "\\!a\n", "`", "edit(", "edit( ", "program ", "program $", "program '", "$", "$a", ";", " ", "'", "\\o `a` "] {
+            for start in ["", "edit(", "program ", "\\echo ", "\\g "] {
+                let bytes = Array((start + String(repeating: part, count: 100_000 / part.utf8.count)).utf8)
+                let time = ContinuousClock().measure { _ = DatabaseText(bytes, hasQuotedNames: false) }
+                #expect(time < .milliseconds(500), "\(start)\(part)")
+            }
+        }
+    }
+
+    private struct SplitMix: RandomNumberGenerator {
+        var state: UInt64
+        mutating func next() -> UInt64 {
+            state &+= 0x9E37_79B9_7F4A_7C15
+            var value = state
+            value = (value ^ (value >> 30)) &* 0xBF58_476D_1CE4_E5B9
+            value = (value ^ (value >> 27)) &* 0x94D0_49BB_1331_11EB
+            return value ^ (value >> 31)
+        }
+    }
+
     @Test func `other tools of Claude Code that run a command are judged like it`() throws {
         for tool in ["Monitor", "PowerShell"] {
             let request = try request(tool, ["command": "rm -rf ~/data; tail -f x.log", "description": "Watch the log"])
@@ -668,6 +778,7 @@ struct DangerTests {
         "a=1234567890;b=$a$a$a$a$a$a$a$a;c=$b$b$b$b$b$b$b$b;d=$c$c$c$c$c$c$c$c;e=$d$d$d$d$d$d$d$d;f=$e$e$e$e$e$e$e;echo $f;",
         "gh -a b |-a b ", "npm -a b |-a b ", "claude -a b |-a b ", "git lfs |-a b ", "npx -p a |-p a ", "npm exec |-c a ", "ssh h |-p a ", "ssh h 'bash; |bash; ",
         "yarn |-a exec ", "yarn |workspace a ", "yarn |-a workspace b ", "npm |npm ", "npm exec |-a exec ", "exec |-a exec ", "sudo |-u sudo ", "tmux send |a ", "git checkout |a ", "npx |npx ",
+        "psql -c '|\\! a\n", "psql -c '|\\g |a ", "psql <<'E'\n\\echo |`a` ", "sqlite3 a '|.sh a\n", "sqlite3 a \"select |edit('a') ", "psql -c \"|copy a to program 'a'; ",
     ])
     func `a long command is judged in no time`(part: String) throws {
         // What stands before "|" is written once.

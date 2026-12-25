@@ -604,7 +604,7 @@ private struct DangerSearch {
 
         if let helper = Helper.all[name] { return help(helper, name, words, input: input, level: level) }
         if let acts = Act.all[name] { judge(acts, program, arguments) }
-        if KnownPrograms.databases.contains(name) { database(program, arguments, input: input, level: level) }
+        if KnownPrograms.databases.contains(name) { database(name, program, arguments, input: input, level: level) }
         if let options = ProgramOptions.all[name] {
             for text in options.long.flatMap({ Self.values(of: options.letters.first, long: $0, isShort: !options.isOneDash, isOneDash: options.isOneDash, in: arguments) }) {
                 let isAction = text.bytes.starts(with: "exec=".utf8)
@@ -1345,29 +1345,17 @@ private struct DangerSearch {
     }
 
     /// Statements that delete, and the ways out to a shell.
-    private mutating func database(_ program: ShellWord, _ arguments: [ShellWord], input: ShellCommand.Input, level: Int) {
+    private mutating func database(_ name: String, _ program: ShellWord, _ arguments: [ShellWord], input: ShellCommand.Input, level: Int) {
         for word in arguments + (known(input) ?? []) {
             searchStatements(in: word, isDatabase: true)
-            var start = 0
-            for line in word.bytes.split(separator: 10, omittingEmptySubsequences: false) {
-                defer { start += line.count + 1 }
-                let blanks = line.prefix(while: \.isBlank).count, text = String(decoding: line.dropFirst(blanks), as: UTF8.self)
-                func rest(_ count: Int) -> ShellWord { word.part(start + blanks + count..<start + line.count) }
-                if let sign = [".shell ", ".system "].first(where: text.hasPrefix) {
-                    look(atText: [rest(sign.utf8.count)], by: program, level: level)
-                } else if text.hasPrefix(".") || text.hasPrefix("\\"), let pipe = text.utf8.firstIndex(of: UInt8(ascii: "|")) {
-                    look(atText: [rest(text.utf8.distance(from: text.utf8.startIndex, to: pipe) + 1)], by: program, level: level)
-                }
-                if let shell = text.range(of: "\\!") { look(atText: [rest(text.utf8.distance(from: text.startIndex, to: shell.upperBound))], by: program, level: level) }
-                // "copy a to program 'command'"
-                if let other = text.range(of: "program", options: .caseInsensitive) {
-                    let parts = text[other.upperBound...].split(separator: "'", maxSplits: 2, omittingEmptySubsequences: false)
-                    guard parts.count > 1, parts[0].allSatisfy(\.isWhitespace) else { continue }
-                    let start = text.utf8.distance(from: text.startIndex, to: parts[1].startIndex)
-                    look(atText: [rest(start).part(0..<parts[1].utf8.count)], by: program, level: level)
-                }
-            }
+            let text = DatabaseText(word.bytes, hasQuotedNames: name == "mysql" || name == "mariadb")
+            guard text.commands.count <= 500 else { return add(.unknownProgram, program) }
+            for command in text.commands { look(atText: [word.part(command)], by: program, level: level) }
+            if text.writesFiles { judgeNames(in: word) }
         }
+        for pager in Self.values(of: nil, long: "pager", in: arguments) { look(atText: [pager], by: program, level: level) }
+        let files = [("o", "output"), ("L", "log-file"), (nil, "tee")] as [(Character?, String)]
+        for file in files.flatMap({ Self.values(of: $0.0, long: $0.1, in: arguments) }) { write(to: file) }
     }
 
     /// "drop table", "delete from" and the like, whatever is around them.
@@ -1574,7 +1562,10 @@ private struct DangerSearch {
             }
             let (options, others) = ValueOptions.rsync.split(arguments)
             if !ValueOptions.rsync.isTrial(arguments, letter: "n"),
-                let option = options.first(where: { $0.text.hasPrefix("--del") || $0.text == "--remove-source-files" }), option.text != "--delay-updates" {
+                let option = options.first(where: { option in
+                    // "--del" is one of its own, "--delay-updates" deletes nothing.
+                    option.text.hasPrefix("--del") && !option.text.hasPrefix("--dela") || option.text.hasPrefix("--remove-s")
+                }) {
                 add(.deletes, program, option)
             }
             copy(name, program, others.map(Self.remote), into: nil, isRecursive: true)
@@ -1597,7 +1588,9 @@ private struct DangerSearch {
                 Self.values(of: "f", long: "file", in: arguments).forEach { write(to: $0) }
             }
         case "unzip":
-            let isRead = arguments.contains { $0.bytes.first == "-" && $0.text.contains(where: "ltpvZz".contains) }
+            let isRead = ValueOptions(short: "dPx").split(arguments).options.contains { option in
+                option.text.dropFirst().prefix { !"dPx".contains($0) }.contains(where: "ltpvZz".contains)
+            }
             if !isRead { write(into: Self.values(of: "d", in: arguments).last, by: program) }
         case "PlistBuddy", "plistbuddy":
             let commands = Self.values(of: "c", in: arguments)

@@ -407,6 +407,7 @@ Core/Sources/IslandCore/
   ShellWords.swift         new  a command line → the programs it runs
   Danger.swift             new  the rules and what they find
   Programs.swift           new  which programs do what: the tables for the rules
+  DatabaseText.swift       new  commands and files in the text for a database
   Shortcut.swift           new  letter → key on the current layout
   LastingRule.swift        new  which suggestion "Don't ask again" may use
   FileFacts.swift          new  what the bridge knows about an edited file
