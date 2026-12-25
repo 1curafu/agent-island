@@ -8,15 +8,16 @@ struct CodeText: View {
     let text: String
     var red: [Range<String.Index>] = []
     let size: Size
+    /// As high as it may get on the panel.
+    let maxHeight: CGFloat
 
     private static let large = NSFont.monospacedSystemFont(ofSize: 17, weight: .medium)
     static let small = NSFont.monospacedSystemFont(ofSize: 13, weight: .regular)
-    static let maxHeight: CGFloat = 160
 
-    static func size(of text: String, width: CGFloat, upTo largest: Size) -> Size {
+    static func size(of text: String, width: CGFloat, maxHeight: CGFloat, upTo largest: Size) -> Size {
         // Longer texts never fit, and measuring them takes time.
         guard text.utf8.count <= 2000 else { return .scrolling }
-        if largest == .large, height(of: text, font: large, width: width) < lineHeight(large) * 3.5 { return .large }
+        if largest == .large, height(of: text, font: large, width: width) < min(lineHeight(large) * 3.5, maxHeight) { return .large }
         return height(of: text, font: small, width: width) <= maxHeight ? .small : .scrolling
     }
 
@@ -34,7 +35,7 @@ struct CodeText: View {
         case .small:
             code(Self.small)
         case .scrolling:
-            FadingScrollView { code(Self.small) }
+            FadingScrollView(height: maxHeight) { code(Self.small) }
         }
     }
 
@@ -66,8 +67,9 @@ struct CodeText: View {
     }
 }
 
-/// As high as it may get on the panel. Text that runs out of sight fades instead of ending on a full line.
+/// Text that runs out of sight fades instead of ending on a full line.
 struct FadingScrollView<Content: View>: View {
+    let height: CGFloat
     @ViewBuilder let content: Content
 
     private let fade: CGFloat = 12
@@ -76,7 +78,7 @@ struct FadingScrollView<Content: View>: View {
         ScrollView {
             content.padding(.bottom, fade)
         }
-        .frame(height: CodeText.maxHeight)
+        .frame(height: height)
         .mask {
             VStack(spacing: 0) {
                 Color.black

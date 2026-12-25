@@ -24,7 +24,7 @@ final class QuietMode: NSObject {
     @ObservationIgnored private var looking: Task<Void, Never>?
     /// The app you are in.
     @ObservationIgnored private var appInFront = NSWorkspace.shared.frontmostApplication
-    @ObservationIgnored private var isNotificationClicked = false
+    @ObservationIgnored private var hasTakenKeyboard = false
 
     init(
         queue: RequestQueue, reminder: Reminder = Reminder(), mayRest: @escaping () -> Bool,
@@ -37,11 +37,7 @@ final class QuietMode: NSObject {
         self.fullScreenApp = fullScreenApp
         self.holders = holders
         super.init()
-        reminder.onClick = { [weak self] in
-            queue.open()
-            self?.isNotificationClicked = true
-            self?.giveKeyboardBack()
-        }
+        reminder.onClick = { [weak self] in self?.open() }
         // Nobody would hear of an agent that shows nothing while it waits for us.
         reminder.onRefusal = { [weak self] in
             if self?.mayRest() == false { queue.handBack { _ in true } }
@@ -71,14 +67,21 @@ final class QuietMode: NSObject {
         // Only now, and not for a request that comes while you are there: the agent may be in another tab or window.
         queue.handBack { AgentApp.running($0.origin)?.processIdentifier == app.processIdentifier }
         appInFront = app
-        isNotificationClicked = false
+        hasTakenKeyboard = false
     }
 
-    /// macOS brings the app of a clicked notification to the front, before or after it tells of the click. The panel
-    /// needs no keyboard, and what you type next is not meant for it.
+    /// Shows what is held back, after a click on a notification or on the app itself.
+    func open() {
+        queue.open()
+        hasTakenKeyboard = true
+        giveKeyboardBack()
+    }
+
+    /// macOS brings the app you have clicked to the front, before or after it tells of the click. The panel needs no
+    /// keyboard, and what you type next is not meant for it.
     @objc private func giveKeyboardBack() {
-        guard isNotificationClicked, NSApp.isActive else { return }
-        isNotificationClicked = false
+        guard hasTakenKeyboard, NSApp.isActive else { return }
+        hasTakenKeyboard = false
         guard let appInFront else { return }
         NSApp.yieldActivation(to: appInFront)
         appInFront.activate(from: .current)

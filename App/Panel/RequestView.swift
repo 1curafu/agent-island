@@ -18,7 +18,7 @@ struct RequestView: View {
                 .arriving(hasArrived, after: 0.06)
             // The eyes are beside this, at the size of the whole panel's movement.
             VStack(alignment: .leading, spacing: 8) {
-                CodeText(text: request.headline, red: request.danger?.parts ?? [], size: headlineSize)
+                CodeText(text: request.headline, red: request.danger?.parts ?? [], size: headlineSize, maxHeight: model.geometry.scrollHeight)
                     .arriving(hasArrived, after: 0.06)
                 explanation
                     .arriving(hasArrived, after: 0.09)
@@ -66,18 +66,20 @@ struct RequestView: View {
     @ViewBuilder private var content: some View {
         switch request.content {
         case .text(let text):
-            CodeText(text: text, size: Self.isScrolling(request.content, width: model.geometry.width) ? .scrolling : .small)
+            CodeText(text: text, size: isScrolling ? .scrolling : .small, maxHeight: model.geometry.scrollHeight)
                 .padding(.horizontal, PanelGeometry.padding)
         case .diff(let lines, let rest):
-            DiffView(lines: lines, rest: rest, isScrolling: Self.isScrolling(request.content, width: model.geometry.width))
+            DiffView(lines: lines, rest: rest, isScrolling: isScrolling, maxHeight: model.geometry.scrollHeight)
         case nil: EmptyView()
         }
     }
 
-    private static func isScrolling(_ content: PermissionRequest.Content?, width: CGFloat) -> Bool {
-        switch content {
-        case .text(let text): CodeText.size(of: text, width: width - 2 * PanelGeometry.padding, upTo: .small) == .scrolling
-        case .diff(let lines, let rest): !DiffView.fits(lines, rest: rest, width: width)
+    /// Whether the content is higher than it may be.
+    private var isScrolling: Bool {
+        let (width, maxHeight) = (model.geometry.width, model.geometry.scrollHeight)
+        return switch request.content {
+        case .text(let text): CodeText.size(of: text, width: width - 2 * PanelGeometry.padding, maxHeight: maxHeight, upTo: .small) == .scrolling
+        case .diff(let lines, let rest): !DiffView.fits(lines, rest: rest, width: width, maxHeight: maxHeight)
         case nil: false
         }
     }
@@ -113,13 +115,14 @@ struct RequestView: View {
     }
 
     private var headlineSize: CodeText.Size {
-        CodeText.size(of: request.headline, width: model.geometry.width - textLeading - PanelGeometry.padding, upTo: .large)
+        let width = model.geometry.width - textLeading - PanelGeometry.padding
+        return CodeText.size(of: request.headline, width: width, maxHeight: model.geometry.scrollHeight, upTo: .large)
     }
 
     /// Says how much there is to read where not all of it is in sight.
     private var length: String? {
         var scrolling = headlineSize == .scrolling ? [request.headline] : []
-        if let content = request.content, Self.isScrolling(content, width: model.geometry.width) { scrolling += content.texts }
+        if let content = request.content, isScrolling { scrolling += content.texts }
         guard !scrolling.isEmpty else { return nil }
         return switch PermissionRequest.length(of: scrolling) {
         case .lines(let count): String(localized: "\(count) lines")
