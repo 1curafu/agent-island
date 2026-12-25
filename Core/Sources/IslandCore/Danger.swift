@@ -110,6 +110,8 @@ extension Danger {
         let words = prefix.split(separator: " ", omittingEmptySubsequences: false).map(String.init)
         guard words.count > 1, words.allSatisfy({ !$0.isEmpty && !$0.hasPrefix("-") && $0.utf8.allSatisfy(isPlain) }),
               harmlessStarts[words[0]]?.contains(words[1]) == true else { return true }
+        // Without a script of that name "npm run env program" starts the program.
+        if words[1] == "run", words.count == 2 || words[2] == "env" { return true }
         return isFound(in: prefix, folder: nil)
     }
 

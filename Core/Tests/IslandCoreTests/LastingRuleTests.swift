@@ -45,7 +45,7 @@ struct LastingRuleTests {
     }
 
     @Test(arguments: [
-        "npm run *", "npm run:*", "npm test *", "npm run build:prod *", "pnpm run build *", "pnpm test:*", "yarn test *", "swift build *",
+        "npm run build *", "npm run lint:*", "npm test *", "npm run build:prod *", "pnpm run build *", "pnpm test:*", "yarn test *", "swift build *",
         "swift test *", "git commit *", "git add:*",
     ])
     func `any end, where none of them is dangerous`(content: String) throws {
@@ -79,6 +79,8 @@ struct LastingRuleTests {
         "yarn create *", "yarn run *", "bun create *", "bun run *", "cargo r *",
         // Takes a program in an option.
         "go test *", "go build *", "go vet *", "go generate *", "cargo test:*", "cargo build *", "rg x *", "python3 manage.py *", "docker compose up *",
+        // Without a script of this name "npm run env rm x" is "env rm x".
+        "npm run *", "npm run:*", "pnpm run *", "npm run env *", "npm run env:*", "npm run env x *",
         // Nobody has looked at it yet.
         "some tool *", "./npm run *", "/tmp/npm run *", "NPM run *", "npm RUN *", "git status *", "npm run a --prefix b *",
         // The sign stands for anything, also in the middle.
