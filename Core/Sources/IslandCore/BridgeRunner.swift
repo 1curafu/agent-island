@@ -22,7 +22,7 @@ public enum BridgeRunner {
 
         let message = BridgeMessage(
             id: UUID(), agent: agent, event: event.name, needsReply: event.isPermissionRequest,
-            payload: event.payload, origin: .current(), files: event.isPermissionRequest ? FileFacts.gather(for: event) : nil
+            payload: event.payload, origin: .current(for: event), files: event.isPermissionRequest ? FileFacts.gather(for: event) : nil
         )
         guard event.isPermissionRequest else {
             try? send(message, to: options.socketPath, deadline: .now + .milliseconds(300)).close()
@@ -104,7 +104,7 @@ private struct Options {
 }
 
 extension Origin {
-    static func current() -> Origin {
+    static func current(for event: HookEvent) -> Origin {
         let environment = ProcessInfo.processInfo.environment
         var parents: [Int32] = []
         var process = getppid()
@@ -113,10 +113,18 @@ extension Origin {
             guard let next = parent(of: process) else { break }
             process = next
         }
-        return Origin(
+        let origin = Origin(
             termProgram: environment["TERM_PROGRAM"], bundleIdentifier: environment["__CFBundleIdentifier"],
             parentPIDs: parents
         )
+        // Only a request leads to a window.
+        guard event.agent == .codex, event.isPermissionRequest else { return origin }
+        // The system names folders without symbolic links, as "/private/tmp".
+        let folder = event.cwd.flatMap { realpath($0, nil) }.map { path in
+            defer { free(path) }
+            return String(cString: path)
+        }
+        return origin.pastCodexService(folder: folder, processes: RunningProcess.all(), folderOf: RunningProcess.folder)
     }
 
     public static func parent(of process: Int32) -> Int32? {
