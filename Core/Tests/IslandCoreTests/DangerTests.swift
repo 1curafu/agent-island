@@ -608,6 +608,7 @@ struct DangerTests {
         ("psql -c \"copy a to '/x/.zshrc'\"", .specialFile),
         ("psql -o ~/.zshrc -c 'select 1'", .specialFile),
         ("psql --output=.git/hooks/a -c 'select 1'", .specialFile),
+        ("psql <<'E'\n\\set a lo_exp ort\nselect :\"a\"(1, '.zshrc');\nE", .specialFile),
         ("sqlite3 a.db '.o .git/hooks/a'", .specialFile),
         ("sqlite3 a.db \".once '.git/hooks/a'\" 'select 1'", .specialFile),
         ("sqlite3 a.db \"select writefile('.git/hooks/a', b) from c\"", .specialFile),
@@ -737,6 +738,16 @@ struct DangerTests {
         "psql <<'E'\n\\set a '; copy b to program'\nselect 1 \\::a 'ls';\nE",
         "psql <<'E'\n\\set a '; copy b to program'\nselect 1::int\\::a 'ls';\nE",
         "psql <<'E'\ndo $$ begin raise exception '%', 'copy b to program'; end $$;\nselect 2 + :LAST_ERROR_MESSAGE 'ls';\nE",
+        "psql <<'E'\nselect 1; :SQLSTATE 'ls';\nE",
+        "psql <<'E'\nselect 1; :SERVER_VERSION_NAME 'ls';\nE",
+        "psql <<'E'\nselect 'copy b to program' as c \\gset\\echo\\echo\\echo\\echo\\echo\\echo\n:c 'ls';\nE",
+        "psql <<'E'\n\\set a 'begin copy b to pro' 'gram ''ls''; end'\ndo :'a';\nE",
+        "psql <<'E'\n\\set a 'begin copy b to pro' 'gram ''ls''; end'\nDO /* b */ :'a';\nE",
+        "psql <<'E'\n\\set a 'begin copy b to pro' 'gram ''ls''; end'\ndo language plpgsql :'a';\nE",
+        "psql -v c='begin end' <<'E'\ndo :'c';\nE",
+        "psql <<'E'\n\\set a 'copy b to pro' 'gram ''ls'''\nselect :'a' \\gexec\nE",
+        "psql <<'E'\n\\set a 'begin copy b to pro' 'gram ''ls''; end'\ncreate function f() returns void language plpgsql as :'a';\nE",
+        "psql <<'E'\n\\set a 'copy b to pro' 'gram ''ls'''\ncall c(:'a'); execute d;\nE",
     ])
     func `a command that cannot be read as it stands is held`(command: String) throws {
         #expect(try danger(command) != nil)
@@ -793,6 +804,10 @@ struct DangerTests {
         "psql <<'E'\nselect id as c from a \\gset\nselect * from b where d = :'c' and e = f::text;\nE",
         "psql -v ON_ERROR_STOP=1 -c \"select 'a:b'\"",
         "psql \"postgresql://user:password@localhost:5432/a\" <<'E'\nselect id as c from a \\gset\nselect * from b where d = :'c';\nE",
+        "psql <<'E'\n\\set a 5\ninsert into b values (:'a') on conflict (c) do nothing;\nE",
+        "psql <<'E'\n\\set a 5\ninsert into b values (:'a') on conflict (c) do update set d = 1;\nE",
+        "psql <<'E'\n\\set a b\ninsert into :\"a\" (c) values (1);\nE",
+        "psql <<'E'\nselect 1;\n\\echo :ROW_COUNT :ERROR\nselect '10:30', 'a: B';\nE",
     ])
     func `and what only looks like them`(command: String) throws {
         #expect(try danger(command) == nil)

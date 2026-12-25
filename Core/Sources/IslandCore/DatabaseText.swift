@@ -14,12 +14,15 @@ struct DatabaseText {
     private(set) var variables = Variables()
 
     /// psql's own: ":a" is replaced by what "a" was set to before anything is read, so it can be any part of a command. In
-    /// quotes, ":'a'", it stays a value.
+    /// quotes, ":'a'", it stays a value, which can still be run: "do :'a'".
     struct Variables {
         var areSet = false
         var areUsed = false
+        var areUsedInQuotes = false
+        /// Something in the text takes a value for statements.
+        var areRun = false
 
-        var hideCommand: Bool { areSet && areUsed }
+        var hideCommand: Bool { areSet && (areUsed || areUsedInQuotes && areRun) }
 
         mutating func set(_ name: String) {
             // Those psql itself reads take only words it knows.
@@ -28,7 +31,10 @@ struct DatabaseText {
         }
 
         static func + (first: Variables, second: Variables) -> Variables {
-            Variables(areSet: first.areSet || second.areSet, areUsed: first.areUsed || second.areUsed)
+            Variables(
+                areSet: first.areSet || second.areSet, areUsed: first.areUsed || second.areUsed,
+                areUsedInQuotes: first.areUsedInQuotes || second.areUsedInQuotes, areRun: first.areRun || second.areRun
+            )
         }
     }
 
@@ -126,7 +132,9 @@ struct DatabaseText {
                 index = line.upperBound
             case "|": given = given ?? index
             case let letter where letter.isNamePart:
-                let (word, next) = word(at: index, to: line.upperBound), name = word.prefix { $0 != "\\" }
+                // Its name ends at the next command as well: "\\gset\\echo".
+                let end = bytes[index..<line.upperBound].firstIndex(of: UInt8(ascii: "\\")) ?? line.upperBound
+                let (name, next) = word(at: index, to: end)
                 given = given ?? next
                 readArguments(next..<line.upperBound, of: name)
                 switch name {
@@ -152,7 +160,7 @@ struct DatabaseText {
     }
 
     /// Whether psql takes what is given to a command as it stands: 'a\155' is "am", 'a'b is "ab", and :a is a variable.
-    private mutating func readArguments(_ range: Range<Int>, of name: Substring) {
+    private mutating func readArguments(_ range: Range<Int>, of name: String) {
         let takesFile = ["o", "out", "g", "gx", "w", "write"].contains(name), isStarter = takesFile || name == "setenv"
         var index = range.lowerBound, isQuoted = false
         func startsVariable(at index: Int) -> Bool {
@@ -228,6 +236,11 @@ struct DatabaseText {
             switch String(decoding: bytes[start..<index], as: UTF8.self).lowercased() {
             case "copy", "outfile", "dumpfile", "writefile", "lo_export", "vacuum", "attach", "export": writesFiles = true
             case "program": index = readProgram(at: index)
+            case "execute", "gexec", "function", "procedure": variables.areRun = true
+            case "do":
+                // Not "on conflict do nothing"
+                let next = skipComments(from: index)
+                if bytes[next...].first == ":" || word(at: next, to: bytes.count).text.lowercased() == "language" { variables.areRun = true }
             case "edit":
                 // "edit(value, 'command')" in sqlite3. The command can be put together in any way.
                 var open = index
@@ -280,12 +293,22 @@ struct DatabaseText {
                 index += 1
                 continue
             }
+            if bytes[index].isQuote {
+                variables.areUsedInQuotes = true
+                // It can be the name of a function that writes a file.
+                if let end = bytes[(index + 1)...].prefix(65).firstIndex(of: bytes[index]), bytes[skipSpace(from: end + 1, to: bytes.count)...].first == "(" {
+                    writesFiles = true
+                }
+                continue
+            }
             let end = bytes[index...].firstIndex { !$0.isVariablePart } ?? bytes.count
             guard end > index else { continue }
             variables.areUsed = true
-            // psql fills these.
+            // psql fills those in capitals. These are always numbers, true or false.
             let name = end - index > 24 ? "" : String(decoding: bytes[index..<end], as: UTF8.self)
-            if ["LAST_ERROR_MESSAGE", "DBNAME", "USER", "HOST", "PORT", "HISTFILE"].contains(name) { variables.areSet = true }
+            let numbers = ["ROW_COUNT", "ERROR", "SHELL_ERROR", "SHELL_EXIT_CODE", "VERSION_NUM", "SERVER_VERSION_NUM", "LASTOID"]
+            let isOwn = bytes[index].isCapital && bytes[index..<end].allSatisfy { $0.isCapital || $0.isDigit || $0 == "_" }
+            if isOwn, !numbers.contains(name) { variables.areSet = true }
             index = end
         }
     }
@@ -354,5 +377,6 @@ private extension UInt8 {
     var isSpace: Bool { self == 32 || self >= 9 && self <= 13 }
     /// Of a name in psql, which can have letters of any language.
     var isVariablePart: Bool { isNamePart || self >= 0x80 }
+    var isCapital: Bool { self >= 65 && self <= 90 }
     var isQuote: Bool { self == "'" || self == "\"" }
 }
