@@ -85,6 +85,16 @@ class PrivateHistory(unittest.TestCase):
         self.commit("a.txt", "nothing")
         self.assertEqual(self.check("HEAD~1..HEAD"), [])
 
+    def test_in_a_file_that_git_takes_for_binary(self):
+        self.commit("a.bin", f"\0\n{HOME}\n")
+        self.commit("b.txt", HOME)
+        self.commit(".gitattributes", "b.txt -diff\n")
+        self.commit("b.txt", f"{HOME}/more")
+        self.git("rm", "-q", "a.bin", "b.txt")
+        self.git("commit", "-q", "-m", "Remove them")
+        self.assertEqual(self.check(), [])
+        self.assertEqual(len(self.check("HEAD~5..HEAD")), 3)
+
     def test_in_a_message(self):
         self.commit("a.txt", "more", message=f"Change\n\nSeen in {HOME}")
         self.assertEqual(len(self.check("HEAD~1..HEAD")), 1)

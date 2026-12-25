@@ -49,7 +49,7 @@ def check(folder=".", commits=None):
             message = git(folder, "show", "-s", "--format=%B", commit)
             problems += [f"message of {commit[:9]}: {kind}" for kind in findings(message)]
             path = "?"
-            changes = git(folder, "show", "--format=", "--unified=0", "--no-color", "--no-ext-diff", "--no-renames", "-m", commit)
+            changes = git(folder, "show", "--format=", "--unified=0", "--no-color", "--no-ext-diff", "--no-textconv", "--text", "--no-renames", "-m", commit)
             for line in changes.split("\n"):
                 if line.startswith("+++ "):
                     path = line[4:].removeprefix("b/").rstrip("\t")
