@@ -21,6 +21,9 @@ final class PanelShadow: NSPanel {
         isReleasedWhenClosed = false
         animationBehavior = .none
         title = "Agent Island"
+        // For VoiceOver there is only the panel.
+        setAccessibilityElement(false)
+        setAccessibilityHidden(true)
 
         shape.shadowColor = .black
         shape.shadowOpacity = Self.strength
