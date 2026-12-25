@@ -23,8 +23,29 @@ public final class RequestQueue {
 
     /// The screen is locked, for example: nobody can see what they would be allowing.
     public var isPaused = false {
-        didSet { if isPaused != oldValue { armsAt = nil } }
+        didSet {
+            guard isPaused != oldValue else { return }
+            armsAt = nil
+            isDeserted = false
+            leaving?.cancel()
+            guard isPaused else { return }
+            leaving = Task { [weak self, patience] in
+                try? await Task.sleep(for: patience)
+                guard !Task.isCancelled else { return }
+                self?.isDeserted = true
+            }
+        }
     }
+
+    /// Nobody has been at the screen for a while, but may steer an agent from a phone. One that shows nothing while our hook
+    /// waits would seem to hang there, so it asks itself.
+    private var isDeserted = false {
+        didSet {
+            guard isDeserted else { return }
+            for request in items where !request.agent.asksMeanwhile { answer(request.id, .deferToAgent) }
+        }
+    }
+    @ObservationIgnored private var leaving: Task<Void, Never>?
 
     /// Requests wait without coming on screen by themselves. One that is there leaves it.
     public var isQuiet = false {
@@ -60,19 +81,22 @@ public final class RequestQueue {
     /// The press that asked for a second one.
     @ObservationIgnored private var firstPress: ContinuousClock.Instant?
     @ObservationIgnored private let armDelay: Duration
+    /// How long the screen may be locked before nobody is expected to come back soon.
+    @ObservationIgnored private let patience: Duration
     @ObservationIgnored private let now: () -> ContinuousClock.Instant
 
     public init(
-        armDelay: Duration = .milliseconds(500), holdTime: Duration = .milliseconds(900),
+        armDelay: Duration = .milliseconds(500), holdTime: Duration = .milliseconds(900), patience: Duration = .seconds(60),
         now: @escaping () -> ContinuousClock.Instant = { .now }
     ) {
         self.armDelay = armDelay
         self.holdTime = holdTime
+        self.patience = patience
         self.now = now
     }
 
     public func enqueue(_ request: PermissionRequest, reply: @escaping (HookDecision) -> Void) {
-        guard hasDisplay else { return reply(.deferToAgent) }
+        guard hasDisplay, !isDeserted || request.agent.asksMeanwhile else { return reply(.deferToAgent) }
         replies[request.id] = reply
         items.append(request)
     }

@@ -22,6 +22,7 @@ public struct PermissionRequest: Sendable, Equatable, Identifiable {
     public let transcriptPath: String?
     private let call: ToolCall
     private let turn: Turn
+    private let folder: String?
 
     public enum Content: Sendable, Equatable {
         case text(String)
@@ -84,6 +85,7 @@ public struct PermissionRequest: Sendable, Equatable, Identifiable {
         lastingRule = LastingRule.offered(agent: message.agent, payload: message.payload, danger: danger)
         origin = message.origin
         self.call = call
+        folder = cwd
         turn = Turn(message)
         transcriptPath = turn.isMainClaude ? message.payload["transcript_path"]?.string.flatMap(Self.transcript) : nil
     }
@@ -102,7 +104,10 @@ public struct PermissionRequest: Sendable, Equatable, Identifiable {
 
     /// Whether this is the call that has started.
     func isStarted(by started: StartedCall) -> Bool {
-        turn.isMainClaude && turn.session == started.session && call == ToolCall(started)
+        guard turn.isMainClaude, turn.session == started.session else { return false }
+        let other = ToolCall(started)
+        // The way into the folder it is in already is left out when Claude Code asks, but not when it writes down the start.
+        return call == other || folder.flatMap(other.without) == call
     }
 
     /// Whether this event means that a call allowed before it and not started yet will never run.

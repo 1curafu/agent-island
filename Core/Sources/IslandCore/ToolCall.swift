@@ -18,6 +18,22 @@ struct ToolCall: Equatable {
         name = started.tool
         input = started.input
     }
+
+    private init(name: String?, input: JSONValue?) {
+        self.name = name
+        self.input = input
+    }
+
+    /// Without "cd folder &&" at the start of its command.
+    func without(wayInto folder: String) -> ToolCall? {
+        guard case .object(var fields)? = input, let command = fields["command"]?.string, command.hasPrefix("cd "),
+              let end = command.firstRange(of: " && ") else { return nil }
+        var way = command[command.index(command.startIndex, offsetBy: 3)..<end.lowerBound]
+        if let quote = way.first, quote == "'" || quote == "\"", way.count > 1, way.last == quote { way = way.dropFirst().dropLast() }
+        guard way == folder || way == folder + "/" else { return nil }
+        fields["command"] = .string(String(command[end.upperBound...]))
+        return ToolCall(name: name, input: .object(fields))
+    }
 }
 
 /// A tool that changes one file: which fields of its input say what.

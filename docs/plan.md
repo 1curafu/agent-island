@@ -406,6 +406,7 @@ Core/Sources/IslandCore/
   PanelMotion.swift        new  springs, wing, outline
   ShellWords.swift         new  a command line → the programs it runs
   Danger.swift             new  the rules and what they find
+  Programs.swift           new  which programs do what: the tables for the rules
   Shortcut.swift           new  letter → key on the current layout
   LastingRule.swift        new  which suggestion "Don't ask again" may use
   FileFacts.swift          new  what the bridge knows about an edited file
@@ -634,7 +635,8 @@ public enum HookReply { public static func output(for event: HookEvent, decision
 |---|---|
 | `addRules`, `allow`, `localSettings` or `session`, `Bash` with `touch x` for a `Bash` request | yes, `touch x` |
 | two or three such rules in one entry | yes, all quoted; none if one of them fails |
-| `npm run *`, `npm run:*` | yes |
+| `npm run build *` | yes |
+| `npm run *`, `npm run:*` | no: `npm run env` starts any program |
 | `git *`, `bash:*`, `npx *`, `*` (could start a dangerous command or any program) | no |
 | `*` anywhere but as a last word of its own: `cat src/*`, `a * b` | no |
 | `mcp__github__create_issue` without content, for this very tool | yes, `github · create_issue` |
