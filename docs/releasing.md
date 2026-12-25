@@ -35,10 +35,21 @@ The version is written in one place, `MARKETING_VERSION` in `project.yml`, and c
 
 `main` always builds, passes the tests and can be used. Nothing is committed to it directly.
 
-- One short branch per change, from `main`: `feat/…`, `fix/…`, `docs/…`, `release/…`.
+- One short branch per change, from `main`: `feat/…`, `fix/…`, `docs/…`, `ci/…`, `release/…`.
 - A pull request into `main`, joined with a merge commit, so that the single commits stay. Then the branch is deleted.
 - A milestone is not a branch. Each of its tasks is, and the version is released when the last one is in.
 - What people will notice gets a line under "Unreleased" in `CHANGELOG.md`, in the same branch.
+
+## Checks
+
+GitHub runs them for every pull request and for `main` (`.github/workflows`):
+
+- `scripts/check_private.py`: no home folders, addresses, session ids, keys or private links, in no file, message or commit in between.
+- `scripts/check_version.py`: version, build number and changelog fit together, and change only in a release.
+- The tests and a Release build of the app, with Xcode 26 and Xcode 27. `scripts/check_bridge.sh` then asks the bridge that was built, without the app: it must allow nothing.
+- CodeQL, only for pull requests into `main`, for `main` itself and once a week.
+
+Dependabot keeps the actions up to date; they are fixed to a commit. There is no tool that writes versions or the changelog: both are for people.
 
 ## Releasing
 
