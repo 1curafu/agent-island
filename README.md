@@ -48,3 +48,7 @@ Claude Code — `.claude/settings.local.json` in the project (use the full path 
 Codex — `.codex/hooks.json` in the project, with `--agent codex` and only the `PermissionRequest` entry; then approve the hook with `/hooks`.
 
 If the app is not running, agents ask in their own window as usual.
+
+## License
+
+[GNU General Public License, version 3](LICENSE). You may use, change and pass on the code; what you pass on stays under the same license, with its source.

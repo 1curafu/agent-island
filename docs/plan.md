@@ -20,7 +20,7 @@ _Written 2026-12-23. Milestone 1 is done; milestone 2 was planned and approved o
 | **2. The panel as designed** | It looks and moves like the mockups | shape morph with the wing edge, the eyes' flight and moods, three display modes, Alcove, hotkeys, hold-to-allow for dangerous commands, diffs, "Don't ask again" (Claude Code), quiet mode, Reduce Motion |
 | **3. Who is doing what** | Overview of all sessions, "done" notifications, a click opens the agent's window | session store, our own menu, overview, notifications, window focus |
 | **4. Set up without a terminal** | "Connect agents" adds and removes hooks safely; settings; Antigravity | hook installer, our own settings window with the live panel, close ≠ quit, launch at login, Antigravity |
-| **5. Release** | A signed app others can install, then the website | Live Activities for PROLED Macs, app icon, Developer ID and notarization, licence and distribution choice, and everything around the app (list below) |
+| **5. Release** | A signed app others can install, then the website | Live Activities for PROLED Macs, app icon, Developer ID and notarization, distribution choice, and everything around the app (list below) |
 
 Decisions already made for later milestones, so nothing in milestone 1 blocks them:
 
@@ -39,7 +39,7 @@ Decisions already made for later milestones, so nothing in milestone 1 blocks th
 - **Product video,** 20 to 40 seconds, made once the app is at 1.0.0 (the owner, 2026-12-24), so that it shows the finished panel. The panel and its motion are recorded from the real app, not redrawn: a request arrives, is answered with a key, a dangerous one is held. Titles, camera moves and sound around the recording are made with HyperFrames (Apache 2.0, HTML rendered to video); ffmpeg cuts it and makes the light version for the README. To try first: a recording does not show the camera housing, so the notch has to be drawn in. An MP4 for the website. Demo project and commands only, nothing private in the picture.
 - **Semantic versioning:** in use since 0.1.0, see `releasing.md`.
 - **Checks on every pull request, CodeQL and Dependabot:** in use since 2026-12-26, see `releasing.md`. The repository is public since that day.
-- **The usual files:** `CONTRIBUTING.md`, `SECURITY.md` and the templates for issues and pull requests are there. Missing: `LICENSE` (once chosen). Until then nobody else may use or change the code.
+- **The usual files:** `CONTRIBUTING.md`, `SECURITY.md` and the templates for issues and pull requests are there, and `LICENSE`: GPL-3.0, chosen on 2026-12-26.
 - **A signed and notarized app in a DMG,** built by GitHub from the tag, with the section of the changelog as the text of the release.
 - **Updates and installation:** how the app updates itself, and Homebrew. To decide together with distribution.
 

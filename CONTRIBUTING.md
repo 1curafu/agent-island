@@ -12,6 +12,8 @@ Read [docs/design.md](docs/design.md) (what the app does and why) and [docs/arch
 
 ## A change
 
+What you contribute comes under the [license of this project](LICENSE), GPL-3.0.
+
 One short branch for each (`feat/…`, `fix/…`, `docs/…`, `ci/…`), with a pull request into `main`. The message of a commit says in plain words what it does. What people will notice gets a line under "Unreleased" in [CHANGELOG.md](CHANGELOG.md). Versions and releases: [docs/releasing.md](docs/releasing.md).
 
 GitHub runs the tests, builds the app and looks for private data and versions that do not fit together. The same here:

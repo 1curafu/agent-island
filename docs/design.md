@@ -118,7 +118,7 @@ Everything that appears, disappears or changes size is animated. The app is not 
 
 ## Open questions
 
-- Distribution: sell directly (Developer ID + notarization), open-source on GitHub, or the Mac App Store. The App Store is the hardest path: it requires the sandbox, while the app has to write hook settings into `~/.claude`, `~/.codex` and `~/.gemini`. Decided closer to release; the website comes after the app.
+- Distribution: the code is open under GPL-3.0. Whether the finished app is also sold, directly (Developer ID + notarization) or in the Mac App Store, is open. The App Store is the hardest path: it requires the sandbox, while the app has to write hook settings into `~/.claude`, `~/.codex` and `~/.gemini`. Decided closer to release; the website comes after the app.
 - System Dynamic Island: the mockup shows our panel inside it, but the system decides its size and layout, and that has not been seen on a real PROLED Mac yet.
 - Naming: "Dynamic Island" is Apple's term; we do not use it in the name or marketing.
 - Antigravity: the hook fires on every matching action, not only those that need permission. Actions that only read never reach us (decided). For actions that change something, two things are settled when connecting Antigravity: whether every one goes to the panel, and what happens while the app is not running — always ask (`force_ask`, the current rule) or fall back to the IDE's own mode, as if we were not installed.
