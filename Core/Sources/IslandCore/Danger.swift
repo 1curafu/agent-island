@@ -476,7 +476,7 @@ private struct DangerSearch {
         var withOptions: [Range<Int>] { [program.range] + arguments.prefix { $0.bytes.first == "-" }.map(\.range) }
 
         if let helper = Helper.all[name] { return help(helper, name, words, input: input, level: level) }
-        if ["npm", "pnpm", "yarn", "bun", "cargo", "uv", "poetry"].contains(name) { package(program, arguments) }
+        if ["npm", "pnpm", "yarn", "bun", "cargo", "uv", "poetry"].contains(name) { package(name, program, arguments) }
         if let runner = Runner.all[name], start(by: runner, program, arguments, input: input, level: level) { return }
 
         switch name {
@@ -506,7 +506,9 @@ private struct DangerSearch {
                 if let verb { add(.specialFile, program, arguments[start], verb) }
             }
         case "crontab":
-            if !arguments.contains(where: { $0.text == "-l" }) { add(.specialFile, withOptions) }
+            // Behind a file "-l" means nothing, and the file is taken.
+            let rest = arguments.first?.text == "-u" ? arguments.dropFirst(2) : arguments[...]
+            if rest.map(\.text) != ["-l"] { add(.specialFile, withOptions) }
         case "launchctl":
             if let verb = arguments.first, ["load", "bootstrap", "submit", "enable"].contains(verb.text) { add(.specialFile, program, verb) }
         case "awk", "gawk", "mawk":
@@ -585,7 +587,11 @@ private struct DangerSearch {
         }
         let (rest, values, assignments) = helper.skip(in: arguments)
         // Should an option not be known here, what looks like its value is the program.
-        for index in values where Self.name(of: arguments[index]) != nil { run(arguments[index...], level: level) }
+        for index in values where Self.name(of: arguments[index]) != nil {
+            // Even a call that does nothing any more copies all the words behind it.
+            if isExhausted { break }
+            run(arguments[index...], level: level)
+        }
         let options = Array(arguments.dropLast(rest.count))
         if name == "parallel" {
             let marks = marks(in: options, by: program) + [Array("{}".utf8)]
@@ -622,7 +628,7 @@ private struct DangerSearch {
             return true
         }
         // The first word that looks like it may be the value of an option.
-        let ends = starts(in: arguments, of: program).compactMap { start in
+        let ends = requests(in: arguments, of: program).compactMap { start in
             runner.verbs.first { arguments[start...].prefix($0.count).map(\.text) == $0 }.map { start + $0.count }
         }
         for end in ends { launch(by: runner, program, Array(arguments[end...]), input: input, level: level) }
@@ -640,7 +646,9 @@ private struct DangerSearch {
             look(atText: [text], by: program, input: input, level: level)
         }
         // Should an option not take a value after all, what looks like one is the program.
-        for index in values where Self.name(of: rest[index]) != nil { run(Array(rest[index...]), input: input, level: level) }
+        let programs = values.filter { Self.name(of: rest[$0]) != nil }
+        if programs.count > 16 { add(.unknownProgram, program) }
+        for index in programs.prefix(16) where !isExhausted { run(Array(rest[index...]), input: input, level: level) }
         // Before it are the names of tools.
         if runner.hasNames, let end = command.firstIndex(where: { $0.text == "--" }) { command.removeSubrange(...end) }
         if runner.options.takesText {
@@ -882,20 +890,41 @@ private struct DangerSearch {
     }
 
     /// Everybody can fetch it from then on.
-    private mutating func package(_ program: ShellWord, _ arguments: [ShellWord]) {
-        let texts = arguments.map(\.text)
-        // Only when nothing takes it back.
-        let trial = texts.firstIndex(of: "--dry-run"), end = texts.firstIndex(of: "--") ?? texts.count
-        if let trial, trial < end, texts[(trial + 1)...].first != "false", texts.count(where: { $0.contains("dry-run") }) == 1 { return }
-        for start in starts(in: arguments, of: program) {
-            // "yarn workspace name publish", "yarn workspaces foreach publish", and either with "npm publish".
-            let words = Array(arguments[start...].dropFirst(texts[start].hasPrefix("workspace") ? 2 : 0))
-            for start in starts(in: words, of: program) {
-                guard let verb = words[start...].dropFirst(words[start].text == "npm" ? 1 : 0).first else { continue }
-                if verb.text == "publish" { add(.publishes, program, verb) }
-                if verb.text == "unpublish" { add(.deletes, program, verb) }
-            }
+    private mutating func package(_ name: String, _ program: ShellWord, _ arguments: [ShellWord]) {
+        guard !Self.isTrial(name, arguments) else { return }
+        for start in requests(in: arguments, of: program) {
+            if arguments[start].text == "publish" { add(.publishes, program, arguments[start]) }
+            if arguments[start].text == "unpublish" { add(.deletes, program, arguments[start]) }
         }
+    }
+
+    /// "--dry-run", and nothing that takes it back: "--no-dry-run", "--dry-run false", or "--no-dry", which npm reads as the same.
+    private static func isTrial(_ name: String, _ arguments: [ShellWord]) -> Bool {
+        // Yarn does not know the option and publishes, and bun may take it for the value of the one before it.
+        guard name != "yarn", name != "bun", arguments.allSatisfy(\.isKnown) else { return false }
+        let texts = arguments.map(\.text)
+        guard let trial = texts.prefix(while: { $0 != "--" }).firstIndex(of: "--dry-run") else { return false }
+        let about = texts.filter { text in
+            guard text.first == "-" else { return false }
+            var option = text.drop { $0 == "-" }.prefix { $0 != "=" }
+            while option.hasPrefix("no-") { option = option.dropFirst(3) }
+            return !option.isEmpty && ("dry-run".hasPrefix(option) || option.hasPrefix("dry-run"))
+        }
+        return about.count == 1 && texts[(trial + 1)...].first != "false"
+    }
+
+    /// Where the word could be that says what a package manager has to do, also behind "yarn workspace name" and "yarn npm".
+    private mutating func requests(in arguments: [ShellWord], of program: ShellWord) -> [Int] {
+        var found = starts(in: arguments, of: program), next = 0
+        while next < found.count, found.count <= 16 {
+            if let count = ["workspace": 2, "workspaces": 2, "npm": 1][arguments[found[next]].text], found[next] + count < arguments.count {
+                let rest = found[next] + count
+                for start in starts(in: Array(arguments[rest...]), of: program) where !found.contains(rest + start) { found.append(rest + start) }
+            }
+            next += 1
+        }
+        if next < found.count { add(.unknownProgram, program) }
+        return found
     }
 
     /// Where the first word behind the options could be. What follows an option may be its value or not.

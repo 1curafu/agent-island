@@ -360,7 +360,11 @@ struct DangerTests {
         ("gh pr -R x/y merge 3", .publishes), ("gh repo --help=x delete x/y", .deletes), ("npm --otp 123456 publish", .publishes), ("yarn npm publish", .publishes),
         ("npm publish --dry-run=false", .publishes), ("npm publish --dry-run false", .publishes), ("npm publish --no-dry-run", .publishes),
         ("yarn workspace a publish", .publishes), ("yarn workspace a npm publish", .publishes), ("yarn workspaces foreach -A npm publish", .publishes),
-        ("npm publish --dry-run --dry-run=false", .publishes), ("npm publish -- --dry-run", .publishes), ("uv --directory run run rm x", .deletes),
+        ("npm publish --dry-run --dry-run=false", .publishes), ("npm publish --dry-run --no-dry", .publishes), ("npm publish --dry-run --dry-r=false", .publishes),
+        ("npm publish --dry-run -no-dry-run", .publishes), ("npm publish --dry-run $X", .publishes), ("bun publish --tag --dry-run", .publishes),
+        ("yarn publish --dry-run", .publishes), ("yarn workspace a exec rm x", .deletes), ("yarn workspaces foreach -A exec rm x", .deletes),
+        ("yarn --cwd b workspace a dlx rimraf y", .deletes), ("yarn workspaces foreach -A --include a npm publish", .publishes),
+        ("npm publish -- --dry-run", .publishes), ("uv --directory run run rm x", .deletes),
         ("bun --cwd x x rimraf y", .deletes), ("git subtree -P dist push origin x", .publishes),
         ("gh pr merge 12 --squash --delete-branch", .publishes), ("gh repo create x --public --source=. --push", .publishes), ("gh release create v1", .publishes),
         ("gh repo delete x/y --yes", .deletes), ("gh -R x/y release delete v1", .deletes), ("gh api -X DELETE repos/x/y/git/refs/heads/z", .deletes),
@@ -368,7 +372,7 @@ struct DangerTests {
         ("git send-pack origin main", .publishes), ("npm publish", .publishes), ("pnpm publish --access public", .publishes), ("cargo publish", .publishes), ("uv publish", .publishes),
         // More rights for an agent, or something that runs by itself.
         ("claude --settings a.json mcp add x -- npx y", .specialFile), ("claude mcp add x -- npx y", .specialFile), ("claude mcp add-json x '{}'", .specialFile), ("codex mcp add x -- y", .specialFile), ("crontab x", .specialFile),
-        ("echo x | crontab -", .specialFile), ("crontab -r", .specialFile), ("launchctl load ~/x.plist", .specialFile), ("launchctl bootstrap gui/501 x.plist", .specialFile),
+        ("echo x | crontab -", .specialFile), ("crontab -r", .specialFile), ("crontab x -l", .specialFile), ("echo x | crontab - -l", .specialFile), ("crontab -u -l x", .specialFile), ("launchctl load ~/x.plist", .specialFile), ("launchctl bootstrap gui/501 x.plist", .specialFile),
         ("echo x > ~/.codex/rules/default.rules", .specialFile), ("echo x >> ~/.bash_login", .specialFile), ("cp a ~/.claude/plugins/x/hooks.json", .specialFile),
     ] as [(String, Danger.Reason)])
     func `what agents write every day is held where it is dangerous`(command: String, reason: Danger.Reason) throws {
@@ -382,7 +386,7 @@ struct DangerTests {
         "node -e \"set.delete('x')\"", "node -e \"localStorage.removeItem('x')\"", "python3 -c \"print(open('.zshrc').read())\"", "python3 -c \"print('a'.replace('a', 'b'))\"", "uv run pytest", "uv run python app.py", "uv sync",
         "uv pip install x", "poetry run pytest", "npx eslint .", "npx prettier --write src", "npm exec eslint", "pnpm exec tsc", "npm run x", "npm install x", "mise install", "bundle exec rspec",
         "gh pr view 12", "gh pr create --fill", "gh pr checks", "gh repo view", "gh repo create x --private", "gh api repos/x/y", "gh release list", "git subtree add --prefix x y z", "git lfs pull",
-        "npm publish --dry-run", "cargo publish --dry-run", "npm run publish", "npm view publish", "bun run build", "bun -e \"console.log(1)\"", "claude mcp list", "codex mcp list", "crontab -l", "launchctl list", "launchctl print gui/501", "cat ~/.codex/rules/default.rules",
+        "npm publish --dry-run", "npm publish --access public --dry-run", "npm publish --tag=next --dry-run", "yarn workspace a run build", "yarn workspaces foreach -A run build", "cargo publish --dry-run", "npm run publish", "npm view publish", "bun run build", "bun -e \"console.log(1)\"", "claude mcp list", "codex mcp list", "crontab -l", "crontab -u me -l", "launchctl list", "launchctl print gui/501", "cat ~/.codex/rules/default.rules",
         "echo x > .claude/skills/a.md",
     ])
     func `and nothing beside it`(command: String) throws {
@@ -484,7 +488,7 @@ struct DangerTests {
         "x", "\"$a\" ", "$(a) ", "a|", "a=b;$a ", "cat <<E\nx\nE\n", "rm x; ", "((a) b) ", "find . -exec ", "sudo env ", "a=$a$a$a;$a ", ">a ",
         "a=1234567890;b=$a$a$a$a$a$a$a$a;c=$b$b$b$b$b$b$b$b;d=$c$c$c$c$c$c$c$c;e=$d$d$d$d$d$d$d$d;f=$e$e$e$e$e$e$e;echo $f;",
         "gh -a b |-a b ", "npm -a b |-a b ", "claude -a b |-a b ", "git lfs |-a b ", "npx -p a |-p a ", "npm exec |-c a ", "ssh h |-p a ", "ssh h 'bash; |bash; ",
-        "tmux send |a ", "git checkout |a ", "npx |npx ",
+        "yarn |-a exec ", "yarn |workspace a ", "yarn |-a workspace b ", "npm |npm ", "npm exec |-a exec ", "exec |-a exec ", "sudo |-u sudo ", "tmux send |a ", "git checkout |a ", "npx |npx ",
     ])
     func `a long command is judged in no time`(part: String) throws {
         // What stands before "|" is written once.
