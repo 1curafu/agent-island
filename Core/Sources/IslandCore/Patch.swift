@@ -75,6 +75,11 @@ struct Patch {
         return names.filter(gone.contains)
     }
 
+    /// The new lines of all files, without their "+".
+    static func addedText(in text: String) -> String {
+        text.unicodeScalars.split(separator: "\n").filter { $0.first == "+" }.map { String($0.dropFirst()) }.joined(separator: "\n")
+    }
+
     private static func start(of line: String) -> File? {
         for action in [Action.update, .add, .delete] {
             // Codex may trim it, so what the name is would be a guess.

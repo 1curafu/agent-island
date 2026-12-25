@@ -13,6 +13,8 @@ struct ShellWord {
         /// `nil` for the likes of "$1" and "${a%b}".
         let name: String?
         let isQuoted: Bool
+        /// What runs in "$(…)", when that is not more than two commands.
+        var output: [ShellCommand] = []
     }
 
     var bytes: [UInt8] = []
@@ -160,17 +162,23 @@ struct ShellWord {
         hasPattern = true
     }
 
-    mutating func append(unknown byte: UInt8, name: String? = nil, isQuoted: Bool = true, at place: Int) {
+    mutating func append(unknown byte: UInt8, name: String? = nil, isQuoted: Bool = true, output: ArraySlice<ShellCommand> = [], at place: Int) {
         bytes.append(byte)
         places.append(place)
-        variables.append(Variable(name: name, isQuoted: isQuoted))
+        variables.append(Variable(name: name, isQuoted: isQuoted, output: output.count > 2 ? [] : Array(output)))
+    }
+
+    /// Whether it stands for the same. The output of two commands looks alike until it is known.
+    func isSame(as other: ShellWord) -> Bool {
+        func outputs(_ word: ShellWord) -> [ObjectIdentifier] { word.variables.flatMap(\.output).map(ObjectIdentifier.init) }
+        return bytes == other.bytes && hasPattern == other.hasPattern && outputs(self) == outputs(other)
     }
 
     /// "NAME=" or "NAME+=" and what follows, where a shell looks for it. Of "NAME[…]=" only the name is known.
     var assignment: (name: String, value: ShellWord, isAddition: Bool)? {
         guard let equals = bytes.firstIndex(of: UInt8(ascii: "=")) else { return nil }
         if let bracket = bytes[..<equals].firstIndex(of: UInt8(ascii: "[")), bracket <= firstQuoted ?? bracket,
-            let end = bytes[bracket...].firstIndex(of: UInt8(ascii: "]")),
+            let end = closingBracket(of: bracket),
             bytes[(end + 1)...].starts(with: Array("=".utf8)) || bytes[(end + 1)...].starts(with: Array("+=".utf8)) {
             let name = bytes[..<bracket]
             guard let first = name.first, !first.isDigit, name.allSatisfy(\.isNamePart) else { return nil }
@@ -180,6 +188,22 @@ struct ShellWord {
         }
         guard equals <= firstQuoted ?? equals else { return nil }
         return textAssignment
+    }
+
+    private func closingBracket(of start: Int) -> Int? {
+        var depth = 0
+        for index in start..<bytes.count {
+            if bytes[index] == "[" { depth += 1 }
+            if bytes[index] == "]" { depth -= 1 }
+            if depth == 0 { return index }
+        }
+        return nil
+    }
+
+    /// "NAME[", which is no name of a program. What could not be read as an assignment is not harmless for that.
+    var looksLikeArray: Bool {
+        let name = bytes.prefix(while: \.isNamePart)
+        return hasPattern && !name.isEmpty && name.count < bytes.count && bytes[name.count] == "["
     }
 
     /// The same for a program like "env", which does not see any quotes.
@@ -226,6 +250,8 @@ struct ShellParser {
     private(set) var isUnderstood = true
     /// There is more inside of each other than is followed.
     private(set) var isTooDeep = false
+    /// Functions the command makes. One can be called like a program that everybody knows.
+    private(set) var functions: Set<String> = []
 
     static let maxLevel = 8
 
@@ -458,6 +484,7 @@ struct ShellParser {
                 skipBlanks()
                 if command.words.count == 1, peek() == ")" {
                     index += 1
+                    functions.insert(command.words[0].text)
                     return nil
                 }
                 // Not in a place where a shell expects it. A pattern of zsh can even run something in there.
@@ -616,10 +643,10 @@ struct ShellParser {
             }
             switch byte {
             case "<" where peek(1) == "(", ">" where peek(1) == "(":
-                let place = place(index)
+                let place = place(index), first = commands.count
                 index += 2
                 nested { $0.list(until: .parenthesis, input: byte == ">" ? .pipe(nil) : .none) }
-                word.append(unknown: ShellWord.Unknown.process, at: place)
+                word.append(unknown: ShellWord.Unknown.process, output: commands[first...], at: place)
             case " ", "\t", "\n", ";", "&", "|", "(", ")", "<", ">":
                 break loop
             case "\\":
@@ -725,9 +752,10 @@ struct ShellParser {
         parser.blocks = blocks
         parser.parse()
         commands += parser.commands
+        functions.formUnion(parser.functions)
         if !parser.isUnderstood { isUnderstood = false }
         if parser.isTooDeep { isTooDeep = true }
-        word.append(unknown: ShellWord.Unknown.output, isQuoted: isQuoted, at: place(start))
+        word.append(unknown: ShellWord.Unknown.output, isQuoted: isQuoted, output: parser.commands[...], at: place(start))
     }
 
     private mutating func dollar(_ word: inout ShellWord, isQuoted: Bool) {
@@ -741,8 +769,9 @@ struct ShellParser {
                 word.bytes[word.bytes.count - 1] = UInt8(ascii: "0")
                 return
             }
+            let first = commands.count
             nested { $0.list(until: .parenthesis, input: .none) }
-            word.append(unknown: ShellWord.Unknown.output, isQuoted: isQuoted, at: place(start))
+            word.append(unknown: ShellWord.Unknown.output, isQuoted: isQuoted, output: commands[first...], at: place(start))
         case "{":
             index += 1
             let name = braces()

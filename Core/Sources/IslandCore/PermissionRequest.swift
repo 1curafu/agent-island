@@ -67,9 +67,10 @@ public struct PermissionRequest: Sendable, Equatable, Identifiable {
         danger = switch subject {
         case .command(let command): Danger(command: command, in: cwd, headline: shown) { headline.visible(locating: $0).places }
         case .foreign(let command): Danger(command: command, in: cwd, headline: shown) { headline.visible(locating: $0).places } ?? Danger(unreadable: shown)
-        case .file(let file): Danger(editing: [file], isPatch: false, facts: files, in: cwd, headline: shown)
+        case .file(let file, let text): Danger(editing: [file], text: text, isPatch: false, facts: files, in: cwd, headline: shown)
         case .patch(let patch): Danger(
-            editing: Patch.possibleFiles(in: patch), deleted: Patch.deletedFiles(in: patch), isPatch: true, facts: files, in: cwd, headline: shown
+            editing: Patch.possibleFiles(in: patch), deleted: Patch.deletedFiles(in: patch), text: Patch.addedText(in: patch), isPatch: true,
+            facts: files, in: cwd, headline: shown
         )
         case .unreadable: Danger(unreadable: shown)
         case .other: nil
@@ -128,7 +129,7 @@ public struct PermissionRequest: Sendable, Equatable, Identifiable {
 
     /// What decides whether a request is dangerous.
     private enum Subject {
-        case command(String), file(String), patch(String), other
+        case command(String), file(String, text: String), patch(String), other
         /// In a language of which we know only a few words, so any command could be dangerous.
         case foreign(String)
         /// A command, but not one we can read.
@@ -208,7 +209,7 @@ public struct PermissionRequest: Sendable, Equatable, Identifiable {
         let rest = try arguments(input, except: Set(shown.compactMap { $0 }))
         var lines = Diff.lines(old: before ?? "", new: after ?? "", from: isWhole ? 1 : fact?.line)
         if lines.isEmpty, tool.old == nil, after != nil { lines = [DiffLine(kind: .remark, number: nil, text: "(empty)")] }
-        return (shorten(file, in: cwd).visibleLine, lines.isEmpty ? rest : .diff(lines, rest: rest?.text), note, .file(file))
+        return (shorten(file, in: cwd).visibleLine, lines.isEmpty ? rest : .diff(lines, rest: rest?.text), note, .file(file, text: after ?? ""))
     }
 
     /// Switched off, these change nothing.
