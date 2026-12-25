@@ -1346,15 +1346,25 @@ private struct DangerSearch {
 
     /// Statements that delete, and the ways out to a shell.
     private mutating func database(_ name: String, _ program: ShellWord, _ arguments: [ShellWord], input: ShellCommand.Input, level: Int) {
-        for word in arguments + (known(input) ?? []) {
+        var variables = DatabaseText.Variables()
+        for (index, word) in (arguments + (known(input) ?? [])).enumerated() {
             searchStatements(in: word, isDatabase: true)
             let text = DatabaseText(word.bytes, hasQuotedNames: name == "mysql" || name == "mariadb")
             guard text.commands.count <= 500 else { return add(.unknownProgram, program) }
             for command in text.commands { look(atText: [word.part(command)], by: program, level: level) }
+            // In an argument only commands of psql's own read variables. An address has colons as well.
+            if index >= arguments.count || word.bytes.contains(UInt8(ascii: "\\")) { variables = variables + text.variables }
             if text.startsUnknown { add(.unknownProgram, program) }
             if text.writesFiles { judgeNames(in: word) }
             // There are more ways out than anybody knows. The words that delete or give rights stand out in all of them.
             search(word.bytes, places: word.places, isCode: true)
+        }
+        if ["psql", "pgcli", "usql"].contains(name) {
+            for setting in Self.values(of: "v", long: "set", in: arguments) + Self.values(of: nil, long: "variable", in: arguments) {
+                let parts = setting.bytes.split(separator: UInt8(ascii: "="), maxSplits: 1, omittingEmptySubsequences: false)
+                if parts.count > 1 { variables.set(String(decoding: parts[0], as: UTF8.self), to: parts[1]) }
+            }
+            if variables.hideCommand { add(.unknownProgram, program) }
         }
         for pager in Self.values(of: nil, long: "pager", in: arguments) { look(atText: [pager], by: program, level: level) }
         let files = [("o", "output"), ("L", "log-file"), (nil, "tee")] as [(Character?, String)]

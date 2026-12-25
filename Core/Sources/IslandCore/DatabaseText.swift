@@ -11,6 +11,35 @@ struct DatabaseText {
     private(set) var writesFiles = false
     /// It starts a program, but the text does not say which one in plain words.
     private(set) var startsUnknown = false
+    private(set) var variables = Variables()
+
+    /// psql's own: ":a" is replaced by what "a" was set to before anything is read, so any part of a command can come from one.
+    struct Variables {
+        var areSet = false
+        /// One of them is more than a plain word or number.
+        var areOdd = false
+        var areUsed = false
+        /// A whole statement, a part of a word, or where a copy goes comes from one.
+        var areUsedAsCode = false
+
+        var hideCommand: Bool { areOdd && areUsed || areSet && areUsedAsCode }
+
+        /// - Parameter value: `nil` if only the client knows it
+        mutating func set(_ name: String, to value: ArraySlice<UInt8>?) {
+            guard !["ON_ERROR_STOP", "ON_ERROR_ROLLBACK", "ECHO", "ECHO_HIDDEN", "VERBOSITY", "SHOW_CONTEXT", "QUIET", "AUTOCOMMIT"].contains(name) else { return }
+            areSet = true
+            guard var value else { return }
+            if value.count > 1, value.first == "'", value.last == "'" { value = value.dropFirst().dropLast() }
+            if !value.allSatisfy({ $0.isNamePart || "-+.,/@".utf8.contains($0) }) { areOdd = true }
+        }
+
+        static func + (first: Variables, second: Variables) -> Variables {
+            Variables(
+                areSet: first.areSet || second.areSet, areOdd: first.areOdd || second.areOdd,
+                areUsed: first.areUsed || second.areUsed, areUsedAsCode: first.areUsedAsCode || second.areUsedAsCode
+            )
+        }
+    }
 
     private let bytes: [UInt8]
     /// In MySQL they are the quotes around names, in psql around a command.
@@ -25,6 +54,7 @@ struct DatabaseText {
             start += line.count + 1
         }
         readWords()
+        readVariables()
     }
 
     private mutating func addCommand(_ range: Range<Int>) {
@@ -117,6 +147,11 @@ struct DatabaseText {
                     let (variable, value) = self.word(at: next, to: line.upperBound)
                     if variable == "SHELL" { startsUnknown = true }
                     if value < line.upperBound, addQuoted(from: value, to: line.upperBound) == nil { addCommand(value..<line.upperBound) }
+                case "set":
+                    let (variable, value) = self.word(at: next, to: line.upperBound)
+                    let end = bytes[value..<line.upperBound].lastIndex { !$0.isSpace }.map { $0 + 1 } ?? value
+                    variables.set(variable, to: bytes[value..<end])
+                case "gset", "getenv", "prompt": variables.set("", to: nil)
                 case "o", "out", "g", "gx", "w", "write", "s", "copy", "lo_export", "T", "cd": writesFiles = true
                 default: break
                 }
@@ -130,7 +165,7 @@ struct DatabaseText {
 
     /// Whether psql takes what is given to a command as it stands: 'a\155' is "am", 'a'b is "ab", and :a is a variable.
     private mutating func readArguments(_ range: Range<Int>, of name: Substring) {
-        let isStarter = ["setenv", "o", "out", "g", "gx", "w", "write"].contains(name)
+        let takesFile = ["o", "out", "g", "gx", "w", "write"].contains(name), isStarter = takesFile || name == "setenv"
         var index = range.lowerBound, isQuoted = false
         func startsVariable(at index: Int) -> Bool {
             guard bytes[index] == ":", bytes[index - 1] != ":", index + 1 < bytes.count else { return false }
@@ -141,7 +176,7 @@ struct DatabaseText {
             index += 1
             if isQuoted {
                 if byte == "\\" {
-                    if isStarter || name == "set" { startsUnknown = true }
+                    if isStarter { startsUnknown = true }
                     return
                 }
                 guard byte == "'" else { continue }
@@ -152,13 +187,13 @@ struct DatabaseText {
             switch byte {
             // The next command, or the rest of the line as it stands.
             case "\\": return
-            case "|" where before.isSpace: return
+            case "|" where takesFile && before.isSpace: return
             case "'":
                 isQuoted = true
                 if isStarter, !before.isSpace, !"=(".utf8.contains(before) { startsUnknown = true }
             case "`":
                 let end = bytes[index...].firstIndex(of: UInt8(ascii: "`")) ?? bytes.count
-                if !hasQuotedNames, (index..<end).contains(where: startsVariable) { startsUnknown = true }
+                if !hasQuotedNames, isStarter || (index..<end).contains(where: startsVariable) { startsUnknown = true }
                 index = end + 1
             case ":" where isStarter && startsVariable(at: index - 1): startsUnknown = true
             default: break
@@ -198,14 +233,13 @@ struct DatabaseText {
     // MARK: Words of the statements
 
     private mutating func readWords() {
-        var index = 0, isEditing = false, last = ""
+        var index = 0, isEditing = false
         while let start = bytes[index...].firstIndex(where: \.isNamePart) {
             index = bytes[start...].firstIndex { !$0.isNamePart } ?? bytes.count
-            let name = index - start > 10 ? "" : String(decoding: bytes[start..<index], as: UTF8.self).lowercased()
-            defer { last = name }
-            switch name {
+            guard index - start < 10 else { continue }
+            switch String(decoding: bytes[start..<index], as: UTF8.self).lowercased() {
             case "copy", "outfile", "dumpfile", "writefile", "lo_export", "vacuum", "attach", "export": writesFiles = true
-            case "program": index = readProgram(at: index, after: last)
+            case "program": index = readProgram(at: index)
             case "edit":
                 // "edit(value, 'command')" in sqlite3. The command can be put together in any way.
                 var open = index
@@ -222,14 +256,17 @@ struct DatabaseText {
 
     /// "copy a to program 'command'"
     /// - Returns: where to go on.
-    private mutating func readProgram(at index: Int, after last: String) -> Int {
+    private mutating func readProgram(at index: Int) -> Int {
         var start = skipComments(from: index)
         // Where a comment ends is not the same everywhere.
-        if last == "to" || last == "from", start != skipSpace(from: index, to: bytes.count) { startsUnknown = true }
-        guard start < bytes.count else { return start }
-        // A table can have this name: "select a from program".
-        let isText = bytes[start].isQuote || "$EeUu".utf8.contains(bytes[start])
-        if last == "to" && !isText || last == "from" && bytes[start] == ":" { startsUnknown = true }
+        let isComment = start != skipSpace(from: index, to: bytes.count)
+        guard start < bytes.count else {
+            if isComment { startsUnknown = true }
+            return start
+        }
+        if isComment, "EeUu".utf8.contains(bytes[start]) || !bytes[start].isNamePart && !";),".utf8.contains(bytes[start]) { startsUnknown = true }
+        // ":'a'", a variable
+        if bytes[start] == ":", start + 1 < bytes.count, bytes[start + 1].isQuote || bytes[start + 1].isNamePart { startsUnknown = true }
         if ShellWord.Unknown.contains(bytes[start]) { startsUnknown = true }
         let isEscaped = bytes[start] == "E" || bytes[start] == "e"
         if isEscaped { start += 1 }
@@ -243,6 +280,36 @@ struct DatabaseText {
         let next = skipComments(from: end)
         if next < bytes.count, bytes[next] == "'" { startsUnknown = true }
         return end
+    }
+
+    private mutating func readVariables() {
+        var index = 0
+        /// The last word and whether there is a "copy" in the statement.
+        var last = "", isCopy = false, isStart = true
+        while index < bytes.count {
+            let byte = bytes[index]
+            if byte.isNamePart {
+                let start = index
+                index = bytes[start...].firstIndex { !$0.isNamePart } ?? bytes.count
+                last = index - start > 4 ? "" : String(decoding: bytes[start..<index], as: UTF8.self).lowercased()
+                if last == "copy" { isCopy = true }
+                isStart = false
+                continue
+            }
+            index += 1
+            if byte == ":", index < bytes.count, bytes[index].isNamePart, index < 2 || bytes[index - 2] != ":" {
+                let end = bytes[index...].firstIndex { !$0.isNamePart } ?? bytes.count
+                variables.areUsed = true
+                let isPart = index > 1 && bytes[index - 2].isNamePart || end + 1 < bytes.count && bytes[end] == ":" && bytes[end + 1].isNamePart
+                if isStart || isPart || isCopy && (last == "to" || last == "from") { variables.areUsedAsCode = true }
+                (index, isStart, last) = (end, false, "")
+            } else if byte == ";" || byte == 10 {
+                isStart = true
+                if byte == ";" { isCopy = false }
+            } else if !byte.isSpace {
+                isStart = false
+            }
+        }
     }
 
     private func skipComments(from index: Int) -> Int {
