@@ -1,0 +1,38 @@
+name: Something does not work
+description: The panel stays away, shows something wrong, or an answer does not arrive
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Was something allowed that you did not allow?** Please do not write it here. Open the Security tab and choose "Report a vulnerability".
+
+        This page is public. Take out names, folders, keys and anything of your work before you paste a command or a picture.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: how
+    attributes:
+      label: How can it be made to happen again?
+  - type: dropdown
+    id: agent
+    attributes:
+      label: Which agent asked?
+      options: [Claude Code in a terminal, Claude Desktop, Codex in a terminal, Codex in the ChatGPT app, Another one, None]
+    validations:
+      required: true
+  - type: input
+    id: versions
+    attributes:
+      label: Versions
+      placeholder: Agent Island 0.1.0, macOS 27.1, Claude Code 2.1
+    validations:
+      required: true
+  - type: input
+    id: mac
+    attributes:
+      label: Which Mac and displays?
+      placeholder: MacBook Pro 14", closed, one external display; Alcove is running

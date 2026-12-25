@@ -1,0 +1,72 @@
+name: Checks
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: checks-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
+
+jobs:
+  repository:
+    name: Private data and version
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: The checks themselves
+        run: python3 -m unittest discover scripts/tests
+      - name: Nothing private, also not in a commit in between
+        run: python3 scripts/check_private.py ${BASE:+"$BASE..HEAD"}
+      - name: Version, build number and changelog
+        run: python3 scripts/check_version.py ${BASE:+"$BASE"}
+
+  mac:
+    name: Tests and app (${{ matrix.machine }})
+    runs-on: ${{ matrix.machine }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        # The oldest Xcode the README promises, and the one the app is made with.
+        machine: [macos-26, xcode-27]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: What it is built with
+        run: sw_vers && xcodebuild -version && swift --version
+      - name: Tests
+        run: swift test --package-path Core
+      - name: App
+        run: |
+          brew install --quiet xcodegen
+          xcodegen generate
+          xcodebuild -project AgentIsland.xcodeproj -scheme AgentIsland -configuration Release build SYMROOT="$PWD/build"
+          codesign --verify --deep --strict build/Release/AgentIsland.app
+      - name: Without the app, the bridge that is shipped allows nothing
+        run: scripts/check_bridge.sh build/Release/AgentIsland.app/Contents/Helpers/island-hook
+
+  # One name for the rules of the main branch, whatever the jobs above are called.
+  all:
+    name: All checks
+    if: always()
+    needs: [repository, mac]
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Did all of them pass?
+        env:
+          FAILED: ${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') || contains(needs.*.result, 'skipped') }}
+        run: test "$FAILED" = false
