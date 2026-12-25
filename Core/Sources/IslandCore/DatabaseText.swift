@@ -16,10 +16,10 @@ struct DatabaseText {
     /// psql's own: ":a" is replaced by what "a" was set to before anything is read, so any part of a command can come from one.
     struct Variables {
         var areSet = false
-        /// One of them is more than a plain word or number.
+        /// One of them is more than a plain word or number, or a word that starts a copy.
         var areOdd = false
         var areUsed = false
-        /// A whole statement, a part of a word, or where a copy goes comes from one.
+        /// A whole statement, a part of a word, or something in a copy comes from one.
         var areUsedAsCode = false
 
         var hideCommand: Bool { areOdd && areUsed || areSet && areUsedAsCode }
@@ -28,9 +28,13 @@ struct DatabaseText {
         mutating func set(_ name: String, to value: ArraySlice<UInt8>?) {
             guard !["ON_ERROR_STOP", "ON_ERROR_ROLLBACK", "ECHO", "ECHO_HIDDEN", "VERBOSITY", "SHOW_CONTEXT", "QUIET", "AUTOCOMMIT"].contains(name) else { return }
             areSet = true
-            guard var value else { return }
+            guard var value else {
+                areOdd = true
+                return
+            }
             if value.count > 1, value.first == "'", value.last == "'" { value = value.dropFirst().dropLast() }
-            if !value.allSatisfy({ $0.isNamePart || "-+.,/@".utf8.contains($0) }) { areOdd = true }
+            let isPlain = value.allSatisfy { $0.isNamePart || "-+.,/@".utf8.contains($0) }
+            if !isPlain || ["copy", "to", "from", "program"].contains(String(decoding: value, as: UTF8.self).lowercased()) { areOdd = true }
         }
 
         static func + (first: Variables, second: Variables) -> Variables {
@@ -168,8 +172,8 @@ struct DatabaseText {
         let takesFile = ["o", "out", "g", "gx", "w", "write"].contains(name), isStarter = takesFile || name == "setenv"
         var index = range.lowerBound, isQuoted = false
         func startsVariable(at index: Int) -> Bool {
-            guard bytes[index] == ":", bytes[index - 1] != ":", index + 1 < bytes.count else { return false }
-            return bytes[index + 1].isQuote || bytes[index + 1] == "{" || bytes[index + 1].isNamePart && !bytes[index + 1].isDigit
+            guard bytes[index] == ":", index + 1 < bytes.count else { return false }
+            return bytes[index + 1].isQuote || bytes[index + 1] == "{" || bytes[index + 1].isVariablePart
         }
         while index < range.upperBound {
             let byte = bytes[index], before = bytes[index - 1]
@@ -283,33 +287,34 @@ struct DatabaseText {
     }
 
     private mutating func readVariables() {
-        var index = 0
-        /// The last word and whether there is a "copy" in the statement.
-        var last = "", isCopy = false, isStart = true
+        var index = 0, hasCopy = false, isStart = true
         while index < bytes.count {
             let byte = bytes[index]
             if byte.isNamePart {
                 let start = index
                 index = bytes[start...].firstIndex { !$0.isNamePart } ?? bytes.count
-                last = index - start > 4 ? "" : String(decoding: bytes[start..<index], as: UTF8.self).lowercased()
-                if last == "copy" { isCopy = true }
+                if index - start == 4, String(decoding: bytes[start..<index], as: UTF8.self).lowercased() == "copy" { hasCopy = true }
                 isStart = false
                 continue
             }
             index += 1
-            if byte == ":", index < bytes.count, bytes[index].isNamePart, index < 2 || bytes[index - 2] != ":" {
-                let end = bytes[index...].firstIndex { !$0.isNamePart } ?? bytes.count
+            if byte == ":", index < bytes.count, bytes[index] == ":" {
+                // "a::text", a type
+                (index, isStart) = (index + 1, false)
+            } else if byte == ":", index < bytes.count, bytes[index].isVariablePart {
+                let end = bytes[index...].firstIndex { !$0.isVariablePart } ?? bytes.count
                 variables.areUsed = true
-                let isPart = index > 1 && bytes[index - 2].isNamePart || end + 1 < bytes.count && bytes[end] == ":" && bytes[end + 1].isNamePart
-                if isStart || isPart || isCopy && (last == "to" || last == "from") { variables.areUsedAsCode = true }
-                (index, isStart, last) = (end, false, "")
+                let isPart = index > 1 && bytes[index - 2].isVariablePart || end + 1 < bytes.count && bytes[end] == ":" && bytes[end + 1].isVariablePart
+                if isStart || isPart { variables.areUsedAsCode = true }
+                (index, isStart) = (end, false)
             } else if byte == ";" || byte == 10 {
                 isStart = true
-                if byte == ";" { isCopy = false }
             } else if !byte.isSpace {
                 isStart = false
             }
         }
+        // In another statement as well: where one ends is not known for sure.
+        if hasCopy, variables.areUsed { variables.areUsedAsCode = true }
     }
 
     private func skipComments(from index: Int) -> Int {
@@ -374,5 +379,7 @@ struct DatabaseText {
 
 private extension UInt8 {
     var isSpace: Bool { self == 32 || self >= 9 && self <= 13 }
+    /// Of a name in psql, which can have letters of any language.
+    var isVariablePart: Bool { isNamePart || self >= 0x80 }
     var isQuote: Bool { self == "'" || self == "\"" }
 }

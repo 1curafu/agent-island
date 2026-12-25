@@ -1360,15 +1360,15 @@ private struct DangerSearch {
             search(word.bytes, places: word.places, isCode: true)
         }
         if ["psql", "pgcli", "usql"].contains(name) {
-            for setting in Self.values(of: "v", long: "set", in: arguments) + Self.values(of: nil, long: "variable", in: arguments) {
+            for setting in Self.values(of: "v", long: "set", isShort: true, in: arguments) + Self.values(of: nil, long: "variable", isShort: true, in: arguments) {
                 let parts = setting.bytes.split(separator: UInt8(ascii: "="), maxSplits: 1, omittingEmptySubsequences: false)
                 if parts.count > 1 { variables.set(String(decoding: parts[0], as: UTF8.self), to: parts[1]) }
             }
             if variables.hideCommand { add(.unknownProgram, program) }
         }
-        for pager in Self.values(of: nil, long: "pager", in: arguments) { look(atText: [pager], by: program, level: level) }
+        for pager in Self.values(of: nil, long: "pager", isShort: true, in: arguments) { look(atText: [pager], by: program, level: level) }
         let files = [("o", "output"), ("L", "log-file"), (nil, "tee")] as [(Character?, String)]
-        for file in files.flatMap({ Self.values(of: $0.0, long: $0.1, in: arguments) }) {
+        for file in files.flatMap({ Self.values(of: $0.0, long: $0.1, isShort: true, in: arguments) }) {
             // "-o '|command'"
             if file.bytes.first == "|" { look(atText: [file.dropping(1)], by: program, level: level) } else { write(to: file) }
         }
