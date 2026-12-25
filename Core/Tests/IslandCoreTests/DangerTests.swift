@@ -359,7 +359,9 @@ struct DangerTests {
         // What cannot be taken back on the server.
         ("gh pr -R x/y merge 3", .publishes), ("gh repo --help=x delete x/y", .deletes), ("npm --otp 123456 publish", .publishes), ("yarn npm publish", .publishes),
         ("npm publish --dry-run=false", .publishes), ("npm publish --dry-run false", .publishes), ("npm publish --no-dry-run", .publishes),
-        ("yarn workspace a publish", .publishes), ("git subtree -P dist push origin x", .publishes),
+        ("yarn workspace a publish", .publishes), ("yarn workspace a npm publish", .publishes), ("yarn workspaces foreach -A npm publish", .publishes),
+        ("npm publish --dry-run --dry-run=false", .publishes), ("npm publish -- --dry-run", .publishes), ("uv --directory run run rm x", .deletes),
+        ("bun --cwd x x rimraf y", .deletes), ("git subtree -P dist push origin x", .publishes),
         ("gh pr merge 12 --squash --delete-branch", .publishes), ("gh repo create x --public --source=. --push", .publishes), ("gh release create v1", .publishes),
         ("gh repo delete x/y --yes", .deletes), ("gh -R x/y release delete v1", .deletes), ("gh api -X DELETE repos/x/y/git/refs/heads/z", .deletes),
         ("gh api --method=delete repos/x/y", .deletes), ("git subtree push --prefix dist origin gh-pages", .publishes), ("git lfs push origin main", .publishes),

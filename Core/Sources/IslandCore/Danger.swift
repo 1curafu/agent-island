@@ -617,14 +617,22 @@ private struct DangerSearch {
     private mutating func start(
         by runner: Runner, _ program: ShellWord, _ arguments: [ShellWord], input: ShellCommand.Input, level: Int
     ) -> Bool {
-        var rest = arguments
-        if !runner.verbs.isEmpty {
-            let ends = starts(in: arguments, of: program).lazy.compactMap { start in
-                runner.verbs.first { arguments[start...].prefix($0.count).map(\.text) == $0 }.map { start + $0.count }
-            }
-            guard let end = ends.first else { return false }
-            rest = Array(arguments[end...])
+        if runner.verbs.isEmpty {
+            launch(by: runner, program, arguments, input: input, level: level)
+            return true
         }
+        // The first word that looks like it may be the value of an option.
+        let ends = starts(in: arguments, of: program).compactMap { start in
+            runner.verbs.first { arguments[start...].prefix($0.count).map(\.text) == $0 }.map { start + $0.count }
+        }
+        for end in ends { launch(by: runner, program, Array(arguments[end...]), input: input, level: level) }
+        return !ends.isEmpty
+    }
+
+    /// - Parameter rest: options and the program with what it is given
+    private mutating func launch(
+        by runner: Runner, _ program: ShellWord, _ rest: [ShellWord], input: ShellCommand.Input, level: Int
+    ) {
         var (command, values, _) = runner.options.skip(in: rest)
         // These may stand behind the program as well.
         let own = Array(rest.prefix { $0.text != "--" })
@@ -642,7 +650,6 @@ private struct DangerSearch {
         } else {
             run(command, input: input, level: level)
         }
-        return true
     }
 
     /// "env -S 'program option' argument".
@@ -877,14 +884,17 @@ private struct DangerSearch {
     /// Everybody can fetch it from then on.
     private mutating func package(_ program: ShellWord, _ arguments: [ShellWord]) {
         let texts = arguments.map(\.text)
-        let isTrial = texts.indices.contains { texts[$0] == "--dry-run" && texts[($0 + 1)...].first != "false" } && !texts.contains("--no-dry-run")
-        guard !isTrial else { return }
+        // Only when nothing takes it back.
+        let trial = texts.firstIndex(of: "--dry-run"), end = texts.firstIndex(of: "--") ?? texts.count
+        if let trial, trial < end, texts[(trial + 1)...].first != "false", texts.count(where: { $0.contains("dry-run") }) == 1 { return }
         for start in starts(in: arguments, of: program) {
-            // "yarn workspace name publish" and "yarn npm publish".
-            let words = arguments[start...].dropFirst(texts[start] == "workspace" ? 2 : texts[start] == "npm" ? 1 : 0)
-            guard let verb = words.first else { continue }
-            if verb.text == "publish" { add(.publishes, program, verb) }
-            if verb.text == "unpublish" { add(.deletes, program, verb) }
+            // "yarn workspace name publish", "yarn workspaces foreach publish", and either with "npm publish".
+            let words = Array(arguments[start...].dropFirst(texts[start].hasPrefix("workspace") ? 2 : 0))
+            for start in starts(in: words, of: program) {
+                guard let verb = words[start...].dropFirst(words[start].text == "npm" ? 1 : 0).first else { continue }
+                if verb.text == "publish" { add(.publishes, program, verb) }
+                if verb.text == "unpublish" { add(.deletes, program, verb) }
+            }
         }
     }
 

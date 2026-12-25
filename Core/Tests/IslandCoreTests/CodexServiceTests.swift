@@ -68,5 +68,6 @@ struct CodexServiceTests {
         #expect(folder == URL(filePath: FileManager.default.currentDirectoryPath).path)
         #expect(RunningProcess.folder(of: 1) == nil)
         #expect(RunningProcess.name(of: getpid()) == me.name && RunningProcess.name(of: 1) == "launchd")
+        #expect(Origin.program(of: getpid())?.contains("/" + me.name) == true, "the name is cut at 16 bytes")
     }
 }
