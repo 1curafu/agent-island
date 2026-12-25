@@ -48,18 +48,24 @@ struct Patch {
 
     /// Every file that could be meant, also in a patch that is not understood. What Codex cuts off a name is not known,
     /// so there may be several ways to read one.
-    static func possibleFiles(in text: String) -> [String] {
+    static func possibleFiles(in text: String, after marks: [String] = ["Update File:", "Add File:", "Delete File:", "Move to:"]) -> [String] {
         var files: [String] = []
         // By scalar again: an accent at the start of a name would swallow the space before it.
         for line in text.unicodeScalars.split(separator: "\n") {
             let line = line.drop { $0.properties.isWhitespace }
-            for mark in ["*** Update File:", "*** Add File:", "*** Delete File:", "*** Move to:"] where line.starts(with: mark.unicodeScalars) {
+            for mark in marks.map({ "*** " + $0 }) where line.starts(with: mark.unicodeScalars) {
                 let rest = line.dropFirst(mark.unicodeScalars.count)
                 let name = String(rest.first == " " ? rest.dropFirst() : rest)
                 for name in [name.trimmed, name] where !name.isEmpty && !files.suffix(1).contains(name) { files.append(name) }
             }
         }
         return files
+    }
+
+    /// Files that are gone afterwards, not those the same patch writes anew.
+    static func deletedFiles(in text: String) -> [String] {
+        let written = Set(possibleFiles(in: text, after: ["Add File:", "Move to:"]))
+        return possibleFiles(in: text, after: ["Delete File:"]).filter { !written.contains($0) }
     }
 
     private static func start(of line: String) -> File? {

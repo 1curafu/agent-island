@@ -67,7 +67,9 @@ public struct PermissionRequest: Sendable, Equatable, Identifiable {
         danger = switch subject {
         case .command(let command): Danger(command: command, in: cwd, headline: shown) { headline.visible(locating: $0).places }
         case .file(let file): Danger(editing: [file], isPatch: false, facts: files, in: cwd, headline: shown)
-        case .patch(let patch): Danger(editing: Patch.possibleFiles(in: patch), isPatch: true, facts: files, in: cwd, headline: shown)
+        case .patch(let patch): Danger(
+            editing: Patch.possibleFiles(in: patch), deleted: Patch.deletedFiles(in: patch), isPatch: true, facts: files, in: cwd, headline: shown
+        )
         case .unreadable: Danger(unreadable: shown)
         case .other: nil
         }
@@ -142,12 +144,14 @@ public struct PermissionRequest: Sendable, Equatable, Identifiable {
         var subject = Subject.other
         if let edit = EditTool(tool, of: agent), let description = try describe(edit, input, cwd: cwd, fact: files.first) { return description }
         switch (agent, tool) {
-        case (.claude, "Bash"), (.codex, "Bash"):
+        // "Monitor" can also listen to an address. Then it has no command.
+        case (.claude, "Bash"), (.codex, "Bash"), (.claude, "PowerShell"),
+             (.claude, "Monitor") where input?["command"] != nil:
             guard let command = (input?["command"] ?? "").string else {
                 subject = .unreadable
                 break
             }
-            let rest = try arguments(input, except: ["command", "description", "timeout"])
+            let rest = try arguments(input, except: ["command", "description", "timeout", "timeout_ms"])
             return (command.orEmptyMark, rest, input?["description"]?.string?.note ?? "Run a command", .command(command))
         case (.antigravity, "run_command"):
             guard let command = (input?["CommandLine"] ?? "").string else {
@@ -204,7 +208,7 @@ public struct PermissionRequest: Sendable, Equatable, Identifiable {
     }
 
     /// Switched off, these change nothing.
-    private static let flags: Set<String> = ["replace_all", "run_in_background", "dangerouslyDisableSandbox"]
+    private static let flags: Set<String> = ["replace_all", "run_in_background", "dangerouslyDisableSandbox", "persistent"]
 
     private static func arguments(_ input: JSONValue?, except shown: Set<String> = []) throws(TooLong) -> Content? {
         guard var input, input != .null else { return nil }
