@@ -436,7 +436,10 @@ private struct DangerSearch {
         guard let name = words.first.flatMap(Self.name), isItself(name) else { return nil }
         if name == "cat", words.count == 1, case .text(let text) = input { return text.isKnown ? text.bytes : nil }
         guard name == "echo" || name == "printf" else { return nil }
-        let texts = words.dropFirst().drop { $0.bytes.first == "-" }
+        // Any other word with a "-" is text, like the "---" at the start of a skill.
+        let texts = words.dropFirst().drop { word in
+            word.text == "--" && name == "printf" || word.bytes.count > 1 && word.bytes.first == "-" && word.text.dropFirst().allSatisfy("neE".contains)
+        }
         let isPlain = texts.allSatisfy { word in
             // "\141" is an "a", and "%s" is another word.
             word.isKnown && !(name == "printf" && word.bytes.contains(UInt8(ascii: "%")))
@@ -1672,8 +1675,8 @@ private struct DangerSearch {
             guard isFolder || !SpecialFiles.isSpecialName(copied) else { continue }
             let path = target.text + "/" + copied, isPattern = source.hasPattern || target.hasPattern
             if isSpecial(path, isPattern: isPattern) { add(.specialFile, source, target) }
-            // Of a whole folder nobody sees here what is in it. A link only shows what is there already.
-            if name.hasSuffix("ln") { continue }
+            // Of a whole folder nobody sees here what is in it. A link to one of the same name says what it is.
+            if name.hasSuffix("ln"), copied == target.text.split(separator: "/").last || isFolder { continue }
             // The project's own one, saved somewhere else, brings nothing new.
             let isOwn = folders.count == 1 && !source.text.startsAtRoot && source.text.split(separator: "/").allSatisfy { $0 == "." || $0 == copied }
             // "launch.json" is a file, and goes into the folder.
