@@ -512,7 +512,7 @@ private struct DangerSearch {
     }
 
     private static let programVariables: Set<String> = [
-        "EDITOR", "VISUAL", "PAGER", "GIT_EDITOR", "GIT_SEQUENCE_EDITOR", "GIT_PAGER", "GIT_SSH", "GIT_SSH_COMMAND", "GIT_EXTERNAL_DIFF",
+        "EDITOR", "VISUAL", "PAGER", "PSQL_EDITOR", "PSQL_PAGER", "PSQL_WATCH_PAGER", "GIT_EDITOR", "GIT_SEQUENCE_EDITOR", "GIT_PAGER", "GIT_SSH", "GIT_SSH_COMMAND", "GIT_EXTERNAL_DIFF",
         "GIT_ASKPASS", "GIT_PROXY_COMMAND", "SSH_ASKPASS", "PROMPT_COMMAND", "MANPAGER", "LESSOPEN", "LESSCLOSE", "BROWSER", "RUSTC_WRAPPER",
         "RUSTC_WORKSPACE_WRAPPER",
     ]
@@ -1351,11 +1351,17 @@ private struct DangerSearch {
             let text = DatabaseText(word.bytes, hasQuotedNames: name == "mysql" || name == "mariadb")
             guard text.commands.count <= 500 else { return add(.unknownProgram, program) }
             for command in text.commands { look(atText: [word.part(command)], by: program, level: level) }
+            if text.startsUnknown { add(.unknownProgram, program) }
             if text.writesFiles { judgeNames(in: word) }
+            // There are more ways out than anybody knows. The words that delete or give rights stand out in all of them.
+            search(word.bytes, places: word.places, isCode: true)
         }
         for pager in Self.values(of: nil, long: "pager", in: arguments) { look(atText: [pager], by: program, level: level) }
         let files = [("o", "output"), ("L", "log-file"), (nil, "tee")] as [(Character?, String)]
-        for file in files.flatMap({ Self.values(of: $0.0, long: $0.1, in: arguments) }) { write(to: file) }
+        for file in files.flatMap({ Self.values(of: $0.0, long: $0.1, in: arguments) }) {
+            // "-o '|command'"
+            if file.bytes.first == "|" { look(atText: [file.dropping(1)], by: program, level: level) } else { write(to: file) }
+        }
     }
 
     /// "drop table", "delete from" and the like, whatever is around them.

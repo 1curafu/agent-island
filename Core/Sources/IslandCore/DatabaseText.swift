@@ -2,11 +2,14 @@ import Foundation
 
 /// What the client of a database does with a text besides sending it: it starts programs and writes files.
 ///
-/// Tried with psql 18 and sqlite3 3.54; mysql, snowsql, sqlcmd and cockroach by their documentation.
+/// Each client reads its text in a way of its own, and which one it is does not matter here: whatever starts a program in one
+/// of them counts in all. Tried with psql 18 and sqlite3 3.54; mysql, snowsql, sqlcmd and cockroach by their documentation.
 struct DatabaseText {
     /// Where the texts for a shell are.
     private(set) var commands: [Range<Int>] = []
     private(set) var writesFiles = false
+    /// It starts a program, but the text does not say which one in plain words.
+    private(set) var startsUnknown = false
 
     private let bytes: [UInt8]
     /// In MySQL they are the quotes around names, in psql around a command.
@@ -24,52 +27,59 @@ struct DatabaseText {
     }
 
     private mutating func addCommand(_ range: Range<Int>) {
-        if bytes[range].contains(where: { !$0.isBlank }) { commands.append(range) }
+        if bytes[range].contains(where: { !$0.isSpace }) { commands.append(range) }
     }
+
+    private func skipSpace(from index: Int, to end: Int) -> Int { bytes[index..<end].firstIndex { !$0.isSpace } ?? end }
 
     /// - Returns: the word that starts here, up to the next blank, and where the one after it starts. No name we look for is
     ///   longer than 24 bytes, and the search ends there.
-    private func word(at index: Int, in line: Range<Int>) -> (text: String, next: Int) {
-        let limit = min(index + 25, line.upperBound)
-        let end = bytes[index..<limit].firstIndex(where: \.isBlank) ?? limit
-        let next = bytes[end..<line.upperBound].firstIndex { !$0.isBlank } ?? line.upperBound
-        return (end - index > 24 ? "" : String(decoding: bytes[index..<end], as: UTF8.self), next)
+    private func word(at index: Int, to end: Int) -> (text: String, next: Int) {
+        let limit = min(index + 25, end)
+        let last = bytes[index..<limit].firstIndex(where: \.isSpace) ?? limit
+        return (last - index > 24 ? "" : String(decoding: bytes[index..<last], as: UTF8.self), skipSpace(from: last, to: end))
     }
 
     // MARK: Lines
 
     private mutating func read(_ line: Range<Int>) {
-        guard let first = bytes[line].firstIndex(where: { !$0.isBlank }) else { return }
-        let (name, next) = word(at: first, in: line)
-        switch bytes[first] {
-        case ".": return readDot(String(name.dropFirst()), next..<line.upperBound)
-        case "!" where name.lowercased() == "!system": return addCommand(next..<line.upperBound)
-        case "!" where name.hasPrefix("!!"): return addCommand(first + 2..<line.upperBound)
-        case ":" where name.hasPrefix(":!!"): return addCommand(first + 3..<line.upperBound)
-        default: break
-        }
+        let first = skipSpace(from: line.lowerBound, to: line.upperBound)
+        guard first < line.upperBound else { return }
+        if bytes[first] == "." { readDot(first + 1..<line.upperBound) }
+        // "!! command" and ":!! command" in sqlcmd
+        if let signs = bytes[line].firstRange(of: Array("!!".utf8)) { addCommand(signs.upperBound..<line.upperBound) }
         readStatements(first..<line.upperBound)
         readBackslashes(first..<line.upperBound)
     }
 
-    /// sqlite3's own commands. The start of a name is enough.
-    private mutating func readDot(_ name: String, _ rest: Range<Int>) {
-        if name.count > 1, "shell".hasPrefix(name) || "system".hasPrefix(name) { return addCommand(rest) }
-        if let pipe = bytes[rest].firstIndex(of: UInt8(ascii: "|")) { addCommand(pipe + 1..<rest.upperBound) }
-        let writers = ["output", "once", "excel", "log", "trace", "save", "backup", "clone"]
-        if !name.isEmpty, name != "s", writers.contains(where: { $0.hasPrefix(name) }) { writesFiles = true }
+    /// sqlite3's own commands. The start of a name is enough, and it can stand in quotes.
+    private mutating func readDot(_ line: Range<Int>) {
+        var start = skipSpace(from: line.lowerBound, to: line.upperBound)
+        guard start < line.upperBound else { return }
+        var name: String, rest: Int
+        if bytes[start].isQuote, let end = bytes[(start + 1)..<line.upperBound].firstIndex(of: bytes[start]) {
+            start += 1
+            name = end - start > 24 ? "" : String(decoding: bytes[start..<end], as: UTF8.self)
+            rest = end + 1
+        } else {
+            (name, rest) = word(at: start, to: line.upperBound)
+        }
+        guard !name.isEmpty else { return }
+        if "shell".hasPrefix(name) || "system".hasPrefix(name) { addCommand(rest..<line.upperBound) }
+        readPipes(rest..<line.upperBound)
+        let writers = ["output", "once", "excel", "log", "trace", "save", "backup", "clone", "cd"]
+        if writers.contains(where: { $0.hasPrefix(name) }) { writesFiles = true }
     }
 
-    /// "system command" and the like in mysql, at the start of a statement.
+    /// "system command" and the like in mysql, at the start of a statement. The option can be a part of the word: "-esystem".
     private mutating func readStatements(_ line: Range<Int>) {
         var index = line.lowerBound
-        while let start = bytes[index..<line.upperBound].firstIndex(where: { !$0.isBlank }) {
-            let (name, next) = word(at: start, in: line)
-            switch name.lowercased() {
-            case "system", "pager": return addCommand(next..<line.upperBound)
-            case "tee": writesFiles = true
-            default: break
-            }
+        while index < line.upperBound {
+            let start = skipSpace(from: index, to: line.upperBound)
+            guard start < line.upperBound else { return }
+            let (word, next) = word(at: start, to: line.upperBound), name = word.lowercased()
+            if name.hasSuffix("system") || name.hasSuffix("pager") { return addCommand(next..<line.upperBound) }
+            if name.hasSuffix("tee") { writesFiles = true }
             guard let end = bytes[start..<line.upperBound].firstIndex(of: UInt8(ascii: ";")) else { return }
             index = end + 1
         }
@@ -82,21 +92,27 @@ struct DatabaseText {
         /// Where what is given to the first of them starts.
         var given: Int?
         while let sign = bytes[index..<line.upperBound].firstIndex(of: UInt8(ascii: "\\")), sign + 1 < line.upperBound {
-            index = sign + 2
-            switch bytes[sign + 1] {
+            index = sign + 1
+            switch bytes[index] {
             case "!":
                 // All others on the line are in this one.
                 addCommand(sign + 2..<line.upperBound)
                 index = line.upperBound
-            case "|": given = given ?? sign + 1
+            case "|": given = given ?? index
             case let letter where letter.isNamePart:
-                let (name, next) = word(at: sign + 1, in: line)
+                let (word, next) = word(at: index, to: line.upperBound), name = word.prefix { $0 != "\\" }
                 given = given ?? next
-                if name == "P" {
+                switch name {
+                case "P":
                     addCommand(next..<line.upperBound)
                     index = line.upperBound
-                } else if ["o", "out", "g", "gx", "w", "write", "s", "copy", "lo_export", "T"].contains(name) {
-                    writesFiles = true
+                case "setenv":
+                    // "\setenv PAGER command"
+                    let (variable, value) = self.word(at: next, to: line.upperBound)
+                    if variable == "SHELL" { startsUnknown = true }
+                    if value < line.upperBound, addQuoted(from: value, to: line.upperBound) == nil { addCommand(value..<line.upperBound) }
+                case "o", "out", "g", "gx", "w", "write", "s", "copy", "lo_export", "T", "cd": writesFiles = true
+                default: break
                 }
             default: break
             }
@@ -116,11 +132,9 @@ struct DatabaseText {
                 continue
             }
             let before = bytes[pipe - 1]
-            if before == "'" || before == "\"" {
-                let end = bytes[index..<range.upperBound].firstIndex(of: before) ?? range.upperBound
-                addCommand(index..<end)
-                index = end
-            } else if before.isBlank || before == "\\" {
+            if before.isQuote {
+                index = addText(from: index, to: range.upperBound, quote: before)
+            } else if before.isSpace || before == "\\" {
                 return addCommand(index..<range.upperBound)
             }
         }
@@ -139,48 +153,108 @@ struct DatabaseText {
     // MARK: Words of the statements
 
     private mutating func readWords() {
-        var index = 0
+        var index = 0, isEditing = false
         while let start = bytes[index...].firstIndex(where: \.isNamePart) {
             index = bytes[start...].firstIndex { !$0.isNamePart } ?? bytes.count
             guard index - start < 10 else { continue }
             switch String(decoding: bytes[start..<index], as: UTF8.self).lowercased() {
-            case "copy", "outfile", "dumpfile", "writefile", "lo_export": writesFiles = true
-            case "program":
-                // "copy a to program 'command'"
-                if let text = quoted(at: index) {
-                    addCommand(text)
-                    index = text.upperBound
-                }
+            case "copy", "outfile", "dumpfile", "writefile", "lo_export", "vacuum", "attach", "export": writesFiles = true
+            case "program": index = readProgram(at: index)
             case "edit":
-                // "edit(value, 'command')" in sqlite3
-                guard let open = bytes[index...].firstIndex(where: { !$0.isBlank }), bytes[open] == "(" else { continue }
-                index = open + 1
-                while index < bytes.count, bytes[index] != ")" {
-                    if !bytes[index].isBlank, let text = quoted(at: index) {
-                        addCommand(text)
-                        index = text.upperBound
-                    }
-                    index = min(index + 1, bytes.count)
-                }
+                // "edit(value, 'command')" in sqlite3. The command can be put together in any way.
+                var open = index
+                if open < bytes.count, bytes[open].isQuote || "`]".utf8.contains(bytes[open]) { open += 1 }
+                open = skipComments(from: open)
+                guard !isEditing, open < bytes.count, bytes[open] == "(" else { continue }
+                (isEditing, startsUnknown) = (true, true)
+                // Every text after it could be the one.
+                while let quote = bytes[open...].firstIndex(where: \.isQuote) { open = addQuoted(from: quote, to: bytes.count) ?? bytes.count }
             default: break
             }
         }
     }
 
-    /// The text in quotes that comes next: 'a', E'a' or $$a$$.
-    private func quoted(at index: Int) -> Range<Int>? {
-        guard var start = bytes[index...].firstIndex(where: { !$0.isBlank }) else { return nil }
-        if bytes[start] == "E" || bytes[start] == "e" { start += 1 }
-        guard start < bytes.count else { return nil }
-        if bytes[start] == "$" {
-            guard let open = bytes[(start + 1)...].firstIndex(of: UInt8(ascii: "$")), bytes[start + 1..<open].allSatisfy(\.isNamePart) else { return nil }
-            return open + 1..<(bytes[(open + 1)...].firstIndex(of: UInt8(ascii: "$")) ?? bytes.count)
+    /// "copy a to program 'command'"
+    /// - Returns: where to go on.
+    private mutating func readProgram(at index: Int) -> Int {
+        var start = skipComments(from: index)
+        guard start < bytes.count else { return start }
+        if ShellWord.Unknown.contains(bytes[start]) { startsUnknown = true }
+        let isEscaped = bytes[start] == "E" || bytes[start] == "e"
+        if isEscaped { start += 1 }
+        if bytes[start...].starts(with: "U&'".utf8) || bytes[start...].starts(with: "u&'".utf8) {
+            startsUnknown = true
+            start += 2
         }
-        guard bytes[start] == "'" || bytes[start] == "\"" else { return nil }
-        var end = start + 1
-        while end < bytes.count, bytes[end] != bytes[start] || end + 1 < bytes.count && bytes[end + 1] == bytes[start] {
-            end += bytes[end] == bytes[start] ? 2 : 1
-        }
-        return start + 1..<min(end, bytes.count)
+        guard start < bytes.count, let end = addQuoted(from: start, to: bytes.count) else { return index }
+        if isEscaped, bytes[start..<end].contains(UInt8(ascii: "\\")) { startsUnknown = true }
+        // 'a' and 'b' in the next line are 'ab'.
+        let next = skipComments(from: end)
+        if next < bytes.count, bytes[next] == "'" { startsUnknown = true }
+        return end
     }
+
+    private func skipComments(from index: Int) -> Int {
+        var index = index
+        while true {
+            index = skipSpace(from: index, to: bytes.count)
+            if bytes[index...].starts(with: "--".utf8) {
+                index = bytes[index...].firstIndex(of: 10) ?? bytes.count
+            } else if bytes[index...].starts(with: "/*".utf8) {
+                index = bytes[(index + 2)...].firstRange(of: Array("*/".utf8))?.upperBound ?? bytes.count
+            } else {
+                return index
+            }
+        }
+    }
+
+    // MARK: Quotes
+
+    /// Takes the text in quotes that starts here as a command: 'a', $$a$$, $b$a$b$, or ''a'' in another text.
+    /// - Returns: the end of it, or `nil` if there is none.
+    private mutating func addQuoted(from start: Int, to end: Int) -> Int? {
+        if bytes[start] == "$" {
+            guard let sign = bytes[(start + 1)..<end].firstIndex(where: { !$0.isNamePart }), bytes[sign] == "$" else { return nil }
+            let close = bytes[(sign + 1)..<end].firstRange(of: Array(bytes[start...sign])) ?? end..<end
+            addCommand(sign + 1..<close.lowerBound)
+            return close.upperBound
+        }
+        guard bytes[start].isQuote else { return nil }
+        let count = bytes[start..<end].prefix { $0 == bytes[start] }.count
+        // An odd number is one quote and some that belong to the text.
+        guard count.isMultiple(of: 2) else { return addText(from: start + 1, to: end, quote: bytes[start]) }
+        let text = start + count
+        let close = bytes[text..<end].firstRange(of: Array(repeating: bytes[start], count: count)) ?? end..<end
+        addCommand(text..<close.lowerBound)
+        return close.upperBound
+    }
+
+    /// Where a text ends depends on whether "\" protects a quote in it, so both can be the command.
+    /// - Returns: where the longer one ends.
+    private mutating func addText(from start: Int, to end: Int, quote: UInt8) -> Int {
+        func close(isProtecting: Bool) -> Int {
+            var index = start
+            while index < end {
+                if isProtecting, bytes[index] == "\\" {
+                    index += 2
+                } else if bytes[index] != quote {
+                    index += 1
+                } else if index + 1 < end, bytes[index + 1] == quote {
+                    index += 2
+                } else {
+                    return index
+                }
+            }
+            return end
+        }
+        let first = close(isProtecting: false), second = close(isProtecting: true)
+        addCommand(start..<first)
+        if second != first { addCommand(start..<second) }
+        return min(max(first, second) + 1, end)
+    }
+}
+
+private extension UInt8 {
+    var isSpace: Bool { self == 32 || self >= 9 && self <= 13 }
+    var isQuote: Bool { self == "'" || self == "\"" }
 }
