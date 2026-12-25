@@ -43,6 +43,15 @@ struct CodexServiceTests {
         #expect(origin(Self.service, folder: "/work/a", folders: [:], without: [102, 201]) == Origin())
     }
 
+    @Test func `of two windows on the same task the one at another computer decides`() {
+        let processes = Self.processes + [
+            RunningProcess(id: 500, parent: 1, name: "sshd-session", hasTerminal: false), RunningProcess(id: 501, parent: 500, name: "codex", hasTerminal: true),
+        ]
+        let origin = Self.service.pastCodexService(folder: "/work/a", processes: processes) { [102: "/work/a", 501: "/work/a"][$0] }
+        #expect(origin == Origin(parentPIDs: [501, 500]))
+        #expect(BridgeRunner.asksItself(.codex, from: origin, calledOverSSH: false, processes: processes))
+    }
+
     @Test func `everything else stays as it was`() {
         for parents: [Int32] in [[102, 101, 100], [401, 400], [101, 100], [999], []] {
             let direct = Origin(termProgram: "tmux", bundleIdentifier: "com.example.term", parentPIDs: parents)

@@ -5,8 +5,8 @@ import System
 ///
 /// The one rule: whatever goes wrong here allows nothing. Every early return is the agent's own prompt.
 public enum BridgeRunner {
-    /// Hooks are installed with a timeout of 600 s, and we have to be done before it.
-    public static let defaultDeadline = Duration.seconds(590)
+    /// Hooks are installed with a timeout of 600 s, and we have to be done before it, also on a very busy Mac.
+    public static let defaultDeadline = Duration.seconds(570)
 
     /// - Returns: what to print, `nil` for nothing.
     public static func run(arguments: [String], input: FileDescriptor, output: FileDescriptor) -> String? {

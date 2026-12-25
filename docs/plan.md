@@ -156,7 +156,7 @@ public enum Wire {
 
 **Files:** create `UnixSocket.swift`, `BridgeRunner.swift`, `Core/Sources/island-hook/main.swift`; test `BridgeTests.swift`.
 
-**Consumes:** Tasks 1–2. **Produces:** the program `island-hook --agent claude|codex|antigravity [--socket <path>] [--deadline <seconds>]`. Defaults: socket `~/Library/Application Support/AgentIsland/island.sock`, deadline 590 s (hooks are installed with a 600 s timeout). Also:
+**Consumes:** Tasks 1–2. **Produces:** the program `island-hook --agent claude|codex|antigravity [--socket <path>] [--deadline <seconds>]`. Defaults: socket `~/Library/Application Support/AgentIsland/island.sock`, deadline 570 s (hooks are installed with a 600 s timeout). Also:
 
 ```swift
 enum UnixSocket {   // every call takes an absolute deadline and throws .timedOut past it; SIGPIPE is ignored

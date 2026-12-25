@@ -65,9 +65,10 @@ struct BridgeTests {
         #expect((3...4).contains(result.seconds))
     }
 
-    /// Agents end a hook after 600 s, and for Antigravity a hook that was ended means "allow".
-    @Test func `the bridge is done before the agent's own timeout`() {
-        #expect(BridgeRunner.defaultDeadline < .seconds(600))
+    /// Agents end a hook after 600 s, and for Antigravity a hook that was ended means "allow". On a Mac that was busy
+    /// beyond all measure a bridge took 19 s longer than it should.
+    @Test func `the bridge is done well before the agent's own timeout`() {
+        #expect(BridgeRunner.defaultDeadline <= .seconds(570))
     }
 
     // MARK: What it knows about files

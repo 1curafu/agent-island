@@ -111,13 +111,15 @@ extension Origin {
     /// The Codex CLI can leave its work to a service in the background, and then that one runs the hooks. It outlives
     /// every window, and what it has kept of its first start names an app that may have nothing to do with the request.
     ///
-    /// - Returns: where the window with Codex is, or nothing at all when that is not certain.
+    /// - Returns: where the window with Codex is, or nothing at all when that is not certain. Of several the one at
+    ///   another computer, because there nobody sees the panel.
     func pastCodexService(
         folder: String?, processes: @autoclosure () -> [RunningProcess], folderOf: (Int32) -> String?
     ) -> Origin {
         // Under a window the way up ends at an app, under tmux at tmux.
         guard let top = parentPIDs.last else { return self }
-        let all = Dictionary(processes().map { ($0.id, $0) }) { first, _ in first }
+        let processes = processes()
+        let all = Dictionary(processes.map { ($0.id, $0) }) { first, _ in first }
         guard let service = all[top], service.name == "codex", service.parent <= 1 else { return self }
 
         let windows = all.values.filter { $0.name == "codex" && $0.hasTerminal && !parentPIDs.contains($0.id) }
@@ -126,6 +128,9 @@ extension Origin {
             var way = [window.id]
             while let next = all[way.last!]?.parent, next > 1, way.count < 16 { way.append(next) }
             return way
+        }
+        if let elsewhere = ways.first(where: { RunningProcess.isElsewhere($0, calledOverSSH: false, in: processes) }) {
+            return Origin(parentPIDs: elsewhere)
         }
         guard let way = ways.first, ways.allSatisfy({ $0.last == way.last }) else { return Origin() }
         return Origin(parentPIDs: way)
