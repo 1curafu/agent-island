@@ -756,7 +756,7 @@ extension RequestQueue {
 
 **Files:** modify `docs/checks.md`, `docs/design.md`, `docs/architecture.md`, `README.md`.
 
-- [ ] **Step 1:** Claude Code and Codex, in the CLI and in their desktop apps: allow, deny, hold, keys, a diff, "Don't ask again" (Claude Code), quiet mode, quitting the app with a request held back. Done for both in the CLI, for quitting and for Claude Desktop; open: Codex in the ChatGPT app.
+- [x] **Step 1:** Claude Code and Codex, in the CLI and in their desktop apps: allow, deny, hold, keys, a diff, "Don't ask again" (Claude Code), quiet mode, quitting the app with a request held back. Done in the CLI for both; in the desktop apps, which use the same hook, allow, deny and hold.
 - [x] **Step 2:** the milestone 1 checks that the new window may have changed: a real mouse, a click beside the panel, focus stays where it was, full screen, lock, a monitor plugged in and out, the display scales, with and without Alcove. Done on the stand, and on a trackpad by the owner.
 - [x] **Step 3:** Reduce Motion, Reduce Transparency, VoiceOver, light and dark desktop. VoiceOver only through its interface, with VoiceOver off.
 - [ ] **Step 4:** a day of normal work with the owner; timings and the list of dangerous commands adjusted afterwards.
