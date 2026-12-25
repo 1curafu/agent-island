@@ -46,7 +46,7 @@ GitHub runs them for every pull request and for `main` (`.github/workflows`):
 
 - `scripts/check_private.py`: no home folders, addresses, session ids, keys or private links, in no file, message or commit in between.
 - `scripts/check_version.py`: version, build number and changelog fit together, and change only in a release.
-- The tests and a Release build of the app, with Xcode 26 and Xcode 27. `scripts/check_bridge.sh` then asks the bridge that was built, without the app: it must allow nothing.
+- The tests and a Release build of the app, with Xcode 27. `scripts/check_bridge.sh` then asks the bridge that was built, without the app: it must allow nothing.
 - CodeQL, only for pull requests into `main`, for `main` itself and once a week.
 
 Dependabot keeps the actions up to date; they are fixed to a commit. There is no tool that writes versions or the changelog: both are for people.

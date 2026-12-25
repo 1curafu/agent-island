@@ -12,7 +12,7 @@ Status: early development. Requests from Claude Code and Codex can be answered f
 
 ## Build
 
-Needs Xcode 26 or newer and [XcodeGen](https://github.com/yonaskolb/XcodeGen) (`brew install xcodegen`). Runs on macOS 14 and newer.
+Needs Xcode 27 or newer and [XcodeGen](https://github.com/yonaskolb/XcodeGen) (`brew install xcodegen`). Runs on macOS 14 and newer.
 
 ```bash
 swift test --package-path Core
