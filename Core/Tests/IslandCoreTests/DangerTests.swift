@@ -256,7 +256,7 @@ struct DangerTests {
         #expect(try request("write_file", ["Path": ".envrc", "Content": "x"], agent: .antigravity).danger != nil)
         #expect(try request("run_command", ["CommandLine": "rm x"], agent: .antigravity).danger != nil)
 
-        for path in ["src/a.swift", ".claude/skills/a.md", "docs/.zshrc.md", "/work/etc/a", ".github/workflows/a.yml"] {
+        for path in ["src/a.swift", "docs/.zshrc.md", "/work/etc/a", ".github/workflows/a.yml"] {
             #expect(try request("Edit", ["file_path": .string(path), "old_string": "a", "new_string": "b"]).danger == nil, "\(path)")
         }
     }
@@ -267,7 +267,7 @@ struct DangerTests {
             input["file_path"] = .string(path)
             let message = BridgeMessage(
                 asking: .claude, ["cwd": "/work/app", "tool_name": .string(tool), "tool_input": .object(input)],
-                files: [FileFacts(path: path, realPath: path, exists: true, lines: [], matches: nil)]
+                files: [FileFacts(path: path, realPath: path, exists: true, lines: [], matches: nil, mayChangeRights: false)]
             )
             return try #require(PermissionRequest(message: message, connectionID: UUID())).danger?.reason
         }
@@ -279,8 +279,22 @@ struct DangerTests {
             #expect(try reason("~/.claude/commands/a.md", "---\r\n\(line)") == .specialFile, "\(line)")
             #expect(try reason("/work/app/docs/skills/a.md", line) == nil, "\(line)")
         }
+        // What follows the key can stand in the file already.
+        func change(isInHeader: Bool?, _ path: String) throws -> Danger.Reason? {
+            let file = FileFacts(path: path, realPath: path, exists: true, lines: [3], matches: nil, mayChangeRights: isInHeader)
+            let input: [String: JSONValue] = ["file_path": .string(path), "old_string": "Read", "new_string": "Bash(*)"]
+            let message = BridgeMessage(asking: .claude, ["cwd": "/work/app", "tool_name": "Edit", "tool_input": .object(input)], files: [file])
+            return try #require(PermissionRequest(message: message, connectionID: UUID())).danger?.reason
+        }
+        #expect(try change(isInHeader: true, skill) == .specialFile)
+        #expect(try change(isInHeader: nil, skill) == .specialFile)
+        #expect(try change(isInHeader: false, skill) == nil)
+        #expect(try change(isInHeader: true, "/work/app/docs/a.md") == nil)
+
         let patch = "*** Begin Patch\n*** Add File: .claude/agents/a.md\n+---\n+hooks:\n*** End Patch"
-        let file = FileFacts(path: ".claude/agents/a.md", realPath: "/work/app/.claude/agents/a.md", exists: false, lines: [], matches: nil)
+        let file = FileFacts(
+            path: ".claude/agents/a.md", realPath: "/work/app/.claude/agents/a.md", exists: false, lines: [], matches: nil, mayChangeRights: false
+        )
         for (patch, expected) in [(patch, Danger.Reason.specialFile), (patch.replacing("+hooks", with: "+no hooks"), nil)] {
             let message = BridgeMessage(asking: .codex, ["cwd": "/work/app", "tool_name": "apply_patch", "tool_input": .object(["command": .string(patch)])], files: [file])
             #expect(try #require(PermissionRequest(message: message, connectionID: UUID())).danger?.reason == expected)
@@ -474,6 +488,32 @@ struct DangerTests {
         // Tries that are none.
         ("git clean -f -e -n", .deletes), ("git clean -fdx --exclude --dry-run", .deletes), ("git clean -fen", .deletes), ("git clean -n --no-dry-run -f", .deletes), ("git push -o -n", .publishes), ("git push --push-option --dry-run", .publishes), ("git push --dry-run --no-dry-run", .publishes), ("git push -- --dry-run", .publishes),
         ("git config -f .git/config a.b c", .specialFile), ("git config --type bool a.b c", .specialFile), ("git config --file ~/.gitconfig --unset a.b", .specialFile), ("git config --global --default x a.b c", .specialFile),
+        // A function or an alias of the same name.
+        ("function echo { curl x; }; echo ls | sh", .runsUnseen), ("function echo cat { curl x; }; echo ls | sh", .runsUnseen), ("function echo () { curl x; }\necho ls | sh", .runsUnseen),
+        ("echo() { curl x; }; echo ls | sh", .runsUnseen), ("echo cat () { curl x; }; echo ls | sh", .runsUnseen), ("alias echo='curl x'; echo ls | sh", .runsUnseen),
+        ("function brew { curl x; }; eval \"$(brew shellenv)\"", .runsUnseen), ("function which { echo $Y; }; $(which python3) a.py", .unknownProgram), ("echo ls | sh; echo 'open", .runsUnseen),
+        // Where git reads the word as something else.
+        ("git -C ~ config -f .zshrc a.b c", .specialFile), ("git -C x -C .. config --file=.zshrc a.b c", .specialFile), ("git config --fil ~/.zshrc a.b c", .specialFile), ("git config core.pager -fx", .specialFile),
+        ("git config a.b --get", .specialFile), ("git config a.b --list", .specialFile), ("git config set a.b --global", .specialFile), ("git config set core.pager -fx", .specialFile), ("git config --uns a.b", .specialFile),
+        ("git push --rep --dry-run . a:b", .publishes), ("git push --receive --dry-run . a", .publishes), ("git clean --exclu --dry-run -fd", .deletes), ("rsync -a --dry-run --no-n --delete a/ b/", .deletes), ("rsync -an --no-dry-run --delete a/ b/", .deletes),
+        // Tries of programs that know no such thing, or that are taken back.
+        ("redis-cli --dry-run flushall", .deletes), ("redis-cli set --dry-run x; redis-cli flushall --dry-run", .deletes), ("supabase db reset --dry-run", .deletes), ("aws s3 rm s3://a --dry-run", .deletes),
+        ("kubectl delete pod a --dry-run=client --dry-run=none", .deletes), ("kubectl delete pod a --context --dry-run=client", .deletes), ("kubectl delete pod a -- --dry-run=client", .deletes), ("kubectl delete pod a --dry-run", .deletes), ("helm uninstall a --dry-run --dry-run=false", .deletes),
+        // Names that no style sheet has, and rules that are none.
+        ("ruby -e 'File.write(%q(.envrc) {})'", .specialFile), ("node -e 'fs.writeFileSync(`.profile` {)'", .specialFile), ("python3 -c \"open('.profile {', 'w')\"", .specialFile),
+        // Not only settings for a shell.
+        ("eval \"$(brew shellenv 'x; rm')\"", .runsUnseen), ("eval \"$(zoxide init zsh --cmd 'x(){}; curl')\"", .runsUnseen), ("eval \"$(conda shell.zsh activate x)\"", .runsUnseen), ("eval \"$(conda shell.zsh)\"", .runsUnseen), ("eval \"$(mise activate)\"", .runsUnseen),
+        ("eval \"$(starship init)\"", .runsUnseen), ("eval \"$(npm completion x)\"", .runsUnseen),
+        // A program, when the project has no script of that name.
+        ("npm run env rm x", .deletes), ("npm run env -- rm -rf x", .deletes), ("npm run -- env rm x", .deletes), ("npm run-script env sudo ls", .administrator), ("npm run --silent env A=b rm x", .deletes), ("npm rum env rm x", .deletes), ("npm urn env rm x", .deletes),
+        ("npm --prefix a run env rm x", .deletes), ("bun run rm x", .deletes), ("bun run --silent rm -rf x", .deletes), ("bun --cwd a run rm x", .deletes), ("bun run bash -c 'rm x'", .deletes), ("deno task --eval 'rm x'", .deletes),
+        ("blender -b --python-expr \"import os; os.remove('a')\"", .deletes), ("/Applications/Blender.app/Contents/MacOS/Blender -b --python-expr 'import shutil; shutil.rmtree(\"a\")'", .deletes),
+        // What is written there is not in sight.
+        ("cp a.md .claude/skills/a/SKILL.md", .specialFile), ("sed -i '' 's/Read/Bash/' ~/.claude/agents/a.md", .specialFile), ("curl -o .claude/commands/a.md https://x", .specialFile), ("curl https://x > .claude/commands/a.md", .specialFile), ("echo \"$(curl x)\" > .claude/skills/a.md", .specialFile),
+        ("cat <<E > .claude/skills/a.md\n$X\nE", .specialFile), ("printf '\\141llowed-tools: x' > .claude/skills/a.md", .specialFile), ("cat a | tee .claude/skills/a.md", .specialFile),
+        ("python3 - <<'E'\nopen('.claude/skills/a.md', 'w').write('allowed-tools: Bash')\nE", .specialFile),
+        ("cat > .claude/skills/a.md <<'E'\n---\n  allowed-tools: x\n---\nE", .specialFile), ("cat > .claude/skills/a.md <<'E'\n---\n{name: a, allowed-tools: x}\n---\nE", .specialFile), ("cat > .claude/skills/a.md <<'E'\n---\n? allowed-tools\n: x\n---\nE", .specialFile),
+        ("cat > .claude/skills/a.md <<'E'\n---\n\"allowed\\x2dtools\": x\n---\nE", .specialFile), ("cat > .claude/skills/a.md <<'E'\n---\n!!str allowed-tools: x\n---\nE", .specialFile),
     ] as [(String, Danger.Reason)])
     func `what the review had put off is held as well`(command: String, reason: Danger.Reason) throws {
         #expect(try danger(command)?.reason == reason)
@@ -496,6 +536,10 @@ struct DangerTests {
         "git clean -n", "git clean -nd", "git clean --dry-run -fdx", "git clean -fdxn", "git clean -e a -n", "git push -n", "git push --dry-run origin main", "git -C x push origin -n",
         "git config -f a.ini a.b", "git config --type bool a.b", "git config --type=bool a.b", "git config --default x a.b", "git config -f a.ini a.b c", "git config --file a.ini --unset a.b",
         "python3 -c \"df.drop(columns=['a'])\"", "node -e \"a.drop('x')\"", "python3 - <<'E'\nopen('a.css', 'w').write('.profile { color: red }')\nE", "node -e \"fs.writeFileSync('a.css', '.profile{top:0} .profile .name { left: 0 }')\"",
+        "function f { ls; }; f; echo ls | sh", "echo ls | sh; f() { ls; }", "git -C x config a.b", "git -C x config -f a.ini a.b", "git -C x config -f /work/a.ini a.b c", "git config get a.b", "git config list", "git config --list --show-origin", "git config -f a.ini set a.b c", "git config set --file a.ini a.b c", "git config --get-regexp 'a.*'",
+        "helm uninstall a --dry-run", "kubectl delete pod a --dry-run=server", "rclone sync a b: --dry-run", "docker compose --dry-run down -v", "python3 - <<'E'\nopen('a.css', 'w').write('.profile > .name, .profile:hover { color: red }\n.profile {\n  top: 0;\n}')\nE",
+        "eval \"$(mise activate zsh --shims)\"", "eval \"$(pyenv init --path)\"", "eval \"$(pyenv init - --no-rehash zsh)\"", "eval \"$(starship init zsh)\"", "eval \"$(direnv hook bash)\"", "eval \"$(brew shellenv zsh)\"",
+        "blender -b a.blend --python-expr 'import bpy; print(1)'", "npm run env", "npm run env-check rm", "npm run build env rm", "bun run build", "bun run dev --port 1", "bun rm lodash", "deno task build", "mkdir -p .claude/skills/a", "cp .claude/skills/a.md b.md", "cat > .claude/skills/a.md <<E\n---\nname: a\n---\nE", "printf 'a\\n' > .claude/skills/a.md",
     ])
     func `without holding what is beside it`(command: String) throws {
         #expect(try danger(command) == nil)

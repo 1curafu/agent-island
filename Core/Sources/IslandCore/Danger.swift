@@ -72,7 +72,12 @@ extension Danger {
     ) {
         let givesRights = Rights.areGiven(in: text.utf8)
         func special(_ files: [String]) -> String? {
-            files.first { SpecialFiles.contain($0, from: [folder]) || givesRights && SpecialFiles.mayGiveRights($0, from: [folder]) }
+            files.first { file in
+                if SpecialFiles.contain(file, from: [folder]) { return true }
+                guard SpecialFiles.mayGiveRights(file, from: [folder]) else { return false }
+                // The key can be in the file already, and only what follows it is new.
+                return givesRights || facts.first { $0.path == file || $0.realPath == file }?.mayChangeRights ?? true
+            }
         }
         let followed = Set(facts.filter { $0.realPath != nil }.map(\.path))
         let file: String
@@ -147,7 +152,7 @@ private extension [Range<Int>] {
     }
 }
 
-private extension UInt8 {
+extension UInt8 {
     var isBlank: Bool { self == 32 || self == 9 || self == 10 }
 }
 
@@ -300,6 +305,8 @@ private struct DangerSearch {
     private var depth = 0
     /// Names the command gives a meaning of its own. What is known about a program does not go for them.
     private var redefined: Set<String> = []
+    /// Some of it could not be read, so there may be more of them.
+    private var isDoubtful = false
     /// All of the command, for what a file is given.
     private var whole: [UInt8] = []
 
@@ -321,6 +328,7 @@ private struct DangerSearch {
         var parser = ShellParser(bytes, places: places, level: level)
         parser.parse()
         redefined.formUnion(parser.functions)
+        if !parser.isUnderstood { isDoubtful = true }
         for command in parser.commands {
             if case .none = command.input { command.input = input }
             look(at: command, level: level)
@@ -361,7 +369,8 @@ private struct DangerSearch {
             for word in command.words { words.append(resolve(word, choice: choice)) }
             for word in command.targets { targets += resolve(word, choice: choice) }
             runLookedUp(words.flatMap(\.self), input: command.input, level: level)
-            targets.forEach { write(to: $0) }
+            let isInSight = isInSight(outputOf: words.flatMap(\.self), command.input)
+            targets.forEach { write(to: $0, isInSight: isInSight) }
             // "$A rm": whether A was really set is not known, and without it this is "rm".
             for (index, word) in command.words.enumerated() {
                 guard !isExhausted, word.firstQuoted == nil, word.isUnknown, word.variables.allSatisfy({ $0.name != nil }) else { break }
@@ -417,8 +426,22 @@ private struct DangerSearch {
     }
 
     private func isKnown(_ command: ShellCommand) -> Bool {
-        guard let name = command.words.first.flatMap(Self.name), !redefined.contains(name) else { return false }
+        guard let name = command.words.first.flatMap(Self.name), isItself(name) else { return false }
         return command.assignments.isEmpty && command.targets.isEmpty && command.words.allSatisfy { $0.isKnown && !$0.hasPattern }
+    }
+
+    /// Whether no function or alias has taken its place.
+    private func isItself(_ name: String) -> Bool { !isDoubtful && !redefined.contains(name) }
+
+    /// Whether all that is printed stands in the command as it is.
+    private func isInSight(outputOf words: [ShellWord], _ input: ShellCommand.Input) -> Bool {
+        guard let name = words.first.flatMap(Self.name), isItself(name) else { return false }
+        if name == "cat", words.count == 1, case .text(let text) = input { return text.isKnown }
+        guard name == "echo" || name == "printf" else { return false }
+        return words.allSatisfy { word in
+            // "\141" is an "a".
+            word.isKnown && zip(word.bytes, word.bytes.dropFirst()).allSatisfy { $0 != "\\" || $1 == "n" || $1 == "t" }
+        }
     }
 
     /// What a shell or another program reads, if all of it stands in the command.
@@ -428,7 +451,7 @@ private struct DangerSearch {
         case .text(let text): return [text]
         case .pipe(let source):
             guard let source, let name = source.words.first.flatMap(Self.name) else { return nil }
-            if name == "cat", source.words.count == 1, case .text(let text) = source.input, text.isKnown, !redefined.contains(name),
+            if name == "cat", source.words.count == 1, case .text(let text) = source.input, text.isKnown, isItself(name),
                 source.assignments.isEmpty, source.targets.isEmpty {
                 return [text]
             }
@@ -444,8 +467,7 @@ private struct DangerSearch {
     private func isSetup(_ word: ShellWord) -> Bool {
         guard word.bytes.count(where: { !$0.isBlank }) == 1, let output = word.variables.first?.output, output.count == 1, isPlain(output[0]),
               let name = output[0].words.first.flatMap(Self.name) else { return false }
-        let first = output[0].words.dropFirst().first?.text ?? ""
-        return KnownPrograms.setups[name]?.contains(first) == true
+        return KnownPrograms.isSetup(name, output[0].words.dropFirst().map(\.text))
     }
 
     // MARK: Variables
@@ -586,6 +608,7 @@ private struct DangerSearch {
             }
         }
         if ["npm", "pnpm", "yarn", "bun", "cargo", "uv", "poetry"].contains(name) { package(name, program, arguments) }
+        if name == "npm" || name == "bun" { runScript(name, program, arguments, input: input, level: level) }
         if let runner = Runner.all[name], start(by: runner, program, arguments, input: input, level: level) { return }
 
         switch name {
@@ -667,7 +690,7 @@ private struct DangerSearch {
         case "cargo":
             // "target.x.runner = [\"program\"]" and the like.
             for text in Self.values(of: nil, long: "config", in: arguments) { search(text.bytes, places: text.places, isCode: true) }
-        case _ where KnownPrograms.debuggers.contains(name):
+        case _ where KnownPrograms.codeOptions.contains(name):
             for word in arguments { search(word.bytes, places: word.places, isCode: true) }
         case "mongosh", "mongo":
             for word in arguments + (known(input) ?? []) { searchStatements(in: word, calls: ["dropdatabase", "deletemany", "deleteone", "drop"]) }
@@ -691,7 +714,9 @@ private struct DangerSearch {
         case "apply_patch":
             var texts = arguments.map(\.text)
             if case .text(let text) = input { texts.append(text.text) }
-            for file in texts.flatMap({ Patch.possibleFiles(in: $0) }) where contain(file, isPattern: false) { add(.specialFile, program) }
+            for file in texts.flatMap({ Patch.possibleFiles(in: $0) }) where contain(file, isPattern: false) || mayGiveRights(file) {
+                add(.specialFile, program)
+            }
             if texts.contains(where: { !Patch.deletedFiles(in: $0).isEmpty }) { add(.deletes, program) }
         default:
             if let language = Language(name) { return code(language, program, arguments, input: input) }
@@ -740,6 +765,18 @@ private struct DangerSearch {
             if !rest.isEmpty { run(withItems(rest, options: options, by: program)[...], level: level) }
         default:
             run(rest, input: input, level: level)
+        }
+    }
+
+    /// What takes the place of a script when the project has none of that name: "npm run env program", "bun run program".
+    private mutating func runScript(_ name: String, _ program: ShellWord, _ arguments: [ShellWord], input: ShellCommand.Input, level: Int) {
+        let verbs = name == "npm" ? ["run", "run-script", "rum", "urn"] : ["run"]
+        for start in requests(in: arguments, of: program) where verbs.contains(arguments[start].text) {
+            for index in starts(in: arguments[(start + 1)...], of: program) where !isExhausted && (name == "bun" || arguments[index].text == "env") {
+                var words = Array(arguments[index...])
+                if name == "npm", let end = words.firstIndex(where: { $0.text == "--" }) { words.remove(at: end) }
+                run(words, input: input, level: level)
+            }
         }
     }
 
@@ -958,17 +995,35 @@ private struct DangerSearch {
             // Git takes the start of an option for all of it.
             if let hard = options.first(where: { $0.bytes.count > 2 && "--hard".hasPrefix($0.text) }) { add(.discards, program, verb, hard) }
         case "config":
-            let (given, words) = ValueOptions.gitConfig.split(Array(options)), texts = (given + words).map(\.text)
-            let changes = [
-                "set", "unset", "edit", "--unset", "--unset-all", "--add", "--replace-all", "--edit", "-e", "--remove-section", "--rename-section",
-            ]
-            let reads = texts.contains { $0.hasPrefix("--get") || ["--list", "-l", "get", "list"].contains($0) }
-            guard !reads, texts.contains(where: changes.contains) || words.count > 1 else { break }
+            guard let file = Self.changedSettings(options) else { break }
             // Any other file is read by nobody but who asks for it.
-            if let file = Self.values(of: "f", long: "file", in: Array(options)).last { write(to: file) } else { add(.specialFile, program, verb) }
+            if let file, file.text.startsAtRoot || file.text.hasPrefix("~") || Self.values(of: "C", in: Array(settings)).isEmpty {
+                write(to: file)
+            } else {
+                add(.specialFile, program, verb)
+            }
         default:
             break
         }
+    }
+
+    /// - Parameter arguments: of "git config"
+    /// - Returns: `nil` when it only reads, otherwise the file it changes, if one is named.
+    private static func changedSettings(_ arguments: ArraySlice<ShellWord>) -> ShellWord?? {
+        let actions = ["set": true, "unset": true, "edit": true, "rename-section": true, "remove-section": true, "get": false, "list": false]
+        let action = arguments.first.flatMap { actions[$0.text] }
+        var options = Array(action == nil ? arguments : arguments.dropFirst())
+        // Behind the first word everything is a word, "-f" and "--get" as well.
+        let words = ValueOptions.gitConfig.split(options).others
+        if let first = words.first, let start = options.firstIndex(where: { $0.range == first.range }) { options.removeSubrange(start...) }
+        let texts = ValueOptions.gitConfig.split(options).options.map(\.text)
+        if action == false || action == nil && texts.contains(where: { $0.hasPrefix("--get") || $0 == "--list" || $0 == "-l" }) { return nil }
+        let changes = ["--unset-all", "--add", "--replace-all", "--edit", "--remove-section", "--rename-section"]
+        let isChange = texts.contains { text in
+            text.hasPrefix("--") ? changes.contains { $0.hasPrefix(text) } : text.prefix { $0 != "f" }.contains("e")
+        }
+        guard action == true || isChange || arguments.count > options.count + 1 else { return nil }
+        return .some(values(of: "f", long: "file", isShort: true, in: options).last)
     }
 
     /// Whether what is not committed is gone for good after "checkout" and the like, and which words say so.
@@ -1035,12 +1090,7 @@ private struct DangerSearch {
     /// What cannot be taken back.
     private mutating func judge(_ acts: [Act], _ program: ShellWord, _ arguments: [ShellWord]) {
         let texts = arguments.map(\.text)
-        // Behind an option it may be the value of that one.
-        let isTrial = texts.indices.contains { index in
-            guard ["--dry-run", "--dryrun", "--dry-run=client", "--dry-run=server"].contains(texts[index]) else { return false }
-            return index == 0 || texts[index].contains("=") || !texts[index - 1].hasPrefix("-") || texts[index - 1].contains("=")
-        }
-        if isTrial { return }
+        if let trials = Self.name(of: program).flatMap({ Act.trials[$0] }), Self.isTrial(trials, texts) { return }
         for act in acts where act.isComplete(with: texts) {
             if act.isAnywhere {
                 if let word = arguments.first(where: { act.isMeant(by: $0.text.lowercased()) }) { add(act.reason, program, word) }
@@ -1054,6 +1104,16 @@ private struct DangerSearch {
                 }
             }
         }
+    }
+
+    private static func isTrial(_ options: Set<String>, _ words: [String]) -> Bool {
+        let own = words.prefix { $0 != "--" }
+        let given = own.indices.filter { options.contains(own[$0]) }
+        // Another one may take it back.
+        guard let place = given.first, given.count == 1, own.count(where: { $0.hasPrefix("--dry") || $0.hasPrefix("--no-dry") }) <= 1 else { return false }
+        if own[place] == "-n", own.contains(where: { $0.hasPrefix("--dry") || $0.hasPrefix("--no-dry") }) { return false }
+        // Behind an option it may be the value of that one.
+        return place == 0 || !own[place - 1].hasPrefix("-") || own[place - 1].contains("=")
     }
 
     /// Everybody can fetch it from then on.
@@ -1356,16 +1416,23 @@ private struct DangerSearch {
         var count = 0
         let names = bytes.split { "\"'`()[]{}, \n\t;<>|&=".utf8.contains($0) }
         for name in names where isWritten || name.contains(where: { $0 == "." || $0 == "/" }) {
-            // ".profile .name { … }" is a rule of a style sheet.
-            if isWritten, name.first == ".", !name.contains(UInt8(ascii: "/")),
-                bytes[name.endIndex...].prefix(200).first(where: { "{}'\"`;/$\\".utf8.contains($0) }).map({ $0 == "{" }) ?? false { continue }
+            if isWritten, name.elementsEqual(".profile".utf8), Self.isStyle(bytes[name.endIndex...].prefix(300)) { continue }
             count += 1
             let range = Self.range(name.startIndex..<name.endIndex, in: places)
             guard count <= 5000 else { return add(.unknownProgram, [range]) }
             let text = String(decoding: name, as: UTF8.self)
             let isSpecial = isWritten ? contain(text, isPattern: false) : SpecialFiles.contain(text, from: Array(folders.prefix(4)))
-            if isSpecial { add(.specialFile, [range]) }
+            if isSpecial || isWritten && mayGiveRights(text) && Rights.areGiven(in: bytes) { add(.specialFile, [range]) }
         }
+    }
+
+    /// Whether this goes on like ".profile .name { top: 0 }", a rule of a style sheet.
+    private static func isStyle(_ rest: ArraySlice<UInt8>) -> Bool {
+        guard let start = rest.firstIndex(of: UInt8(ascii: "{")) else { return false }
+        guard rest[..<start].allSatisfy({ $0.isNamePart || $0.isBlank || ".,:>+~*#-".utf8.contains($0) }) else { return false }
+        let first = rest[(start + 1)...].drop(while: \.isBlank)
+        let name = first.prefix { $0.isNamePart || $0 == "-" }
+        return !name.isEmpty && first[name.endIndex...].first == ":"
     }
 
     /// Looks for dangerous words, whatever they mean there.
@@ -1427,16 +1494,20 @@ private struct DangerSearch {
 
     // MARK: Files
 
-    private mutating func write(to word: ShellWord) {
+    /// - Parameter isInSight: whether what is written stands in the command
+    private mutating func write(to word: ShellWord, isInSight: Bool = false) {
         if contain(word.text, isPattern: word.hasPattern) { return add(.specialFile, word) }
-        if SpecialFiles.mayGiveRights(word.text, from: Array(folders.prefix(4))), Rights.areGiven(in: whole) { add(.specialFile, word) }
+        if mayGiveRights(word.text), !isInSight || Rights.areGiven(in: whole) { add(.specialFile, word) }
     }
+
+    private func mayGiveRights(_ path: String) -> Bool { SpecialFiles.mayGiveRights(path, from: Array(folders.prefix(4))) }
 
     /// Something of any name.
     /// - Parameter folder: `nil` for the one the command runs in
     private mutating func write(into folder: ShellWord?, by program: ShellWord) {
         let name = String(decoding: [ShellWord.Unknown.output], as: UTF8.self)
-        if contain((folder?.text ?? ".") + "/" + name, isPattern: folder?.hasPattern ?? false) { add(.specialFile, folder ?? program) }
+        let path = (folder?.text ?? ".") + "/" + name
+        if contain(path, isPattern: folder?.hasPattern ?? false) || mayGiveRights(path) { add(.specialFile, folder ?? program) }
     }
 
     /// The path in "host:path", which starts in the home folder there.

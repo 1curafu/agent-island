@@ -63,6 +63,17 @@ struct Act {
         return all
     }()
 
+    /// With which options a program only tells what it would do.
+    static let trials: [String: Set<String>] = {
+        let client: Set<String> = ["--dry-run=client", "--dry-run=server"]
+        var all: [String: Set<String>] = [
+            "aws": ["--dryrun"], "helm": client.union(["--dry-run"]), "kubectl": client, "oc": client, "rclone": ["--dry-run", "-n"],
+            "restic": ["--dry-run", "-n"], "borg": ["--dry-run", "-n"], "wrangler": ["--dry-run"],
+        ]
+        for name in ["docker", "podman", "docker-compose", "podman-compose"] { all[name] = ["--dry-run"] }
+        return all
+    }()
+
     func isMeant(by word: String, at index: Int = 0) -> Bool {
         let wanted = words[index]
         return wanted.hasSuffix("*") ? word.hasPrefix(wanted.dropLast()) : word == wanted
@@ -82,6 +93,8 @@ struct Act {
 struct ValueOptions {
     var short = ""
     var long: Set<String> = []
+    /// The start of a long name is enough, like for git.
+    var takesStarts = false
 
     /// - Returns: the options and the other words, both without the values.
     func split(_ arguments: [ShellWord]) -> (options: [ShellWord], others: [ShellWord]) {
@@ -100,7 +113,7 @@ struct ValueOptions {
             }
             options.append(word)
             if text.hasPrefix("--") {
-                if long.contains(String(text.dropFirst(2))) { index += 1 }
+                if takesValue(text.dropFirst(2)) { index += 1 }
             } else if let letter = text.dropFirst().firstIndex(where: short.contains), text.index(after: letter) == text.endIndex {
                 index += 1
             }
@@ -108,11 +121,15 @@ struct ValueOptions {
         return (options, others)
     }
 
+    private func takesValue(_ name: Substring) -> Bool {
+        long.contains(String(name)) || takesStarts && !name.isEmpty && long.contains { $0.hasPrefix(name) }
+    }
+
     /// Whether these options say that nothing is to be done but to tell what would be.
     /// - Parameter letter: the short form of "--dry-run"
     func isTrial(_ arguments: [ShellWord], letter: Character?) -> Bool {
         let options = split(arguments).options.map(\.text)
-        guard !options.contains(where: { $0.hasPrefix("--no-d") }) else { return false }
+        guard !options.contains(where: { $0.hasPrefix("--no-d") || $0 == "--no-n" }) else { return false }
         return options.contains { option in
             if option.hasPrefix("--") { return option == "--dry-run" }
             // What follows a letter with a value is the value.
@@ -120,9 +137,9 @@ struct ValueOptions {
         }
     }
 
-    static let gitClean = ValueOptions(short: "e", long: ["exclude"])
-    static let gitPush = ValueOptions(short: "o", long: ["push-option", "receive-pack", "exec", "repo"])
-    static let gitConfig = ValueOptions(short: "f", long: ["file", "blob", "type", "default", "comment", "value", "url"])
+    static let gitClean = ValueOptions(short: "e", long: ["exclude"], takesStarts: true)
+    static let gitPush = ValueOptions(short: "o", long: ["push-option", "receive-pack", "exec", "repo"], takesStarts: true)
+    static let gitConfig = ValueOptions(short: "f", long: ["file", "blob", "type", "default", "comment", "value", "url"], takesStarts: true)
     static let rsync = ValueOptions(short: "efBTM@", long: [
         "rsh", "rsync-path", "exclude", "include", "filter", "exclude-from", "include-from", "files-from", "backup-dir", "suffix", "temp-dir",
         "partial-dir", "compare-dest", "copy-dest", "link-dest", "log-file", "log-file-format", "out-format", "password-file", "chmod", "chown",
@@ -146,22 +163,38 @@ struct ProgramOptions {
             "tar": tar, "gtar": tar, "bsdtar": tar, "sort": sort, "gsort": sort,
             "man": .init(letters: "P", long: ["pager"]), "rg": .init(long: ["pre", "hostname-bin"]),
             "zip": .init(long: ["TT", "unzip-command"], isOneDash: true), "go": .init(long: ["exec", "toolexec", "vettool"], isOneDash: true),
+            "deno": .init(long: ["eval"]),
         ]
     }()
 }
 
 /// Programs of which it is known what they print or read.
 enum KnownPrograms {
-    /// Those that print settings for a shell, to be run by it, and with which first words.
-    static let setups: [String: Set<String>] = {
-        var all: [String: Set<String>] = [
-            "brew": ["shellenv"], "fnm": ["env", "completions"], "mise": ["activate", "completion"], "direnv": ["hook"], "opam": ["env"],
-            "fzf": ["--zsh", "--bash"], "ssh-agent": ["-s", "-c", ""], "conda": ["shell.zsh", "shell.bash", "shell.posix"], "pyenv": ["init", "virtualenv-init"],
-        ]
-        for name in ["rbenv", "nodenv", "goenv", "jenv", "swiftenv", "zoxide", "starship", "atuin"] { all[name] = ["init"] }
-        for name in ["kubectl", "helm", "gh", "docker", "npm", "pnpm", "rustup", "supabase"] { all[name] = ["completion", "completions"] }
-        return all
-    }()
+    /// Whether a program called like this prints settings for a shell, to be run by it. Any other word could end up in them.
+    static func isSetup(_ name: String, _ words: [String]) -> Bool {
+        guard let first = words.first else { return name == "ssh-agent" }
+        let rest = words.dropFirst(), hasShell = rest.contains(where: shells.contains)
+        guard rest.allSatisfy({ shells.contains($0) || setupOptions.contains($0) }) else { return false }
+        return switch name {
+        case "ssh-agent": rest.isEmpty && ["-s", "-c"].contains(first)
+        case "conda": words.count == 2 && first.hasPrefix("shell.") && shells.contains(String(first.dropFirst(6))) && words[1] == "hook"
+        case "brew": first == "shellenv"
+        case "fnm", "opam": first == "env"
+        case "fzf": rest.isEmpty && ["--zsh", "--bash"].contains(first)
+        case "npm": words == ["completion"]
+        case "mise": hasShell && ["activate", "completion"].contains(first)
+        case "direnv": hasShell && first == "hook"
+        case "pyenv", "rbenv", "nodenv", "goenv", "jenv", "swiftenv": first == "init" || first == "virtualenv-init"
+        case "zoxide", "starship", "atuin": hasShell && first == "init"
+        case "kubectl", "helm", "gh", "docker", "pnpm", "rustup", "supabase": hasShell && ["completion", "completions"].contains(first)
+        default: false
+        }
+    }
+
+    private static let shells: Set<String> = ["zsh", "bash", "sh", "fish", "posix"]
+    private static let setupOptions: Set<String> = [
+        "-", "hook", "-s", "--shell", "--shell=zsh", "--shell=bash", "--path", "--no-rehash", "--use-on-cd", "--shims", "--quiet", "--print-full-init", "--no-cmd",
+    ]
 
     /// Those that take statements for a database.
     static let databases: Set<String> = [
@@ -169,7 +202,8 @@ enum KnownPrograms {
         "turso", "supabase", "wrangler",
     ]
     static let editors: Set<String> = ["vi", "vim", "nvim", "ex", "view", "mvim"]
-    static let debuggers: Set<String> = ["lldb", "gdb"]
+    /// Those with code of their own in an option.
+    static let codeOptions: Set<String> = ["lldb", "gdb", "blender", "Blender"]
 }
 
 /// Lines that give a skill, a command or a subagent of Claude Code more rights, or start something with it.
@@ -180,10 +214,29 @@ enum Rights {
     static func areGiven(in text: some Collection<UInt8>) -> Bool {
         let bytes = Array(text)
         return bytes.indices.contains { start in
-            guard keys.contains(where: { bytes[start...].starts(with: $0) }) else { return false }
-            if start > 0, !"\n'\"".utf8.contains(bytes[start - 1]), !(start > 1 && bytes[start - 1] == "n" && bytes[start - 2] == "\\") { return false }
+            guard keys.contains(where: { bytes[start...].starts(with: $0) }), isStart(start, in: bytes) else { return false }
             let end = bytes[start...].firstIndex { !$0.isNamePart && $0 != "-" } ?? bytes.count
-            return bytes[end...].first { !" \t'\"".utf8.contains($0) }.map { $0 == ":" } ?? false
+            return bytes[end...].first { !" \t\r\n'\"".utf8.contains($0) }.map { $0 == ":" } ?? false
+        } || hasHiddenKey(bytes)
+    }
+
+    /// At the start of a line, or where YAML allows a key as well: "{a: b, key: c}", "? key", "!!str key", "&name key".
+    private static func isStart(_ place: Int, in bytes: [UInt8]) -> Bool {
+        var before = bytes[..<place]
+        if let quote = before.last, "'\"".utf8.contains(quote) { return true }
+        while let last = before.last, " \t'\"".utf8.contains(last) { before.removeLast() }
+        guard let last = before.last, !"\n\r{,?".utf8.contains(last) else { return true }
+        if last == "n", before.dropLast().last == "\\" { return true }
+        let word = before.reversed().prefix { !$0.isBlank && !"\n\r'\"".utf8.contains($0) }.last
+        return before.count < place && (word == "!" || word == "&")
+    }
+
+    /// "allowed\x2dtools" in quotes is the same key, and nobody writes it like this by accident.
+    private static func hasHiddenKey(_ bytes: [UInt8]) -> Bool {
+        bytes.split { $0 == "\n" || $0 == "\r" }.contains { line in
+            let line = line.drop { " \t{?".utf8.contains($0) }
+            guard line.first == "\"", let end = line.dropFirst().firstIndex(of: UInt8(ascii: "\"")) else { return false }
+            return line[..<end].contains(UInt8(ascii: "\\")) && line[(end + 1)...].first { !$0.isBlank } == UInt8(ascii: ":")
         }
     }
 }

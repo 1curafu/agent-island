@@ -56,6 +56,36 @@ final class FileFactsTests {
         #expect(try edit("f", "").lines == [])
     }
 
+    @Test func `whether a change can give a skill more rights`() throws {
+        try write("---\r\nname: a\r\nallowed-tools:\r\n  - Read\r\n---\r\nRead this.\r\n", to: "a.md")
+        #expect(try edit("a.md", "  - Read").mayChangeRights == true)
+        #expect(try edit("a.md", "name: a").mayChangeRights == true)
+        #expect(try edit("a.md", "---\nRead").mayChangeRights == true)
+        #expect(try edit("a.md", "this").mayChangeRights == false)
+        #expect(try edit("a.md", "Read", everywhere: true).mayChangeRights == true)
+        #expect(try edit("a.md", "not there").mayChangeRights == nil)
+        try write("---\nname: a\n---\nhooks: they help\nb\n", to: "b.md")
+        #expect(try edit("b.md", "b").mayChangeRights == false)
+        // With the end of the header gone, the text below belongs to it.
+        #expect(try edit("b.md", "---\nhooks").mayChangeRights == true)
+        try write("a\nb\nhooks: they help\n", to: "c.md")
+        #expect(try edit("c.md", "a").mayChangeRights == true)
+        #expect(try edit("c.md", "b").mayChangeRights == false)
+        try write("---\nname: a\n---\nb\n", to: "d.md")
+        #expect(try edit("d.md", "name: a").mayChangeRights == false)
+        // All of the new text is in the request.
+        #expect(try facts("Write", ["file_path": .string(folder + "/a.md"), "content": "x"]).first?.mayChangeRights == false)
+        #expect(try facts("edit_file", ["Path": .string(folder + "/a.md"), "Replacement": "x"], agent: .antigravity).first?.mayChangeRights == nil)
+
+        func patch(_ lines: String) throws -> Bool? {
+            try facts("apply_patch", ["command": .string("*** Begin Patch\n\(lines)\n*** End Patch")], agent: .codex).first?.mayChangeRights
+        }
+        #expect(try patch("*** Update File: a.md\n@@\n-  - Read\n+  - Bash") == true)
+        #expect(try patch("*** Update File: a.md\n@@\n-Read this.\n+Read that.") == false)
+        #expect(try patch("*** Update File: a.md\n@@\n-Not there.\n+Read that.") == nil)
+        #expect(try patch("*** Add File: e.md\n+a") == false)
+    }
+
     @Test func `line breaks of Windows do not matter`() throws {
         try write("a\r\nb\r\nc\r\n", to: "f")
         #expect(try edit("f", "b\nc").line == 2)
@@ -81,9 +111,9 @@ final class FileFactsTests {
 
     @Test func `a path that does not start at the root starts in the project`() throws {
         try write("a", to: "f")
-        #expect(try facts("Write", ["file_path": "f", "content": "x"]) == [FileFacts(path: "f", realPath: folder + "/f", exists: true, lines: [], matches: nil)])
+        #expect(try facts("Write", ["file_path": "f", "content": "x"]) == [FileFacts(path: "f", realPath: folder + "/f", exists: true, lines: [], matches: nil, mayChangeRights: false)])
         // Which home folder the agent takes is not known here.
-        let unknown = { FileFacts(path: $0, realPath: nil, exists: nil, lines: [], matches: nil) }
+        let unknown = { FileFacts(path: $0, realPath: nil, exists: nil, lines: [], matches: nil, mayChangeRights: false) }
         #expect(try facts("Write", ["file_path": "~/f", "content": "x"]) == [unknown("~/f")])
         #expect(try facts("write_file", ["Path": "f", "Content": "x"], agent: .antigravity) == [unknown("f")], "it does not say where it works")
     }

@@ -358,18 +358,21 @@ struct ShellParser {
                     block { $0.branches(input: current) }
                 case .test:
                     test()
+                case .function:
+                    functionNames()
                 }
             }
         }
     }
 
     private enum Keyword {
-        case skipped, opening(String), closing(String), loop, choice, test
+        case skipped, opening(String), closing(String), loop, choice, test, function
 
         init?(_ bytes: [UInt8]) {
             guard bytes.count <= 8 else { return nil }
             switch String(decoding: bytes, as: UTF8.self) {
-            case "then", "else", "elif", "do", "!", "function", "coproc": self = .skipped
+            case "then", "else", "elif", "do", "!", "coproc": self = .skipped
+            case "function": self = .function
             case "if": self = .opening("fi")
             case "while", "until": self = .opening("done")
             case "{": self = .opening("}")
@@ -379,6 +382,17 @@ struct ShellParser {
             case "fi", "done", "}", "esac": self = .closing(String(decoding: bytes, as: UTF8.self))
             default: return nil
             }
+        }
+    }
+
+    /// In zsh there can be several. What follows is read like any other command.
+    private mutating func functionNames() {
+        while true {
+            skipBlanks()
+            let start = index
+            guard let word = nextWord() else { return }
+            if word.bytes == [UInt8(ascii: "{")] { return index = start }
+            functions.insert(word.text)
         }
     }
 

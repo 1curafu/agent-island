@@ -12,15 +12,18 @@ public struct FileFacts: Codable, Sendable, Equatable {
     public internal(set) var lines: [Int?]
     /// How often the old text is there, when all of them are replaced.
     public internal(set) var matches: Int?
+    /// Whether the change can turn a line at the start of a skill into one with more rights. `nil` when that is not known.
+    public internal(set) var mayChangeRights: Bool?
 
     public var line: Int? { lines.first ?? nil }
 
-    public init(path: String, realPath: String?, exists: Bool?, lines: [Int?], matches: Int?) {
+    public init(path: String, realPath: String?, exists: Bool?, lines: [Int?], matches: Int?, mayChangeRights: Bool? = nil) {
         self.path = path
         self.realPath = realPath
         self.exists = exists
         self.lines = lines
         self.matches = matches
+        self.mayChangeRights = mayChangeRights
     }
 }
 
@@ -37,7 +40,9 @@ extension FileFacts {
         let places = places(in: event)
         guard !places.isEmpty else { return [] }
         let found = OSAllocatedUnfairLock(initialState: places.map { place in
-            FileFacts(path: place.path, realPath: nil, exists: nil, lines: [], matches: nil)
+            var facts = FileFacts(path: place.path, realPath: nil, exists: nil, lines: [], matches: nil)
+            if case .all = place.wanted { facts.mayChangeRights = false }
+            return facts
         })
         let isDone = DispatchSemaphore(value: 0)
         let folder = event.cwd
@@ -59,10 +64,11 @@ extension FileFacts {
                 }
             }
             for (index, place) in places.enumerated().prefix(maxRead) {
-                guard let path = absolute(place.path, in: folder), let (lines, matches) = look(for: place.wanted, in: path) else { continue }
+                guard let path = absolute(place.path, in: folder), let (lines, matches, mayChangeRights) = look(for: place.wanted, in: path) else { continue }
                 found.withLock {
                     $0[index].lines = lines
                     $0[index].matches = matches
+                    $0[index].mayChangeRights = mayChangeRights
                 }
             }
             isDone.signal()
@@ -76,6 +82,8 @@ extension FileFacts {
     private struct Place {
         enum Wanted {
             case nothing
+            /// The request has all of the new text.
+            case all
             case text(String, isEverywhere: Bool)
             case hunks([Patch.Hunk])
         }
@@ -91,14 +99,15 @@ extension FileFacts {
             // The app does not show longer ones.
             guard let text = input["command"]?.string, text.utf8.count <= PermissionRequest.maxBytes else { return [] }
             let places = Patch(text)?.files.flatMap { file in
-                [Place(path: file.path, wanted: .hunks(file.hunks))] + (file.target.map { [Place(path: $0)] } ?? [])
+                [Place(path: file.path, wanted: file.action == .update ? .hunks(file.hunks) : .all)] + (file.target.map { [Place(path: $0)] } ?? [])
             } ?? []
             // Those that Codex may see in it and we do not.
             let known = Set(places.map(\.path))
             return places + Patch.possibleFiles(in: text).filter { !known.contains($0) }.map { Place(path: $0) }
         }
         guard let edit = EditTool(tool, of: event.agent), let path = input[edit.path]?.string else { return [] }
-        guard let old = edit.old.flatMap({ input[$0]?.string }), !old.isEmpty else { return [Place(path: path)] }
+        guard let name = edit.old else { return [Place(path: path, wanted: edit.isWholeFile ? .all : .nothing)] }
+        guard let old = input[name]?.string, !old.isEmpty else { return [Place(path: path, wanted: .all)] }
         return [Place(path: path, wanted: .text(old, isEverywhere: input["replace_all"] == .bool(true)))]
     }
 
@@ -111,14 +120,14 @@ extension FileFacts {
 
     // MARK: Looking
 
-    private static func look(for wanted: Place.Wanted, in path: String) -> (lines: [Int?], matches: Int?)? {
+    private static func look(for wanted: Place.Wanted, in path: String) -> (lines: [Int?], matches: Int?, mayChangeRights: Bool?)? {
         switch wanted {
-        case .nothing:
+        case .nothing, .all:
             return nil
         case .text(let old, let isEverywhere):
             guard let text = contents(of: path) else { return nil }
             let (line, count) = find(withoutReturns(Array(old.utf8)), in: text, countingAll: isEverywhere)
-            return line.map { ([$0], isEverywhere ? count : nil) }
+            return line.map { ([$0], isEverywhere ? count : nil, mayChangeRights(in: text, from: $0)) }
         case .hunks(let hunks):
             guard !hunks.isEmpty, let text = contents(of: path) else { return nil }
             var lines = text.split(separator: UInt8(ascii: "\n"), omittingEmptySubsequences: false)
@@ -129,8 +138,17 @@ extension FileFacts {
                 start = place + hunk.old.count
                 return place + 1
             }
-            return (found, nil)
+            return (found, nil, found.contains(nil) ? nil : found.contains { mayChangeRights(in: text, from: $0 ?? 1) })
         }
+    }
+
+    /// Whether the change starts in the lines between "---" and "---". It can turn one of them into another, or make the text
+    /// below a part of them. Without such lines they could begin with the first one.
+    private static func mayChangeRights(in text: [UInt8], from line: Int) -> Bool {
+        let lines = text.split(separator: UInt8(ascii: "\n"), maxSplits: max(line, 1), omittingEmptySubsequences: false)
+        func isMark(_ line: ArraySlice<UInt8>) -> Bool { line.starts(with: "---".utf8) }
+        guard line == 1 || lines.first.map(isMark) == true && !lines[1..<(line - 1)].contains(where: isMark) else { return false }
+        return Rights.areGiven(in: text)
     }
 
     /// The system follows a link before it goes up to the folder above, agents often cross out both first. Where these two
