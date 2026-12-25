@@ -76,7 +76,8 @@ extension Danger {
                 if SpecialFiles.contain(file, from: [folder]) { return true }
                 guard SpecialFiles.mayGiveRights(file, from: [folder]) else { return false }
                 // The key can be in the file already, and only what follows it is new.
-                return givesRights || facts.first { $0.path == file || $0.realPath == file }?.mayChangeRights ?? true
+                let known = facts.filter { $0.path == file || $0.realPath == file }
+                return givesRights || known.isEmpty || known.contains { $0.mayChangeRights ?? true }
             }
         }
         let followed = Set(facts.filter { $0.realPath != nil }.map(\.path))
@@ -185,10 +186,10 @@ enum SpecialFiles {
     }
 
     /// Skills, commands and subagents of Claude Code. Most are only texts, but in their first lines they can ask for rights.
-    static func mayGiveRights(_ path: String, from starts: [String?]) -> Bool {
+    static func mayGiveRights(_ path: String, from starts: [String?], isPattern: Bool = false) -> Bool {
         starts.contains { start in
-            let parts = resolve(path, from: start)
-            return zip(parts, parts.dropFirst()).contains { $0 == ".claude" && ["skills", "commands", "agents"].contains($1) }
+            let parts = resolve(path, from: start).map { Part($0, isPattern: isPattern) }
+            return zip(parts, parts.dropFirst()).contains { $0.matches(".claude") && ["skills", "commands", "agents"].contains(where: $1.couldBe) }
         }
     }
 
@@ -307,8 +308,6 @@ private struct DangerSearch {
     private var redefined: Set<String> = []
     /// Some of it could not be read, so there may be more of them.
     private var isDoubtful = false
-    /// All of the command, for what a file is given.
-    private var whole: [UInt8] = []
 
     init(folder: String?) {
         folders = [folder]
@@ -324,7 +323,6 @@ private struct DangerSearch {
     ///   - places: where each byte stands in the command the panel shows; `nil` when this is that command.
     ///   - input: what is given to the shell that runs it, and so to every command in it that has no input of its own
     mutating func look(at bytes: [UInt8], places: [Int]? = nil, level: Int = 0, input: ShellCommand.Input = .none) {
-        if places == nil { whole = bytes }
         var parser = ShellParser(bytes, places: places, level: level)
         parser.parse()
         redefined.formUnion(parser.functions)
@@ -369,8 +367,8 @@ private struct DangerSearch {
             for word in command.words { words.append(resolve(word, choice: choice)) }
             for word in command.targets { targets += resolve(word, choice: choice) }
             runLookedUp(words.flatMap(\.self), input: command.input, level: level)
-            let isInSight = isInSight(outputOf: words.flatMap(\.self), command.input)
-            targets.forEach { write(to: $0, isInSight: isInSight) }
+            let text = command.isAppending ? nil : output(of: words.flatMap(\.self), command.input)
+            targets.forEach { write(to: $0, text: text) }
             // "$A rm": whether A was really set is not known, and without it this is "rm".
             for (index, word) in command.words.enumerated() {
                 guard !isExhausted, word.firstQuoted == nil, word.isUnknown, word.variables.allSatisfy({ $0.name != nil }) else { break }
@@ -433,15 +431,18 @@ private struct DangerSearch {
     /// Whether no function or alias has taken its place.
     private func isItself(_ name: String) -> Bool { !isDoubtful && !redefined.contains(name) }
 
-    /// Whether all that is printed stands in the command as it is.
-    private func isInSight(outputOf words: [ShellWord], _ input: ShellCommand.Input) -> Bool {
-        guard let name = words.first.flatMap(Self.name), isItself(name) else { return false }
-        if name == "cat", words.count == 1, case .text(let text) = input { return text.isKnown }
-        guard name == "echo" || name == "printf" else { return false }
-        return words.allSatisfy { word in
-            // "\141" is an "a".
-            word.isKnown && zip(word.bytes, word.bytes.dropFirst()).allSatisfy { $0 != "\\" || $1 == "n" || $1 == "t" }
+    /// - Returns: `nil` unless all that is printed stands in the command as it is.
+    private func output(of words: [ShellWord], _ input: ShellCommand.Input) -> [UInt8]? {
+        guard let name = words.first.flatMap(Self.name), isItself(name) else { return nil }
+        if name == "cat", words.count == 1, case .text(let text) = input { return text.isKnown ? text.bytes : nil }
+        guard name == "echo" || name == "printf" else { return nil }
+        let texts = words.dropFirst().drop { $0.bytes.first == "-" }
+        let isPlain = texts.allSatisfy { word in
+            // "\141" is an "a", and "%s" is another word.
+            word.isKnown && !(name == "printf" && word.bytes.contains(UInt8(ascii: "%")))
+                && zip(word.bytes, word.bytes.dropFirst()).allSatisfy { $0 != "\\" || $1 == "n" || $1 == "t" }
         }
+        return isPlain ? Array(texts.map(\.bytes).joined(separator: [UInt8(ascii: " ")])) : nil
     }
 
     /// What a shell or another program reads, if all of it stands in the command.
@@ -714,7 +715,7 @@ private struct DangerSearch {
         case "apply_patch":
             var texts = arguments.map(\.text)
             if case .text(let text) = input { texts.append(text.text) }
-            for file in texts.flatMap({ Patch.possibleFiles(in: $0) }) where contain(file, isPattern: false) || mayGiveRights(file) {
+            for file in texts.flatMap({ Patch.possibleFiles(in: $0) }) where isSpecial(file, isPattern: false) {
                 add(.specialFile, program)
             }
             if texts.contains(where: { !Patch.deletedFiles(in: $0).isEmpty }) { add(.deletes, program) }
@@ -1421,8 +1422,8 @@ private struct DangerSearch {
             let range = Self.range(name.startIndex..<name.endIndex, in: places)
             guard count <= 5000 else { return add(.unknownProgram, [range]) }
             let text = String(decoding: name, as: UTF8.self)
-            let isSpecial = isWritten ? contain(text, isPattern: false) : SpecialFiles.contain(text, from: Array(folders.prefix(4)))
-            if isSpecial || isWritten && mayGiveRights(text) && Rights.areGiven(in: bytes) { add(.specialFile, [range]) }
+            let isFound = isWritten ? isSpecial(text, isPattern: false) : SpecialFiles.contain(text, from: Array(folders.prefix(4)))
+            if isFound { add(.specialFile, [range]) }
         }
     }
 
@@ -1494,20 +1495,26 @@ private struct DangerSearch {
 
     // MARK: Files
 
-    /// - Parameter isInSight: whether what is written stands in the command
-    private mutating func write(to word: ShellWord, isInSight: Bool = false) {
-        if contain(word.text, isPattern: word.hasPattern) { return add(.specialFile, word) }
-        if mayGiveRights(word.text), !isInSight || Rights.areGiven(in: whole) { add(.specialFile, word) }
+    /// - Parameter text: what is written, if that is known
+    private mutating func write(to word: ShellWord, text: [UInt8]? = nil) {
+        let isHarmless = text.map { !Rights.areGiven(in: $0) } ?? false
+        if isHarmless ? contain(word.text, isPattern: word.hasPattern) : isSpecial(word.text, isPattern: word.hasPattern) { add(.specialFile, word) }
     }
 
-    private func mayGiveRights(_ path: String) -> Bool { SpecialFiles.mayGiveRights(path, from: Array(folders.prefix(4))) }
+    /// Whether nobody should write there without a look at what it is.
+    private mutating func isSpecial(_ path: String, isPattern: Bool) -> Bool {
+        if contain(path, isPattern: isPattern) { return true }
+        steps += folders.count
+        return SpecialFiles.mayGiveRights(path, from: folders, isPattern: isPattern || foldersArePatterns)
+    }
+
+    private static let anyName = String(decoding: [ShellWord.Unknown.output], as: UTF8.self)
 
     /// Something of any name.
     /// - Parameter folder: `nil` for the one the command runs in
     private mutating func write(into folder: ShellWord?, by program: ShellWord) {
-        let name = String(decoding: [ShellWord.Unknown.output], as: UTF8.self)
-        let path = (folder?.text ?? ".") + "/" + name
-        if contain(path, isPattern: folder?.hasPattern ?? false) || mayGiveRights(path) { add(.specialFile, folder ?? program) }
+        let path = (folder?.text ?? ".") + "/" + Self.anyName
+        if isSpecial(path, isPattern: folder?.hasPattern ?? false) { add(.specialFile, folder ?? program) }
     }
 
     /// The path in "host:path", which starts in the home folder there.
@@ -1546,7 +1553,8 @@ private struct DangerSearch {
             for word in arguments where word.bytes.first == "+" || word.bytes.first == "-" { edit(word) }
             for word in Self.values(of: "c", long: "cmd", in: arguments) { edit(word) }
         case "cp", "mv", "install", "ditto", "gcp", "gmv", "ginstall":
-            copy(name, program, files, into: Self.values(of: "t", long: "target-directory", in: arguments).last)
+            let isRecursive = name == "ditto" || arguments.contains { $0.bytes.first == "-" && $0.text.contains { "rRa".contains($0) } }
+            copy(name, program, files, into: Self.values(of: "t", long: "target-directory", in: arguments).last, isRecursive: isRecursive)
         case "ln", "gln":
             copy(name, program, files, into: Self.values(of: "t", long: "target-directory", in: arguments).last)
             // What is written to the link later goes to the file. A folder that keeps its name is known by that.
@@ -1556,7 +1564,7 @@ private struct DangerSearch {
                 if files.count == 2, ending(file) != ending(files.last) { write(into: file, by: program) }
             }
         case "scp":
-            copy(name, program, ValueOptions.scp.split(arguments).others.map(Self.remote), into: nil)
+            copy(name, program, ValueOptions.scp.split(arguments).others.map(Self.remote), into: nil, isRecursive: true)
         case "rsync":
             for text in Self.values(of: "e", long: "rsh", in: arguments) + Self.values(of: nil, long: "rsync-path", in: arguments) {
                 look(atText: [text], by: program, level: level)
@@ -1566,7 +1574,7 @@ private struct DangerSearch {
                 let option = options.first(where: { $0.text.hasPrefix("--del") || $0.text == "--remove-source-files" }), option.text != "--delay-updates" {
                 add(.deletes, program, option)
             }
-            copy(name, program, others.map(Self.remote), into: nil)
+            copy(name, program, others.map(Self.remote), into: nil, isRecursive: true)
         case "tar", "gtar", "bsdtar":
             // "tar xf" is "tar -xf".
             var arguments = arguments
@@ -1633,7 +1641,7 @@ private struct DangerSearch {
             files.forEach { write(to: $0) }
             for folder in Self.values(of: nil, long: "output-dir", in: arguments) {
                 write(into: folder, by: program)
-                for file in files where contain(folder.text + "/" + file.text, isPattern: folder.hasPattern || file.hasPattern) { add(.specialFile, folder, file) }
+                for file in files where isSpecial(folder.text + "/" + file.text, isPattern: folder.hasPattern || file.hasPattern) { add(.specialFile, folder, file) }
             }
         case "wget":
             Self.values(of: "O", long: "output-document", in: arguments).forEach { write(to: $0) }
@@ -1646,19 +1654,33 @@ private struct DangerSearch {
     }
 
     /// "cp file… target" and its like.
-    /// - Parameter folder: the target, if it was named in an option
-    private mutating func copy(_ name: String, _ program: ShellWord, _ files: [ShellWord], into folder: ShellWord?) {
+    /// - Parameters:
+    ///   - folder: the target, if it was named in an option
+    ///   - isRecursive: whether it takes folders with all that is in them
+    private mutating func copy(_ name: String, _ program: ShellWord, _ files: [ShellWord], into folder: ShellWord?, isRecursive: Bool = false) {
         guard let target = folder ?? files.last else { return }
         write(to: target)
         let end = target.text.split(separator: "/", omittingEmptySubsequences: false).last ?? ""
         let isFolder = folder != nil || files.count > 2 || ["", "~", ".", ".."].contains(end)
         for source in files where source.range != target.range {
             // What is moved is gone from where it was.
-            if name == "mv" || name == "gmv" { write(to: source) }
+            if name == "mv" || name == "gmv", contain(source.text, isPattern: source.hasPattern) { add(.specialFile, source) }
+            // With the "/" it is what is in the folder.
+            if ["", ".", ".."].contains(source.text.split(separator: "/", omittingEmptySubsequences: false).last ?? "") { write(into: target, by: program) }
             let copied = source.text.split(separator: "/").last ?? ""
             // "backup" can be a file or a folder, but in ".codex" the name is what counts.
             guard isFolder || !SpecialFiles.isSpecialName(copied) else { continue }
-            if contain(target.text + "/" + copied, isPattern: source.hasPattern || target.hasPattern) { add(.specialFile, source, target) }
+            let path = target.text + "/" + copied, isPattern = source.hasPattern || target.hasPattern
+            if isSpecial(path, isPattern: isPattern) { add(.specialFile, source, target) }
+            // Of a whole folder nobody sees here what is in it. A link only shows what is there already.
+            if name.hasSuffix("ln") { continue }
+            // The project's own one, saved somewhere else, brings nothing new.
+            let isOwn = folders.count == 1 && !source.text.startsAtRoot && source.text.split(separator: "/").allSatisfy { $0 == "." || $0 == copied }
+            // "launch.json" is a file, and goes into the folder.
+            let isFile = !isRecursive && end.isEmpty && copied.dropFirst().contains(".")
+            if !isOwn && isSpecial(path + "/" + Self.anyName, isPattern: isPattern) || !isFile && isSpecial(target.text + "/" + Self.anyName, isPattern: isPattern) {
+                add(.specialFile, source, target)
+            }
         }
     }
 
@@ -1675,7 +1697,7 @@ private struct DangerSearch {
             for index in line.indices where line[index] == "w" || line[index] == "W" {
                 let name = line[(index + 1)...].drop(while: \.isBlank)
                 guard !name.isEmpty, name.count <= 1024 else { continue }
-                if contain(String(decoding: name, as: UTF8.self), isPattern: false) { return add(.specialFile, script) }
+                if isSpecial(String(decoding: name, as: UTF8.self), isPattern: false) { return add(.specialFile, script) }
             }
         }
     }

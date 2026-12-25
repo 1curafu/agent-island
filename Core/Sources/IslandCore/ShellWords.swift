@@ -237,6 +237,8 @@ final class ShellCommand {
     var loop: (name: String, values: [ShellWord])?
     /// The files after ">".
     var targets: [ShellWord] = []
+    /// With ">>", so there is something in them already.
+    var isAppending = false
 
     init(input: Input) { self.input = input }
 }
@@ -568,6 +570,7 @@ struct ShellParser {
         case "<":
             command.input = word.bytes.contains(ShellWord.Unknown.process) ? .pipe(nil) : .file
         default:
+            if sign.contains(">>") { command.isAppending = true }
             if !isStream || !word.bytes.allSatisfy({ $0.isDigit || $0 == "-" }) { command.targets.append(word) }
         }
     }

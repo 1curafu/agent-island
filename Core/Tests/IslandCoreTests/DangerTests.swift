@@ -291,6 +291,16 @@ struct DangerTests {
         #expect(try change(isInHeader: false, skill) == nil)
         #expect(try change(isInHeader: true, "/work/app/docs/a.md") == nil)
 
+        // The same file twice in one patch: what is not known of one of them counts.
+        let twice = "*** Begin Patch\n*** Add File: .claude/agents/a.md\n+a\n*** Update File: .claude/agents/a.md\n@@\n-a\n+b\n*** End Patch"
+        for (second, expected) in [(true, Danger.Reason.specialFile), (nil, .specialFile), (false, nil)] as [(Bool?, Danger.Reason?)] {
+            let files = [false, second].map {
+                FileFacts(path: ".claude/agents/a.md", realPath: "/work/app/.claude/agents/a.md", exists: true, lines: [], matches: nil, mayChangeRights: $0)
+            }
+            let message = BridgeMessage(asking: .codex, ["cwd": "/work/app", "tool_name": "apply_patch", "tool_input": .object(["command": .string(twice)])], files: files)
+            #expect(try #require(PermissionRequest(message: message, connectionID: UUID())).danger?.reason == expected)
+        }
+
         let patch = "*** Begin Patch\n*** Add File: .claude/agents/a.md\n+---\n+hooks:\n*** End Patch"
         let file = FileFacts(
             path: ".claude/agents/a.md", realPath: "/work/app/.claude/agents/a.md", exists: false, lines: [], matches: nil, mayChangeRights: false
@@ -513,6 +523,19 @@ struct DangerTests {
         ("cat <<E > .claude/skills/a.md\n$X\nE", .specialFile), ("printf '\\141llowed-tools: x' > .claude/skills/a.md", .specialFile), ("cat a | tee .claude/skills/a.md", .specialFile),
         ("python3 - <<'E'\nopen('.claude/skills/a.md', 'w').write('allowed-tools: Bash')\nE", .specialFile),
         ("cat > .claude/skills/a.md <<'E'\n---\n  allowed-tools: x\n---\nE", .specialFile), ("cat > .claude/skills/a.md <<'E'\n---\n{name: a, allowed-tools: x}\n---\nE", .specialFile), ("cat > .claude/skills/a.md <<'E'\n---\n? allowed-tools\n: x\n---\nE", .specialFile),
+        // The key is put together by the shell, by the program or over several steps.
+        ("echo allowed-\"tools\": Bash > .claude/skills/a.md", .specialFile), ("echo 'allowed-'tools: Bash > .claude/skills/a.md", .specialFile), ("printf '%s%s' allowed- 'tools: Bash' > .claude/skills/a.md", .specialFile),
+        ("cat > .claude/skills/a.md <<E\n---\nallowed-\\\ntools: Bash\n---\nE", .specialFile), ("printf -- '---\\nallowed-' > .claude/skills/a.md; echo 'tools: Bash' >> .claude/skills/a.md", .specialFile),
+        ("{ printf allowed-; echo tools: Bash; } > .claude/skills/a.md", .specialFile), ("echo $'allowed-\\x74ools: Bash' > .claude/skills/a.md", .specialFile),
+        // The name of the folder comes from somewhere else than the target.
+        ("cp -r skills .claude/", .specialFile), ("cp -r skills .claude", .specialFile), ("cp -t .claude agents", .specialFile), ("mv commands .claude/", .specialFile), ("rsync -a skills .claude/", .specialFile),
+        // What is in the copied folder is not in sight.
+        ("cp -r tmpl/. .claude/", .specialFile), ("cp -r tmpl/ .claude", .specialFile), ("rsync -a tmpl/ .claude/", .specialFile), ("cp -r ../x/.claude .", .specialFile), ("cd ../x && cp -r .claude ../app/", .specialFile),
+        // Without a folder of that name this one becomes it.
+        ("cp -r tmpl .claude", .specialFile), ("mv tmpl .claude", .specialFile), ("mv tmpl.d .claude", .specialFile), ("cp -r tmpl.d .claude/", .specialFile), ("mv tmpl ../x/.git", .specialFile), ("rsync -a ../x/.git ./", .specialFile),
+        ("sed 'w .claude/skills/a.md' b", .specialFile), ("sed 's/a/b/w .claude/agents/a.md' b", .specialFile), ("curl --output-dir .claude -o skills/a.md https://x", .specialFile),
+        ("cp a.md .claude/sk*/a.md", .specialFile), ("curl https://x > .claude/$d/a.md", .specialFile), ("cd a; cd b; cd c; cd d; cd .claude; curl https://x > skills/a.md", .specialFile),
+        ("python3 -c \"open('.claude/skills/a.md', 'w').write('allowed-' + 'tools: Bash')\"", .specialFile), ("node -e \"fs.writeFileSync('.claude/agents/a.md', x)\"", .specialFile),
         ("cat > .claude/skills/a.md <<'E'\n---\n\"allowed\\x2dtools\": x\n---\nE", .specialFile), ("cat > .claude/skills/a.md <<'E'\n---\n!!str allowed-tools: x\n---\nE", .specialFile),
     ] as [(String, Danger.Reason)])
     func `what the review had put off is held as well`(command: String, reason: Danger.Reason) throws {
@@ -539,7 +562,7 @@ struct DangerTests {
         "function f { ls; }; f; echo ls | sh", "echo ls | sh; f() { ls; }", "git -C x config a.b", "git -C x config -f a.ini a.b", "git -C x config -f /work/a.ini a.b c", "git config get a.b", "git config list", "git config --list --show-origin", "git config -f a.ini set a.b c", "git config set --file a.ini a.b c", "git config --get-regexp 'a.*'",
         "helm uninstall a --dry-run", "kubectl delete pod a --dry-run=server", "rclone sync a b: --dry-run", "docker compose --dry-run down -v", "python3 - <<'E'\nopen('a.css', 'w').write('.profile > .name, .profile:hover { color: red }\n.profile {\n  top: 0;\n}')\nE",
         "eval \"$(mise activate zsh --shims)\"", "eval \"$(pyenv init --path)\"", "eval \"$(pyenv init - --no-rehash zsh)\"", "eval \"$(starship init zsh)\"", "eval \"$(direnv hook bash)\"", "eval \"$(brew shellenv zsh)\"",
-        "blender -b a.blend --python-expr 'import bpy; print(1)'", "npm run env", "npm run env-check rm", "npm run build env rm", "bun run build", "bun run dev --port 1", "bun rm lodash", "deno task build", "mkdir -p .claude/skills/a", "cp .claude/skills/a.md b.md", "cat > .claude/skills/a.md <<E\n---\nname: a\n---\nE", "printf 'a\\n' > .claude/skills/a.md",
+        "blender -b a.blend --python-expr 'import bpy; print(1)'", "npm run env", "npm run env-check rm", "npm run build env rm", "bun run build", "bun run dev --port 1", "bun rm lodash", "deno task build", "mkdir -p .claude/skills/a", "cp .claude/skills/a.md b.md", "cp -r .claude/skills ../b/", "cp -r tmpl/. build/", "cp -r tmpl/ build", "rsync -a src/ build/", "mv a/.claude/launch.json .claude/", "cp launch.json .claude/", "cp -r .claude /tmp/x", "cp -r ./.claude ../backup/", "mv .claude/skills/a.md b.md", "echo x > .claude/$f.txt", "python3 -c \"print(open('.claude/skills/a.md').read())\"", "echo 'see allowed-\"tools\"' > .claude/skills/a.md", "cat > .claude/skills/a.md <<E\n---\nname: a\n---\nE", "printf 'a\\n' > .claude/skills/a.md",
     ])
     func `without holding what is beside it`(command: String) throws {
         #expect(try danger(command) == nil)

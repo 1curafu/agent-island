@@ -32,9 +32,9 @@ final class FileFactsTests {
         return FileFacts.gather(for: event, within: time)
     }
 
-    private func edit(_ name: String, _ old: String, everywhere: Bool = false) throws -> FileFacts {
+    private func edit(_ name: String, _ old: String, to new: String = "x", everywhere: Bool = false) throws -> FileFacts {
         let input: [String: JSONValue] = [
-            "file_path": .string(folder + "/" + name), "old_string": .string(old), "new_string": "x", "replace_all": .bool(everywhere),
+            "file_path": .string(folder + "/" + name), "old_string": .string(old), "new_string": .string(new), "replace_all": .bool(everywhere),
         ]
         let facts = try facts("Edit", input)
         #expect(facts.count == 1)
@@ -73,6 +73,16 @@ final class FileFactsTests {
         #expect(try edit("c.md", "b").mayChangeRights == false)
         try write("---\nname: a\n---\nb\n", to: "d.md")
         #expect(try edit("d.md", "name: a").mayChangeRights == false)
+        // Only together with what is there already the new text is a key.
+        try write("---\nname: a\nallowed-tool: Bash\nXhooks: X\n---\nb\n", to: "g.md")
+        #expect(try edit("g.md", "tool:", to: "tools:").mayChangeRights == true)
+        #expect(try edit("g.md", "X", to: "").mayChangeRights == true)
+        #expect(try edit("g.md", "X", to: "", everywhere: true).mayChangeRights == true)
+        #expect(try edit("g.md", "name: a", to: "name: b").mayChangeRights == false)
+        // Only a line of its own ends the header, and it may not begin with the first one.
+        try write("\u{FEFF}\n---\nname: a\n----\nallowed-tools: Read\n--- \nb\n", to: "h.md")
+        #expect(try edit("h.md", "Read").mayChangeRights == true)
+        #expect(try edit("h.md", "b\n").mayChangeRights == false)
         // All of the new text is in the request.
         #expect(try facts("Write", ["file_path": .string(folder + "/a.md"), "content": "x"]).first?.mayChangeRights == false)
         #expect(try facts("edit_file", ["Path": .string(folder + "/a.md"), "Replacement": "x"], agent: .antigravity).first?.mayChangeRights == nil)
@@ -84,6 +94,8 @@ final class FileFactsTests {
         #expect(try patch("*** Update File: a.md\n@@\n-Read this.\n+Read that.") == false)
         #expect(try patch("*** Update File: a.md\n@@\n-Not there.\n+Read that.") == nil)
         #expect(try patch("*** Add File: e.md\n+a") == false)
+        #expect(try patch("*** Update File: g.md\n@@\n-allowed-tool: Bash\n+allowed-\n@@\n-Xhooks: X\n+hooks: X") == true)
+        #expect(try patch("*** Update File: g.md\n@@\n-name: a\n+name: b") == false)
     }
 
     @Test func `line breaks of Windows do not matter`() throws {
