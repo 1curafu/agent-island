@@ -20,9 +20,11 @@ public enum BridgeRunner {
             return HookReply.failSafe(for: agent)
         }
 
+        let origin = Origin.current(for: event)
+        if event.isPermissionRequest, asksItself(agent, from: origin, name: RunningProcess.name) { return HookReply.failSafe(for: agent) }
         let message = BridgeMessage(
             id: UUID(), agent: agent, event: event.name, needsReply: event.isPermissionRequest,
-            payload: event.payload, origin: .current(for: event), files: event.isPermissionRequest ? FileFacts.gather(for: event) : nil
+            payload: event.payload, origin: origin, files: event.isPermissionRequest ? FileFacts.gather(for: event) : nil
         )
         guard event.isPermissionRequest else {
             try? send(message, to: options.socketPath, deadline: .now + .milliseconds(300)).close()
@@ -30,6 +32,11 @@ public enum BridgeRunner {
         }
         let decision = try? ask(message, options: options, deadline: start + options.deadline, output: output)
         return HookReply.output(for: event, decision: decision ?? .deferToAgent)
+    }
+
+    /// Over SSH you sit at another computer, and an agent that waits for us without a word would only seem to hang.
+    static func asksItself(_ agent: AgentKind, from origin: Origin, name: (Int32) -> String?) -> Bool {
+        !agent.asksMeanwhile && origin.parentPIDs.contains { name($0)?.hasPrefix("sshd") == true }
     }
 
     /// The app has two seconds to take the request and until the deadline to answer it.
@@ -126,6 +133,8 @@ extension Origin {
         }
         return origin.pastCodexService(folder: folder, processes: RunningProcess.all(), folderOf: RunningProcess.folder)
     }
+
+    public static func program(of process: Int32) -> String? { RunningProcess.path(of: process) }
 
     public static func parent(of process: Int32) -> Int32? {
         // The short form is the one the system also gives out about processes of other users.

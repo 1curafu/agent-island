@@ -353,13 +353,19 @@ struct DangerTests {
         ("npx rm x", .deletes), ("npx -c 'rm x'", .deletes), ("npx tsx -e \"rmSync('x')\"", .deletes), ("mise exec -- git push", .publishes),
         ("mise exec node@22 -- git push", .publishes), ("op run --env-file .env -- git push", .publishes), ("direnv exec . git push", .publishes),
         ("dotenv -- git push", .publishes), ("cross-env A=b rm x", .deletes), ("bundle exec rm x", .deletes),
+        ("bun -e \"fs.rmSync('x')\"", .deletes), ("curl x | bun -", .runsUnseen), ("uv run -n rm x", .deletes), ("pnpm -w exec rm x", .deletes),
+        ("uv --offline run rm x", .deletes), ("npm exec x -c 'rm y'", .deletes), ("nix-shell a.nix --command 'rm x'", .deletes), ("nix-shell -p git --run 'rm x'", .deletes),
+        ("gh " + String(repeating: "-a b ", count: 20) + "pr merge", .unknownProgram),
         // What cannot be taken back on the server.
+        ("gh pr -R x/y merge 3", .publishes), ("gh repo --help=x delete x/y", .deletes), ("npm --otp 123456 publish", .publishes), ("yarn npm publish", .publishes),
+        ("npm publish --dry-run=false", .publishes), ("npm publish --dry-run false", .publishes), ("npm publish --no-dry-run", .publishes),
+        ("yarn workspace a publish", .publishes), ("git subtree -P dist push origin x", .publishes),
         ("gh pr merge 12 --squash --delete-branch", .publishes), ("gh repo create x --public --source=. --push", .publishes), ("gh release create v1", .publishes),
         ("gh repo delete x/y --yes", .deletes), ("gh -R x/y release delete v1", .deletes), ("gh api -X DELETE repos/x/y/git/refs/heads/z", .deletes),
         ("gh api --method=delete repos/x/y", .deletes), ("git subtree push --prefix dist origin gh-pages", .publishes), ("git lfs push origin main", .publishes),
         ("git send-pack origin main", .publishes), ("npm publish", .publishes), ("pnpm publish --access public", .publishes), ("cargo publish", .publishes), ("uv publish", .publishes),
         // More rights for an agent, or something that runs by itself.
-        ("claude mcp add x -- npx y", .specialFile), ("claude mcp add-json x '{}'", .specialFile), ("codex mcp add x -- y", .specialFile), ("crontab x", .specialFile),
+        ("claude --settings a.json mcp add x -- npx y", .specialFile), ("claude mcp add x -- npx y", .specialFile), ("claude mcp add-json x '{}'", .specialFile), ("codex mcp add x -- y", .specialFile), ("crontab x", .specialFile),
         ("echo x | crontab -", .specialFile), ("crontab -r", .specialFile), ("launchctl load ~/x.plist", .specialFile), ("launchctl bootstrap gui/501 x.plist", .specialFile),
         ("echo x > ~/.codex/rules/default.rules", .specialFile), ("echo x >> ~/.bash_login", .specialFile), ("cp a ~/.claude/plugins/x/hooks.json", .specialFile),
     ] as [(String, Danger.Reason)])
@@ -374,7 +380,7 @@ struct DangerTests {
         "node -e \"set.delete('x')\"", "node -e \"localStorage.removeItem('x')\"", "python3 -c \"print(open('.zshrc').read())\"", "python3 -c \"print('a'.replace('a', 'b'))\"", "uv run pytest", "uv run python app.py", "uv sync",
         "uv pip install x", "poetry run pytest", "npx eslint .", "npx prettier --write src", "npm exec eslint", "pnpm exec tsc", "npm run x", "npm install x", "mise install", "bundle exec rspec",
         "gh pr view 12", "gh pr create --fill", "gh pr checks", "gh repo view", "gh repo create x --private", "gh api repos/x/y", "gh release list", "git subtree add --prefix x y z", "git lfs pull",
-        "npm publish --dry-run", "cargo publish --dry-run", "claude mcp list", "codex mcp list", "crontab -l", "launchctl list", "launchctl print gui/501", "cat ~/.codex/rules/default.rules",
+        "npm publish --dry-run", "cargo publish --dry-run", "npm run publish", "npm view publish", "bun run build", "bun -e \"console.log(1)\"", "claude mcp list", "codex mcp list", "crontab -l", "launchctl list", "launchctl print gui/501", "cat ~/.codex/rules/default.rules",
         "echo x > .claude/skills/a.md",
     ])
     func `and nothing beside it`(command: String) throws {
@@ -391,7 +397,9 @@ struct DangerTests {
         // It can also listen to an address, and then there is no command.
         let other = try request("Monitor", ["ws": .object(["url": "wss://example.com"]), "description": "Listen"])
         #expect(other.headline == "Monitor" && other.danger == nil)
+        // Another language, of which only a few words are known.
         #expect(try request("PowerShell", ["command": "Remove-Item -Recurse x"]).danger?.reason == .deletes)
+        #expect(try request("PowerShell", ["command": "gci x | ri"]).danger?.reason == .unknownProgram)
     }
 
     @Test func `a patch that deletes a file is held like rm`() throws {
@@ -408,6 +416,8 @@ struct DangerTests {
         #expect(try danger(update + "*** End Patch", ["a.md"]) == nil)
         // Written anew, not gone.
         #expect(try danger("*** Begin Patch\n*** Delete File: a.md\n*** Add File: a.md\n+b\n*** End Patch", ["a.md"]) == nil)
+        #expect(try danger("*** Begin Patch\n*** Add File: a.md\n+b\n*** Delete File: a.md\n*** End Patch", ["a.md"])?.reason == .deletes)
+        #expect(try danger("*** Begin Patch\n*** Delete File: a.md\n *** Add File: a.md\n*** End Patch", ["a.md"])?.reason == .deletes, "not a new file for sure")
         #expect(try danger("*** Begin Patch\n*** Delete File: .envrc\n*** End Patch", [".envrc"])?.reason == .specialFile)
         #expect(try self.danger("apply_patch <<'E'\n*** Begin Patch\n*** Delete File: a.md\n*** End Patch\nE")?.reason == .deletes)
     }
@@ -471,9 +481,14 @@ struct DangerTests {
         "$a ", "a=ls;$a $a ",
         "x", "\"$a\" ", "$(a) ", "a|", "a=b;$a ", "cat <<E\nx\nE\n", "rm x; ", "((a) b) ", "find . -exec ", "sudo env ", "a=$a$a$a;$a ", ">a ",
         "a=1234567890;b=$a$a$a$a$a$a$a$a;c=$b$b$b$b$b$b$b$b;d=$c$c$c$c$c$c$c$c;e=$d$d$d$d$d$d$d$d;f=$e$e$e$e$e$e$e;echo $f;",
+        "gh -a b |-a b ", "npm -a b |-a b ", "claude -a b |-a b ", "git lfs |-a b ", "npx -p a |-p a ", "npm exec |-c a ", "ssh h |-p a ", "ssh h 'bash; |bash; ",
+        "tmux send |a ", "git checkout |a ", "npx |npx ",
     ])
     func `a long command is judged in no time`(part: String) throws {
-        let command = String(repeating: part, count: 20_000 / part.utf8.count)
+        // What stands before "|" is written once.
+        let parts = part.split(separator: "|", maxSplits: 1).map(String.init), start = parts.count > 1 ? parts[0] : ""
+        let part = parts.count > 1 ? parts[1] : part
+        let command = start + String(repeating: part, count: 20_000 / part.utf8.count)
         let time = try ContinuousClock().measure { _ = try request("Bash", ["command": .string(command)]) }
         // Tests are built without optimization and run next to each other, so this only finds what gets out of hand.
         #expect(time < .seconds(5))

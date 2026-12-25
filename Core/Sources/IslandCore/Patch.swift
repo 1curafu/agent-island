@@ -64,8 +64,15 @@ struct Patch {
 
     /// Files that are gone afterwards, not those the same patch writes anew.
     static func deletedFiles(in text: String) -> [String] {
-        let written = Set(possibleFiles(in: text, after: ["Add File:", "Move to:"]))
-        return possibleFiles(in: text, after: ["Delete File:"]).filter { !written.contains($0) }
+        var names: [String] = [], gone: Set<String> = []
+        for line in text.unicodeScalars.split(separator: "\n").map(String.init) {
+            let deleted = possibleFiles(in: line, after: ["Delete File:"])
+            names += deleted
+            gone.formUnion(deleted)
+            // Codex may read a line that starts otherwise as something else.
+            if line.hasPrefix("*** ") { gone.subtract(possibleFiles(in: line, after: ["Add File:", "Move to:"])) }
+        }
+        return names.filter(gone.contains)
     }
 
     private static func start(of line: String) -> File? {

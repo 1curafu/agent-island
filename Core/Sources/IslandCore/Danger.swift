@@ -476,6 +476,7 @@ private struct DangerSearch {
         var withOptions: [Range<Int>] { [program.range] + arguments.prefix { $0.bytes.first == "-" }.map(\.range) }
 
         if let helper = Helper.all[name] { return help(helper, name, words, input: input, level: level) }
+        if ["npm", "pnpm", "yarn", "bun", "cargo", "uv", "poetry"].contains(name) { package(program, arguments) }
         if let runner = Runner.all[name], start(by: runner, program, arguments, input: input, level: level) { return }
 
         switch name {
@@ -497,13 +498,13 @@ private struct DangerSearch {
             git(program, arguments, level: level)
         case "gh":
             github(program, arguments)
-        case "npm", "pnpm", "yarn", "bun", "cargo", "uv", "poetry":
-            package(program, arguments)
         case "claude", "codex", "gemini":
             // Another program that it may start from now on.
-            let verbs = arguments.filter { $0.bytes.first != "-" }.prefix(3)
-            guard let group = verbs.first, ["mcp", "plugin", "plugins", "extensions"].contains(group.text) else { break }
-            if let verb = verbs.dropFirst().first(where: { $0.text.hasPrefix("add") || $0.text == "install" }) { add(.specialFile, program, group, verb) }
+            for start in starts(in: arguments, of: program) where ["mcp", "plugin", "plugins", "extensions"].contains(arguments[start].text) {
+                let verbs = arguments[(start + 1)...].filter { $0.bytes.first != "-" }.prefix(3)
+                let verb = verbs.first { $0.text.hasPrefix("add") || $0.text == "install" }
+                if let verb { add(.specialFile, program, arguments[start], verb) }
+            }
         case "crontab":
             if !arguments.contains(where: { $0.text == "-l" }) { add(.specialFile, withOptions) }
         case "launchctl":
@@ -618,22 +619,25 @@ private struct DangerSearch {
     ) -> Bool {
         var rest = arguments
         if !runner.verbs.isEmpty {
-            var own = runner.options
-            own.others = 0
-            rest = own.skip(in: rest).rest
-            guard let verb = runner.verbs.first(where: { rest.prefix($0.count).map(\.text) == $0 }) else { return false }
-            rest.removeFirst(verb.count)
+            let ends = starts(in: arguments, of: program).lazy.compactMap { start in
+                runner.verbs.first { arguments[start...].prefix($0.count).map(\.text) == $0 }.map { start + $0.count }
+            }
+            guard let end = ends.first else { return false }
+            rest = Array(arguments[end...])
         }
-        var command = runner.options.skip(in: rest).rest
-        let options = Array(rest.dropLast(command.count))
-        if let (letter, long) = runner.text {
-            for text in Self.values(of: letter, long: long, in: options) { look(atText: [text], by: program, input: input, level: level) }
+        var (command, values, _) = runner.options.skip(in: rest)
+        // These may stand behind the program as well.
+        let own = Array(rest.prefix { $0.text != "--" })
+        for text in runner.texts.flatMap({ Self.values(of: $0.count == 1 ? $0.first : nil, long: $0, in: own) }) {
+            look(atText: [text], by: program, input: input, level: level)
         }
+        // Should an option not take a value after all, what looks like one is the program.
+        for index in values where Self.name(of: rest[index]) != nil { run(Array(rest[index...]), input: input, level: level) }
         // Before it are the names of tools.
         if runner.hasNames, let end = command.firstIndex(where: { $0.text == "--" }) { command.removeSubrange(...end) }
         if runner.options.takesText {
             look(atText: command, by: program, input: input, level: level)
-        } else if command.isEmpty, options.last?.text == "-", let python = Language("python") {
+        } else if command.isEmpty, rest.last?.text == "-", let python = Language("python") {
             code(python, program, [], input: input)
         } else {
             run(command, input: input, level: level)
@@ -788,7 +792,8 @@ private struct DangerSearch {
         case "push", "send-pack":
             add(.publishes, verbAndOptions)
         case "subtree", "lfs":
-            if let push = options.first(where: { $0.bytes.first != "-" }), push.text == "push" { add(.publishes, program, verb, push) }
+            let words = Array(options)
+            for start in starts(in: words, of: program) where words[start].text == "push" { add(.publishes, program, verb, words[start]) }
         case "checkout", "switch", "restore", "stash", "worktree":
             if let words = Self.discards(verb.text, Array(options)) { add(.discards, ([program, verb] + words).map(\.range)) }
         case "clean":
@@ -853,28 +858,49 @@ private struct DangerSearch {
 
     /// GitHub's own program.
     private mutating func github(_ program: ShellWord, _ arguments: [ShellWord]) {
-        let words = Helper(short: "R", long: ["repo"]).skip(in: arguments).rest
-        guard let group = words.first else { return }
-        if group.text == "api" {
-            let method = Self.values(of: "X", long: "method", in: words).last
-            if let method, method.text.lowercased() == "delete" { add(.deletes, program, group, method) }
-            return
-        }
-        guard let verb = words.dropFirst().first(where: { $0.bytes.first != "-" }) else { return }
-        switch (group.text, verb.text) {
-        case (_, "delete"): add(.deletes, program, group, verb)
-        case ("pr", "merge"), ("release", "create"), ("release", "upload"): add(.publishes, program, group, verb)
-        case ("repo", "create"): if let push = words.first(where: { $0.text == "--push" }) { add(.publishes, program, group, verb, push) }
-        default: break
+        for start in starts(in: arguments, of: program) {
+            let group = arguments[start], rest = Array(arguments[(start + 1)...])
+            if group.text == "api", let method = Self.values(of: "X", long: "method", in: rest).last, method.text.lowercased() == "delete" {
+                add(.deletes, program, group, method)
+            }
+            for verb in starts(in: rest, of: program).map({ rest[$0] }) {
+                switch (group.text, verb.text) {
+                case (_, "delete"): add(.deletes, program, group, verb)
+                case ("pr", "merge"), ("release", "create"), ("release", "upload"): add(.publishes, program, group, verb)
+                case ("repo", "create"): if let push = rest.first(where: { $0.text == "--push" }) { add(.publishes, program, group, verb, push) }
+                default: break
+                }
+            }
         }
     }
 
     /// Everybody can fetch it from then on.
     private mutating func package(_ program: ShellWord, _ arguments: [ShellWord]) {
-        let words = Helper(short: "CF", long: ["dir", "filter", "prefix", "workspace", "cwd", "directory", "manifest-path"]).skip(in: arguments).rest
-        guard let verb = words.first(where: { $0.text != "npm" }), !words.contains(where: { $0.text == "--dry-run" }) else { return }
-        if verb.text == "publish" { add(.publishes, program, verb) }
-        if verb.text == "unpublish" { add(.deletes, program, verb) }
+        let texts = arguments.map(\.text)
+        let isTrial = texts.indices.contains { texts[$0] == "--dry-run" && texts[($0 + 1)...].first != "false" } && !texts.contains("--no-dry-run")
+        guard !isTrial else { return }
+        for start in starts(in: arguments, of: program) {
+            // "yarn workspace name publish" and "yarn npm publish".
+            let words = arguments[start...].dropFirst(texts[start] == "workspace" ? 2 : texts[start] == "npm" ? 1 : 0)
+            guard let verb = words.first else { continue }
+            if verb.text == "publish" { add(.publishes, program, verb) }
+            if verb.text == "unpublish" { add(.deletes, program, verb) }
+        }
+    }
+
+    /// Where the first word behind the options could be. What follows an option may be its value or not.
+    private mutating func starts(in arguments: [ShellWord], of program: ShellWord) -> [Int] {
+        var starts: [Int] = []
+        for index in arguments.indices where arguments[index].bytes.first != "-" {
+            starts.append(index)
+            // Nobody writes so many, and each may be looked at in many ways.
+            if starts.count > 16 {
+                add(.unknownProgram, program)
+                break
+            }
+            if index == 0 || arguments[index - 1].bytes.first != "-" { break }
+        }
+        return starts
     }
 
     /// "-c key=value". So many of them name a program for git to start that all are read like one.
@@ -1296,8 +1322,8 @@ private struct Runner {
     /// Without any the program follows at once.
     var verbs: [[String]] = []
     let options: Helper
-    /// The option with a command for a shell.
-    var text: (letter: Character?, long: String)?
+    /// Options with a command for a shell.
+    var texts: [String] = []
     /// Something else can come before the program, up to "--".
     var hasNames = false
 
@@ -1307,26 +1333,26 @@ private struct Runner {
             "with", "with-editable", "with-requirements", "extra", "group", "only-group", "no-group", "no-extra", "python", "env-file", "directory",
             "project", "package", "index", "default-index", "index-url", "extra-index-url", "find-links", "cache-dir", "config-file", "from", "name", "prefix",
         ])
-        let call: (Character?, String) = ("c", "call")
+        let call = ["c", "call"]
         var all: [String: Runner] = [
             "uv": .init(verbs: [["run"], ["tool", "run"]], options: python),
             "uvx": .init(options: python),
-            "npm": .init(verbs: [["exec"], ["x"]], options: node, text: call),
-            "npx": .init(options: node, text: call),
+            "npm": .init(verbs: [["exec"], ["x"]], options: node, texts: call),
+            "npx": .init(options: node, texts: call),
             "bunx": .init(options: node),
             "bun": .init(verbs: [["x"]], options: node),
-            "mise": .init(verbs: [["exec"], ["x"]], options: .init(short: "cCEj", long: ["command", "cd", "env", "jobs"]), text: ("c", "command"), hasNames: true),
+            "mise": .init(verbs: [["exec"], ["x"]], options: .init(short: "cCEj", long: ["command", "cd", "env", "jobs"]), texts: ["c", "command"], hasNames: true),
             "direnv": .init(verbs: [["exec"]], options: .init(short: "", long: [], others: 1)),
             "op": .init(verbs: [["run"]], options: .init(short: "", long: ["env-file", "account", "environment"])),
             "dotenv": .init(options: .init(short: "efvc", long: ["file"]), hasNames: true),
             "bundle": .init(verbs: [["exec"]], options: .init(short: "", long: ["gemfile"])),
-            "nix-shell": .init(options: .init(short: "pIA", long: ["run", "command", "packages"]), text: (nil, "run")),
+            "nix-shell": .init(options: .init(short: "pIA", long: ["run", "command", "packages"]), texts: ["run", "command"]),
             "tmux": .init(
                 verbs: ["new-session", "new", "new-window", "neww", "split-window", "splitw", "respawn-pane", "send-keys", "send"].map { [$0] },
                 options: .init(short: "LSfcnstxyFeN", long: [], takesText: true)
             ),
         ]
-        for name in ["pnpm", "yarn"] { all[name] = .init(verbs: [["exec"], ["dlx"]], options: node, text: call) }
+        for name in ["pnpm", "yarn"] { all[name] = .init(verbs: [["exec"], ["dlx"]], options: node, texts: call) }
         for name in ["poetry", "pipenv", "pdm", "hatch", "rye", "conda", "mamba", "micromamba"] { all[name] = .init(verbs: [["run"]], options: python) }
         return all
     }()

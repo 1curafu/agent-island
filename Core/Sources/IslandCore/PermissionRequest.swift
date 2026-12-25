@@ -66,6 +66,7 @@ public struct PermissionRequest: Sendable, Equatable, Identifiable {
         self.note = note
         danger = switch subject {
         case .command(let command): Danger(command: command, in: cwd, headline: shown) { headline.visible(locating: $0).places }
+        case .foreign(let command): Danger(command: command, in: cwd, headline: shown) { headline.visible(locating: $0).places } ?? Danger(unreadable: shown)
         case .file(let file): Danger(editing: [file], isPatch: false, facts: files, in: cwd, headline: shown)
         case .patch(let patch): Danger(
             editing: Patch.possibleFiles(in: patch), deleted: Patch.deletedFiles(in: patch), isPatch: true, facts: files, in: cwd, headline: shown
@@ -128,6 +129,8 @@ public struct PermissionRequest: Sendable, Equatable, Identifiable {
     /// What decides whether a request is dangerous.
     private enum Subject {
         case command(String), file(String), patch(String), other
+        /// In a language of which we know only a few words, so any command could be dangerous.
+        case foreign(String)
         /// A command, but not one we can read.
         case unreadable
     }
@@ -152,7 +155,8 @@ public struct PermissionRequest: Sendable, Equatable, Identifiable {
                 break
             }
             let rest = try arguments(input, except: ["command", "description", "timeout", "timeout_ms"])
-            return (command.orEmptyMark, rest, input?["description"]?.string?.note ?? "Run a command", .command(command))
+            let note = input?["description"]?.string?.note ?? "Run a command"
+            return (command.orEmptyMark, rest, note, tool == "PowerShell" ? .foreign(command) : .command(command))
         case (.antigravity, "run_command"):
             guard let command = (input?["CommandLine"] ?? "").string else {
                 subject = .unreadable

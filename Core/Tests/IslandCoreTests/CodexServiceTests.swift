@@ -29,8 +29,7 @@ struct CodexServiceTests {
         #expect(origin(Self.service, folder: "/work/b", folders: folders) == Origin(parentPIDs: [201, 200]))
     }
 
-    @Test func `the only window, whatever its folder`() {
-        #expect(origin(Self.service, folder: "/work/c", folders: [102: "/work/a"], without: [201]) == Origin(parentPIDs: [102, 101, 100]))
+    @Test func `the only window, when the folder of the request is not known`() {
         #expect(origin(Self.service, folder: nil, folders: [:], without: [201]) == Origin(parentPIDs: [102, 101, 100]))
     }
 
@@ -38,6 +37,8 @@ struct CodexServiceTests {
         // Two apps, and nothing tells which.
         #expect(origin(Self.service, folder: "/work/a", folders: [102: "/work/a", 201: "/work/a"]) == Origin())
         #expect(origin(Self.service, folder: "/work/c", folders: [102: "/work/a", 201: "/work/b"]) == Origin())
+        // The window with this task has been closed, and another one is open.
+        #expect(origin(Self.service, folder: "/work/c", folders: [102: "/work/a"], without: [201]) == Origin())
         // Nobody has a window open. The name the service has kept says nothing.
         #expect(origin(Self.service, folder: "/work/a", folders: [:], without: [102, 201]) == Origin())
     }
@@ -49,11 +50,23 @@ struct CodexServiceTests {
         }
     }
 
+    /// Nobody at this Mac may see the panel, and Codex shows nothing while it waits for us.
+    @Test func `over SSH an agent asks itself, unless it does so anyway`() {
+        let names: [Int32: String] = [10: "codex", 11: "zsh", 12: "sshd-session", 13: "Terminal", 14: "sshd"]
+        func asksItself(_ agent: AgentKind, _ parents: [Int32]) -> Bool {
+            BridgeRunner.asksItself(agent, from: Origin(parentPIDs: parents)) { names[$0] }
+        }
+        #expect(asksItself(.codex, [10, 11, 12]) && asksItself(.codex, [10, 11, 14]) && asksItself(.antigravity, [11, 12]))
+        #expect(!asksItself(.codex, [10, 11, 13]) && !asksItself(.codex, []) && !asksItself(.codex, [99]))
+        #expect(!asksItself(.claude, [10, 11, 12]))
+    }
+
     @Test func `what the system tells of this process`() throws {
         let me = try #require(RunningProcess.all().first { $0.id == getpid() })
         #expect(me.parent == getppid() && !me.name.isEmpty)
         let folder = try #require(RunningProcess.folder(of: getpid()))
         #expect(folder == URL(filePath: FileManager.default.currentDirectoryPath).path)
         #expect(RunningProcess.folder(of: 1) == nil)
+        #expect(RunningProcess.name(of: getpid()) == me.name && RunningProcess.name(of: 1) == "launchd")
     }
 }

@@ -12,6 +12,14 @@ struct RunningProcess: Equatable {
         return ids.prefix(max(0, Int(count))).compactMap(RunningProcess.init)
     }
 
+    static func name(of process: Int32) -> String? { RunningProcess(process)?.name }
+
+    static func path(of process: Int32) -> String? {
+        var path = [UInt8](repeating: 0, count: Int(4 * MAXPATHLEN))
+        let count = proc_pidpath(process, &path, UInt32(path.count))
+        return count > 0 ? String(decoding: path.prefix(Int(count)), as: UTF8.self) : nil
+    }
+
     /// `nil` for processes of other users.
     static func folder(of process: Int32) -> String? {
         var info = proc_vnodepathinfo()
@@ -53,8 +61,8 @@ extension Origin {
         guard let service = all[top], service.name == "codex", service.parent <= 1 else { return self }
 
         let windows = all.values.filter { $0.name == "codex" && $0.hasTerminal && !parentPIDs.contains($0.id) }
-        let here = windows.filter { folder != nil && folderOf($0.id) == folder }
-        let ways = (here.isEmpty ? windows : here).sorted { $0.id < $1.id }.map { window in
+        // The window with this task may be closed, so any other folder is another task.
+        let ways = windows.filter { folder == nil || folderOf($0.id) == folder }.sorted { $0.id < $1.id }.map { window in
             var way = [window.id]
             while let next = all[way.last!]?.parent, next > 1, way.count < 8 { way.append(next) }
             return way

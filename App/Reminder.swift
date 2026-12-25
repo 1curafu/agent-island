@@ -5,6 +5,8 @@ import UserNotifications
 /// decide, and it may be seen on a locked screen.
 class Reminder: NSObject, UNUserNotificationCenterDelegate {
     var onClick: () -> Void = {}
+    /// There is no permission for the requests that wait now.
+    var onRefusal: () -> Void = {}
     private var waiting: [PermissionRequest] = []
     /// A film that is paused and goes on holds the same request back again.
     private var told: [UUID] = []
@@ -28,7 +30,7 @@ class Reminder: NSObject, UNUserNotificationCenterDelegate {
         waiting = requests
         guard requests.contains(where: { !told.contains($0.id) }) else { return }
         Task {
-            guard await askForPermission() else { return }
+            guard await askForPermission() else { return onRefusal() }
             for request in waiting where !told.contains(request.id) {
                 told = told.suffix(99) + [request.id]
                 post(request)
