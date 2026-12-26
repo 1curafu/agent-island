@@ -777,4 +777,113 @@ struct RequestQueueTests {
         #expect(!queue.confirm(second))
         #expect(answers.all.isEmpty)
     }
+
+    // MARK: Questions with choices
+
+    private static let colours = ChoiceTests.input(ChoiceTests.question("Which colour?", ["Red", "Green"]))
+
+    private func ask(_ input: JSONValue = Self.colours, event: String = "PermissionRequest", session: String? = "s", subagent: String? = nil) -> BridgeMessage {
+        var payload: [String: JSONValue] = [
+            "cwd": "/work/app", "tool_name": "AskUserQuestion", "tool_input": input, "transcript_path": "/work/s.jsonl",
+        ]
+        payload["session_id"] = session.map(JSONValue.string)
+        payload["agent_id"] = subagent.map(JSONValue.string)
+        return BridgeMessage(
+            id: UUID(), agent: .claude, event: event, needsReply: event == "PermissionRequest", payload: .object(payload), origin: Origin()
+        )
+    }
+
+    @discardableResult
+    private func addChoice(_ name: String, _ input: JSONValue = Self.colours) -> UUID {
+        let id = UUID()
+        queue.enqueue(PermissionRequest(message: ask(input), connectionID: id)!, reply: answers.record(name))
+        show()
+        return id
+    }
+
+    @Test func `a choice is answered by picking, once`() {
+        let id = addChoice("a")
+        #expect(queue.current?.choice?.questions.map(\.text) == ["Which colour?"])
+        clock.advance(.seconds(1))
+        #expect(queue.answer(id, .answer([[1]])))
+        #expect(!queue.answer(id, .answer([[0]])))
+        #expect(answers.all == ["a: answer([[1]])"])
+    }
+
+    @Test func `a click meant for another window picks nothing`() {
+        let id = addChoice("a")
+        clock.advance(.milliseconds(499))
+        #expect(!queue.answer(id, .answer([[1]])))
+        clock.advance(.milliseconds(1))
+        #expect(queue.answer(id, .answer([[1]])))
+    }
+
+    @Test(arguments: [HookDecision.allow, .allowAlways(rule: 0), .deny(message: nil), .answer([]), .answer([[2]]), .answer([[0, 1]])])
+    func `a choice takes nothing but a right pick`(decision: HookDecision) {
+        let id = addChoice("a")
+        clock.advance(.seconds(1))
+        #expect(!queue.answer(id, decision))
+        #expect(!queue.confirm(id))
+        #expect(answers.all.isEmpty && queue.current?.id == id)
+    }
+
+    @Test func `a permission request takes no pick`() {
+        let id = add("a")
+        clock.advance(.seconds(1))
+        #expect(!queue.answer(id, .answer([[0]])))
+        #expect(answers.all.isEmpty)
+    }
+
+    @Test func `an agent that may not go on is worse off than one that asks`() {
+        addChoice("q1")
+        addChoice("q2", ChoiceTests.input(ChoiceTests.question("Which size?", ["S", "M"])))
+        clock.advance(.seconds(1))
+        let a = add("a"), b = add("b")
+        #expect(queue.items.map { $0.choice?.questions[0].text ?? $0.headline } == ["a", "b", "Which colour?", "Which size?"])
+        // It has just come under the pointer.
+        #expect(!queue.answer(a, .allow))
+        clock.advance(.seconds(1))
+        #expect(queue.answer(a, .allow))
+        show()
+        clock.advance(.seconds(1))
+        #expect(queue.answer(b, .allow))
+        // The same for the question that comes back.
+        show()
+        #expect(!queue.answer(queue.current!.id, .answer([[0]])))
+        clock.advance(.seconds(1))
+        #expect(queue.answer(queue.current!.id, .answer([[0]])))
+        #expect(answers.all == ["a: allow", "b: allow", "q1: answer([[0]])"])
+    }
+
+    /// The answer is part of the input then.
+    @Test func `a choice made in the agent's window leaves the panel`() {
+        addChoice("a")
+        guard case .object(var input) = Self.colours else { return }
+        input["answers"] = .object(["Which colour?": "Red"])
+        input["annotations"] = .object([:])
+        queue.settle(by: ask(.object(input), event: "PostToolUse", session: "another"))
+        queue.settle(by: ask(.object(input), event: "PostToolUse", subagent: "b"))
+        queue.settle(by: ask(ChoiceTests.input(ChoiceTests.question("Which size?", ["S", "M"])), event: "PostToolUse"))
+        #expect(answers.all.isEmpty)
+        queue.settle(by: ask(.object(input), event: "PostToolUse"))
+        #expect(answers.all == ["a: deferToAgent"])
+    }
+
+    @Test func `the end of the turn settles a choice as well`() {
+        addChoice("a")
+        queue.settle(by: message("PostToolBatch", nil))
+        #expect(answers.all == ["a: deferToAgent"])
+    }
+
+    /// Nobody has told when Claude Code writes that line for a question: it may come before the answer.
+    @Test func `the transcript says nothing about a choice`() {
+        #expect(PermissionRequest(message: ask(), connectionID: UUID())?.transcriptPath == nil)
+    }
+
+    @Test func `a choice that cannot be shown whole goes back at once`() {
+        let odd = ChoiceTests.input(ChoiceTests.question("Which?", ["A", "A"]))
+        #expect(PermissionRequest(message: ask(odd), connectionID: UUID()) == nil)
+        #expect(PermissionRequest(message: ask(), connectionID: UUID())?.danger == nil)
+        #expect(PermissionRequest(message: ask(), connectionID: UUID())?.lastingRule == nil)
+    }
 }

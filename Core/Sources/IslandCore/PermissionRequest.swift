@@ -16,6 +16,8 @@ public struct PermissionRequest: Sendable, Equatable, Identifiable {
     public let danger: Danger?
     /// What "Don't ask again" would tell the agent, if it can be offered.
     public let lastingRule: LastingRule?
+    /// Set when this is a question. Then it is answered by picking, and never allowed or denied.
+    public let choice: Choice?
     /// Where the agent runs, to find the app to answer in.
     public let origin: Origin
     /// Where Claude Code writes down that this call has started. Only the main agent's calls are found there.
@@ -48,13 +50,15 @@ public struct PermissionRequest: Sendable, Equatable, Identifiable {
     /// Beyond this nobody reviews anything on a panel, and laying it out would freeze the app.
     static let maxBytes = 100_000
 
-    /// - Returns: `nil` when this cannot be decided with yes or no here; the caller leaves it to the agent.
+    /// - Returns: `nil` when this cannot be decided here; the caller leaves it to the agent.
     public init?(message: BridgeMessage, connectionID: UUID) {
         let call = ToolCall(agent: message.agent, payload: message.payload)
-        guard let tool = call.name, !tool.isEmpty, !Self.isQuestion(call) else { return nil }
+        choice = message.agent == .claude && call.name == Choice.tool ? Choice(call.input) : nil
+        guard let tool = call.name, !tool.isEmpty, choice != nil || !Self.isQuestion(call) else { return nil }
         let cwd = message.payload["cwd"]?.string
         let files = message.files ?? []
-        guard let (headline, content, note, subject) = try? Self.describe(tool, call.input, by: message.agent, cwd: cwd, files: files),
+        let question = choice.map { Description($0.questions[0].text, nil, "", .other) }
+        guard let (headline, content, note, subject) = try? question ?? Self.describe(tool, call.input, by: message.agent, cwd: cwd, files: files),
               (try? Self.check(headline)) != nil else { return nil }
         let shown = headline.visible
         // Again, because spelling out makes a text longer.
@@ -87,7 +91,8 @@ public struct PermissionRequest: Sendable, Equatable, Identifiable {
         self.call = call
         folder = cwd
         turn = Turn(message)
-        transcriptPath = turn.isMainClaude ? message.payload["transcript_path"]?.string.flatMap(Self.transcript) : nil
+        // Nobody has told when the start of a question is written down. It may be before the answer.
+        transcriptPath = turn.isMainClaude && choice == nil ? message.payload["transcript_path"]?.string.flatMap(Self.transcript) : nil
     }
 
     /// Neither yes nor no is an answer to these.
@@ -101,16 +106,31 @@ public struct PermissionRequest: Sendable, Equatable, Identifiable {
     /// Whether this later event of the same agent means that the request was answered there.
     func isSettled(by event: BridgeMessage) -> Bool {
         guard turn.session != nil, turn == Turn(event) else { return false }
-        if event.isAboutOneTool { return call == ToolCall(agent: event.agent, payload: event.payload) }
+        if event.isAboutOneTool {
+            let other = ToolCall(agent: event.agent, payload: event.payload)
+            // With the answers in it the input is another one.
+            return call == other || choice != nil && other.name == Choice.tool && choice == Choice(other.input)
+        }
         return ["PostToolBatch", "Stop", "SubagentStop"].contains(event.event)
     }
 
     /// Whether this is the call that has started.
     func isStarted(by started: StartedCall) -> Bool {
-        guard turn.isMainClaude, turn.session == started.session else { return false }
+        guard turn.isMainClaude, choice == nil, turn.session == started.session else { return false }
         let other = ToolCall(started)
         // The way into the folder it is in already is left out when Claude Code asks, but not when it writes down the start.
         return call == other || folder.flatMap(other.without) == call
+    }
+
+    /// Whether this can be the answer at all, whenever it comes.
+    func takes(_ decision: HookDecision) -> Bool {
+        switch decision {
+        case .deferToAgent: true
+        case .answer(let picks): choice?.accepts(picks) ?? false
+        case .allow, .deny: choice == nil
+        // Only the rule on the panel can be meant, and a dangerous request has none.
+        case .allowAlways(let rule): choice == nil && lastingRule?.index == rule
+        }
     }
 
     /// Whether this event means that a call allowed before it and not started yet will never run.

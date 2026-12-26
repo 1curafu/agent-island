@@ -98,7 +98,10 @@ public final class RequestQueue {
     public func enqueue(_ request: PermissionRequest, reply: @escaping (HookDecision) -> Void) {
         guard hasDisplay, !isDeserted || request.agent.asksMeanwhile else { return reply(.deferToAgent) }
         replies[request.id] = reply
-        items.append(request)
+        // An agent that may not go on is worse off than one that asks something, also when that is on screen already.
+        let place = request.choice == nil ? items.firstIndex { $0.choice != nil } ?? items.endIndex : items.endIndex
+        if place == items.startIndex { armsAt = nil }
+        items.insert(request, at: place)
     }
 
     /// The panel has drawn this request. Only now does the time to look at it start.
@@ -107,16 +110,15 @@ public final class RequestQueue {
         armsAt = now() + armDelay
     }
 
-    /// - Returns: `false` when the answer was not taken: too early, not on screen, already gone, or dangerous and
-    ///   not held for long enough.
+    /// - Returns: `false` when the answer was not taken: too early, not on screen, already gone, no answer to this request, or
+    ///   dangerous and not held for long enough.
     @discardableResult
     public func answer(_ id: UUID, _ decision: HookDecision) -> Bool {
         if decision != .deferToAgent {
             guard takesAnswer(id) else { return false }
         }
         let request = items.first { $0.id == id }
-        // Only the rule on the panel can be meant, and a dangerous request has none.
-        if case .allowAlways(let rule) = decision, request?.lastingRule?.index != rule { return false }
+        guard request?.takes(decision) ?? true else { return false }
         if decision == .allow, request?.danger != nil {
             guard keepHold(), let hold, hold.seen >= hold.start + holdTime else { return false }
         }
