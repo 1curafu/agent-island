@@ -119,6 +119,16 @@ private struct PanelMark: View {
                 DrawnMark(isCheck: outcome.isAllowed)
                     .id(outcome.request)
                     .transition(.asymmetric(insertion: .identity, removal: .opacity.animation(.easeOut(duration: 0.11))))
+            } else if model.form == .resting, let caller = model.caller {
+                Image(nsImage: caller.app.icon)
+                    .resizable()
+                    .frame(width: 20, height: 20)
+                    .id(caller.id)
+                    .transition(.asymmetric(
+                        insertion: .scale(scale: 0.6).combined(with: .opacity).animation(.timingCurve(0.3, 1.5, 0.5, 1, duration: 0.26)),
+                        removal: .opacity.animation(.easeOut(duration: 0.11))
+                    ))
+                    .accessibilityHidden(true)
             } else if model.form == .resting {
                 Text(model.behindEyes, format: .number)
                     .font(.system(size: 13, weight: .semibold))
@@ -142,7 +152,7 @@ private struct RestingButton: View {
         Button { model.open() } label: { Color.clear.contentShape(Rectangle()) }
             .buttonStyle(.plain)
             .frame(width: size.width, height: size.height)
-            .accessibilityLabel("\(model.behindEyes) waiting")
+            .accessibilityLabel(model.caller.map { "\(model.behindEyes) waiting, \($0.app.name)" } ?? "\(model.behindEyes) waiting")
             .accessibilityHint("Shows who waits, and for what")
     }
 }

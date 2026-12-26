@@ -68,7 +68,7 @@ public final class RequestQueue {
     /// Those that wait without being shown.
     public var behindEyes: [PermissionRequest] { isHeldBack ? items : items.filter { putAway.contains($0.id) } }
 
-    /// Questions you need not see here, or not now. The agent's own window asks them as well.
+    /// Those you need not see here, or not now. The agent's own window asks them as well.
     private var putAway: Set<UUID> = []
 
     /// Questions with their choices in sight. They come without them, because all of it takes much of the screen.
@@ -82,8 +82,11 @@ public final class RequestQueue {
         change { unfolded.insert(id) }
     }
 
-    /// Asked when a question comes. Where it says no, only the eyes tell of it.
+    /// Asked when a request comes. Where it says no, only the eyes tell of it, if the agent's own window asks as well.
     @ObservationIgnored public var mayOpen: (PermissionRequest) -> Bool = { _ in true }
+
+    /// Whether you look at the very session that asks. An agent that shows nothing while our hook waits then asks there at once.
+    @ObservationIgnored public var isInSight: (PermissionRequest) -> Bool = { _ in false }
 
     /// Without one nobody can answer here, and Codex shows nothing in its terminal while our hook waits. So every request
     /// goes back to its agent at once.
@@ -119,13 +122,13 @@ public final class RequestQueue {
     }
 
     public func enqueue(_ request: PermissionRequest, reply: @escaping (HookDecision) -> Void) {
-        guard hasDisplay, !isDeserted || request.agent.asksMeanwhile else { return reply(.deferToAgent) }
+        guard hasDisplay, request.agent.asksMeanwhile || !isDeserted && !isInSight(request) else { return reply(.deferToAgent) }
         replies[request.id] = reply
         arrivals[request.id] = now()
         // An agent that may not go on is worse off than one that asks something, also when that is on screen already.
         let place = request.choice == nil ? items.firstIndex { $0.choice != nil } ?? items.endIndex : items.endIndex
         change {
-            if request.isAskedInWindow, !mayOpen(request) { putAway.insert(request.id) }
+            if request.agent.asksMeanwhile, !mayOpen(request) { putAway.insert(request.id) }
             items.insert(request, at: place)
         }
     }
@@ -140,7 +143,7 @@ public final class RequestQueue {
     /// Back behind the eyes, until you ask for it. Only what the agent's own window asks at the same time.
     public func putAway(where isMeant: (PermissionRequest) -> Bool) {
         change {
-            let ids = items.filter { $0.isAskedInWindow && isMeant($0) }.map(\.id)
+            let ids = items.filter { $0.agent.asksMeanwhile && isMeant($0) }.map(\.id)
             putAway.formUnion(ids)
             unfolded.subtract(ids)
         }

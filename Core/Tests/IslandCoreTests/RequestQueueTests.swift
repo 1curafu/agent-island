@@ -53,7 +53,7 @@ struct RequestQueueTests {
     }
 
     private func show() {
-        if let current = queue.current { queue.didShow(current.id) }
+        if let request = queue.onScreen { queue.didShow(request.id) }
     }
 
     @Test func `first in, first shown, answered once`() {
@@ -905,13 +905,32 @@ struct RequestQueueTests {
         #expect(queue.answer(id, .answer([[0]])))
     }
 
-    /// Without it the agent may not go on, and Codex would show nothing at all.
-    @Test func `a permission request always opens`() {
+    /// Claude Code asks for it in its own window as well. Codex shows nothing there while our hook waits.
+    @Test func `a permission request need not open where the agent asks for it itself`() {
         queue.mayOpen = { _ in false }
-        let id = add("a")
-        #expect(queue.onScreen?.id == id && queue.behindEyes.isEmpty)
-        queue.putAway(id)
-        #expect(queue.onScreen?.id == id)
+        let claude = add("a")
+        #expect(queue.onScreen == nil && queue.behindEyes.map(\.id) == [claude])
+        let codex = add("b", agent: .codex)
+        #expect(queue.onScreen?.id == codex && queue.behindEyes.map(\.id) == [claude])
+        queue.putAway(codex)
+        #expect(queue.onScreen?.id == codex)
+        clock.advance(.seconds(1))
+        #expect(!queue.answer(claude, .allow))
+        #expect(queue.answer(codex, .allow))
+        queue.open()
+        show()
+        #expect(!queue.answer(claude, .allow))
+        clock.advance(.seconds(1))
+        #expect(queue.answer(claude, .allow) && answers.all == ["b: allow", "a: allow"])
+    }
+
+    /// You look at its window, and nothing would be there.
+    @Test func `one that shows nothing meanwhile asks itself when you are with it`() {
+        queue.isInSight = { _ in true }
+        add("a", agent: .codex)
+        #expect(queue.items.isEmpty && answers.all == ["a: deferToAgent"])
+        let claude = add("b")
+        #expect(queue.items.map(\.id) == [claude] && answers.all.count == 1)
     }
 
     @Test func `later puts a question behind the eyes, and the next one comes`() {
@@ -980,10 +999,10 @@ struct RequestQueueTests {
         #expect(queue.answer(a, .allow) && queue.onScreen?.id == id && queue.isUnfolded(id))
     }
 
-    @Test func `going to the agent puts its question away, and only that`() {
-        let a = addChoice("a"), b = add("b")
+    @Test func `going to the agent puts away what it asks there as well`() {
+        let a = addChoice("a"), b = add("b"), c = add("c", agent: .codex)
         queue.putAway { _ in true }
-        #expect(queue.onScreen?.id == b && queue.behindEyes.map(\.id) == [a])
+        #expect(queue.onScreen?.id == c && Set(queue.behindEyes.map(\.id)) == [a, b])
     }
 
     @Test func `in quiet mode all of them are behind the eyes`() {

@@ -185,26 +185,28 @@ struct NoticesTests {
         #expect(notices.onScreen?.session == "2")
     }
 
-    /// One app can have many sessions. You are in the one you have written to last.
-    @Test func `another session of the same app opens`() {
+    /// The owner's word: in the app that asks, nothing slides out. But one of another session is news there.
+    @Test func `another session of the same app does not open either, but it calls`() {
         be(in: "T")
         notices.handle(event("UserPromptSubmit", session: "1", app: "T"))
         ask(session: "1")
-        #expect(notices.onScreen == nil)
         ask(session: "2")
-        #expect(notices.onScreen?.session == "2")
+        #expect(notices.onScreen == nil && notices.items.count == 2)
+        #expect(notices.items.map(notices.isInSight) == [true, false])
     }
 
     @Test func `the same holds for requests`() {
         be(in: "T")
         let asked = PermissionRequest(message: event("PermissionRequest", session: "1", tool: "Bash", input: .object(["command": "ls"])), connectionID: UUID())!
-        #expect(notices.isWith(asked))
+        #expect(notices.isInApp(asked))
+        // Nobody knows yet which session you are in.
+        #expect(!notices.isInSight(asked))
         notices.handle(event("UserPromptSubmit", session: "2", app: "T"))
-        #expect(!notices.isWith(asked))
+        #expect(notices.isInApp(asked) && !notices.isInSight(asked))
         notices.handle(event("UserPromptSubmit", session: "1", app: "T"))
-        #expect(notices.isWith(asked))
+        #expect(notices.isInApp(asked) && notices.isInSight(asked))
         be(in: "other")
-        #expect(!notices.isWith(asked))
+        #expect(!notices.isInApp(asked) && !notices.isInSight(asked))
     }
 
     @Test func `a subagent's prompt is not yours`() {
@@ -212,27 +214,23 @@ struct NoticesTests {
         notices.handle(event("UserPromptSubmit", session: "1", app: "T"))
         notices.handle(event("UserPromptSubmit", session: "2", subagent: "b", app: "T"))
         ask(session: "2")
-        #expect(notices.onScreen?.session == "2")
+        #expect(notices.items.map(notices.isInSight) == [false])
     }
 
-    @Test func `going to the agent's app puts away what you find there`() throws {
+    @Test func `going to the agent's app puts away all of that app`() throws {
         be(in: "other")
         ask(session: "1")
         ask(session: "2")
+        ask(session: "3", app: "third")
         be(in: "T")
-        // To the first one, so the second is still news.
-        notices.goTo(try #require(notices.onScreen?.id))
         notices.appCameToFront()
-        #expect(notices.onScreen?.session == "2")
-        notices.handle(event("UserPromptSubmit", session: "3", app: "T"))
-        ask(session: "3")
-        notices.putAway(try #require(notices.onScreen?.id))
-        #expect(notices.onScreen == nil && notices.items.count == 2)
+        #expect(notices.onScreen?.session == "3" && notices.behindOnScreen == 0 && notices.items.count == 3)
         be(in: "other")
         notices.open()
+        // To answer the first one there.
+        notices.goTo(try #require(notices.onScreen?.id))
         be(in: "T")
-        notices.appCameToFront()
-        #expect(notices.onScreen?.session == "2" && notices.behindOnScreen == 0)
+        #expect(notices.onScreen?.session == "2" && !notices.isInSight(notices.items[0]))
     }
 
     @Test func `the eyes close once somebody has been with that agent for a while`() {

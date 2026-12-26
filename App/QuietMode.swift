@@ -81,7 +81,7 @@ final class QuietMode: NSObject {
         queue.handBack { AgentApp.running($0.origin)?.processIdentifier == app.processIdentifier }
         appInFront = app
         notices.appCameToFront()
-        queue.putAway { [notices] in notices.isWith($0) }
+        queue.putAway { [notices] in notices.isInApp($0) }
         hasTakenKeyboard = false
     }
 

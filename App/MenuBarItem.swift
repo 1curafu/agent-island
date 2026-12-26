@@ -53,10 +53,9 @@ final class MenuBarItem: NSObject, NSMenuDelegate {
     }
 
     func menuNeedsUpdate(_ menu: NSMenu) {
-        let isHeldBack = queue.current != nil && queue.isHeldBack
         // Behind an open request it comes by itself.
         request.isHidden = queue.onScreen != nil || notices.onScreen != nil || queue.behindEyes.isEmpty && notices.items.isEmpty
-        request.title = isHeldBack ? String(localized: "Show request") : String(localized: "Show question")
+        request.title = queue.behindEyes.contains { $0.choice == nil } ? String(localized: "Show request") : String(localized: "Show question")
         quietMode.state = quiet.isSwitchedOn ? .on : .off
         // Once refused, macOS never asks again, and a request held back would be silent without a word. That happens behind a
         // film as well, with quiet mode switched off, but then the menu is no reason to ask.

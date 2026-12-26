@@ -85,7 +85,11 @@ struct PanelGeometry: Equatable {
     /// The eyes on one side of the camera, a mark on the other.
     var strip: PanelMotion.Target {
         var target = hidden
-        if let notch { target.size.width = notch.width + 92 }
+        if let notch {
+            target.size.width = notch.width + 92
+            // The amber ones are larger, and must not reach behind the camera.
+            target.eyes.x = 14
+        }
         return target
     }
 

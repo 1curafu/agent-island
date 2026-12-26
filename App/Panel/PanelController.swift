@@ -31,6 +31,11 @@ final class PanelModel {
         let isAllowed: Bool
     }
 
+    struct Caller {
+        let id: UUID
+        let app: AgentApp
+    }
+
     var form = PanelForm.hidden
     var item: Item?
     var outcome: Outcome?
@@ -43,6 +48,8 @@ final class PanelModel {
     var othersWaiting = 0
     /// How many wait without the panel being open.
     var behindEyes = 0
+    /// The app of the one that waits, or of several the one that calls. Otherwise their number says more.
+    var caller: Caller?
     /// What has been picked of the questions in the queue. Stays while a permission request goes first.
     var drafts: [UUID: ChoiceDraft] = [:]
     /// Whether the choices of the question on the panel are in sight.
@@ -161,7 +168,7 @@ final class PanelController: NSObject {
         track {
             Waiting(
                 requests: queue.items, request: queue.onScreen, isUnfolded: queue.onScreen.map { queue.isUnfolded($0.id) } ?? false, requestsBehind: queue.behindEyes, isQuiet: queue.isQuiet, isPaused: queue.isPaused,
-                notices: notices.items(besides: queue.items), notice: notices.onScreen, behindNotice: notices.behindOnScreen,
+                notices: notices.items(besides: queue.items), inSight: Set(notices.items.filter(notices.isInSight).map(\.id)), notice: notices.onScreen, behindNotice: notices.behindOnScreen,
                 hasDisplay: queue.hasDisplay, notchApps: notchApps.running
             )
         } apply: { [weak self] in self?.update($0) }
@@ -181,7 +188,7 @@ final class PanelController: NSObject {
     private struct Waiting {
         let requests: [PermissionRequest], request: PermissionRequest?, isUnfolded: Bool, requestsBehind: [PermissionRequest]
         let isQuiet: Bool, isPaused: Bool
-        let notices: [Notice], notice: Notice?, behindNotice: Int
+        let notices: [Notice], inSight: Set<UUID>, notice: Notice?, behindNotice: Int
         let hasDisplay: Bool
         let notchApps: Set<String>
 
@@ -191,11 +198,12 @@ final class PanelController: NSObject {
         }
 
         /// How many the eyes stand for while nothing is open.
-        var behindEyes: Int { requestsBehind.count + notices.count }
+        /// The newest is the last one.
+        var contentsBehind: [PanelModel.Item.Content] { requestsBehind.map { .request($0) } + notices.map { .notice($0) } }
 
-        /// Agents that do not go on without you. One that only ends with a question you see when you are there.
-        var isStuck: Set<UUID> {
-            Set(requestsBehind.map(\.id) + notices.filter { ![.question, .permission].contains($0.kind) }.map(\.id))
+        /// Those worth a call. A question an agent ends with is none while you look at it.
+        var calling: Set<UUID> {
+            Set(requestsBehind.map(\.id) + notices.filter { !inSight.contains($0.id) || ![.question, .permission].contains($0.kind) }.map(\.id))
         }
     }
 
@@ -206,10 +214,13 @@ final class PanelController: NSObject {
             // The same notice may be opened again, and then its time starts anew.
             arm(at: nil)
             if waiting.isPaused || !waiting.hasDisplay { return takeAway() }
-            model.behindEyes = waiting.behindEyes
-            let isNews = !waiting.isStuck.isSubset(of: told)
-            told = waiting.isStuck
-            if isNews, !waiting.isQuiet { peek() }
+            let behind = waiting.contentsBehind, news = waiting.calling.subtracting(told)
+            model.behindEyes = behind.count
+            told = Set(behind.map(\.id))
+            if !news.isEmpty, !waiting.isQuiet { peek() }
+            let caller = behind.count == 1 ? behind.first : behind.last { news.contains($0.id) }
+            // While several wait, the one that has called stays until its moment is over.
+            if let caller { name(caller) } else if peeking == nil || !behind.contains(where: { $0.id == model.caller?.id }) { model.caller = nil }
             return close()
         }
         guard !lock.isAway() else { return }
@@ -269,11 +280,17 @@ final class PanelController: NSObject {
             }
             do { try await Task.sleep(for: .milliseconds(1500)) } catch { return }
             peeking = nil
+            if model.behindEyes > 1 { model.caller = nil }
             if model.form == .resting { leaveStrip() }
         }
     }
 
-    /// Only the eyes and a number look out beside the camera, until you ask to see what waits.
+    private func name(_ content: PanelModel.Item.Content) {
+        guard model.caller?.id != content.id else { return }
+        model.caller = AgentApp(content.origin).map { .init(id: content.id, app: $0) }
+    }
+
+    /// Only the eyes and who or how many look out beside the camera, until you ask to see what waits.
     private func rest() {
         guard !lock.isAway(), model.form != .resting else { return }
         comeOut()

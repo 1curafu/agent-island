@@ -65,18 +65,24 @@ public final class Notices {
 
     private func add(_ notice: Notice) {
         items.append(notice)
-        if !isQuiet(), !isInFront(notice) { unopened.append(notice.id) }
+        if !isQuiet(), !isInApp(notice.origin) { unopened.append(notice.id) }
     }
 
-    /// Whether you are with this agent already, as far as anybody can tell.
-    private func isInFront(_ notice: Notice) -> Bool { isWith(notice.origin, notice.session) }
+    /// Whether you are in the app of this agent. There it asks as well, so nothing has to slide out over it.
+    public func isInApp(_ request: PermissionRequest) -> Bool { isInApp(request.origin) }
 
-    /// The same for a request.
-    public func isWith(_ request: PermissionRequest) -> Bool { isWith(request.origin, request.turn.session) }
+    private func isInApp(_ origin: Origin) -> Bool {
+        guard let app = appOf(origin) else { return false }
+        return app == appInFront()
+    }
 
-    private func isWith(_ origin: Origin, _ session: String?) -> Bool {
-        guard let app = appOf(origin), app == appInFront() else { return false }
-        return sessions[app].map { $0 == session } ?? true
+    /// Whether you were in this very session last, and look at its app now. Another one of the same app may be out of sight.
+    public func isInSight(_ notice: Notice) -> Bool { isInSight(notice.origin, notice.session) }
+    public func isInSight(_ request: PermissionRequest) -> Bool { isInSight(request.origin, request.turn.session) }
+
+    private func isInSight(_ origin: Origin, _ session: String?) -> Bool {
+        guard isInApp(origin), let app = appOf(origin), let last = sessions[app] else { return false }
+        return last == session
     }
 
     /// Shows all of them once more, one after the other.
@@ -89,7 +95,7 @@ public final class Notices {
 
     /// You have gone to another app, and need not be told of what is in front of you there.
     public func appCameToFront() {
-        for notice in items where unopened.contains(notice.id) && isInFront(notice) { putAway(notice.id) }
+        for notice in items where isInApp(notice.origin) { putAway(notice.id) }
     }
 
     /// You go to answer it.
@@ -116,9 +122,10 @@ public final class Notices {
 
     /// Somebody has been at the Mac for this long, in the app that is in front.
     public func wasSeen(for time: Duration) {
-        let front = appInFront()
-        for notice in items where front != nil && appOf(notice.origin) == front {
-            seen[notice.id, default: .zero] += isInFront(notice) ? time : time / Self.slower
+        for notice in items where isInApp(notice.origin) {
+            // Nobody has said yet where you are in that app, right after this one has started.
+            let isUnknown = appOf(notice.origin).map { sessions[$0] == nil } ?? false
+            seen[notice.id, default: .zero] += isUnknown || isInSight(notice) ? time : time / Self.slower
         }
         removeAll { seen[$0.id, default: .zero] >= Self.timeToSee }
     }

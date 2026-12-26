@@ -125,9 +125,6 @@ public struct PermissionRequest: Sendable, Equatable, Identifiable {
         return call == other || folder.flatMap(other.without) == call
     }
 
-    /// A question that stands in the agent's own window all the time, so that nobody misses it when it is not shown here.
-    var isAskedInWindow: Bool { choice != nil || goesOnInWindow }
-
     /// Whether this can be the answer at all, whenever it comes.
     func takes(_ decision: HookDecision) -> Bool {
         switch decision {
