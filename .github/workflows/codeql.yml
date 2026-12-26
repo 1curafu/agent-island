@@ -2,10 +2,10 @@ name: CodeQL
 
 on:
   pull_request:
-    branches: [main]
+    branches: [main, develop]
     types: [opened, synchronize, reopened, edited]
   push:
-    branches: [main]
+    branches: [main, develop]
   schedule:
     - cron: "23 5 * * 1"
 

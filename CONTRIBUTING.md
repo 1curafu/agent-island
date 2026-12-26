@@ -14,7 +14,7 @@ Read [docs/design.md](docs/design.md) (what the app does and why) and [docs/arch
 
 What you contribute comes under the [license of this project](LICENSE), GPL-3.0.
 
-One short branch for each (`feat/…`, `fix/…`, `docs/…`, `ci/…`), with a pull request into `main`. The message of a commit says in plain words what it does. What people will notice gets a line under "Unreleased" in [CHANGELOG.md](CHANGELOG.md). Versions and releases: [docs/releasing.md](docs/releasing.md).
+One short branch for each (`feature/…`, `fix/…`, `docs/…`, `ci/…`), from `develop` and with a pull request into `develop`. `main` holds what is released. The message of a commit says in plain words what it does. What people will notice gets a line under "Unreleased" in [CHANGELOG.md](CHANGELOG.md). Versions and releases: [docs/releasing.md](docs/releasing.md).
 
 GitHub runs the tests, builds the app and looks for private data and versions that do not fit together. The same here:
 
@@ -23,11 +23,11 @@ swift test --package-path Core
 ```
 
 ```bash
-python3 scripts/check_private.py origin/main..HEAD
+python3 scripts/check_private.py origin/develop..HEAD
 ```
 
 ```bash
-python3 scripts/check_version.py origin/main
+python3 scripts/check_version.py origin/develop
 ```
 
 This repository is public, with every commit in it: no logs, home folders, names, session ids, keys or private links, also not in a commit that a later one repairs.
