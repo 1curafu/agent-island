@@ -31,6 +31,13 @@ struct ShortcutTests {
         #expect(Set(codes).count == 3)
     }
 
+    /// On a French keyboard they need ⇧, and in other scripts they are other signs. The keys are in the same place everywhere.
+    @Test(arguments: ["US", "French", "Czech", "Arabic", "Dvorak"])
+    func `digits are found by their place`(layout: String) {
+        #expect((1...6).map { code(.option($0), layout) } == [18, 19, 20, 21, 23, 22])
+        #expect(Shortcut.option(2).title == "⌃⌥2")
+    }
+
     @Test func `it is written as on the keys`() {
         #expect([Shortcut.allow, .deny, .always].map(\.title) == ["⌃⌥Y", "⌃⌥N", "⌃⌥A"])
     }

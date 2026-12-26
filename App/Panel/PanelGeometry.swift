@@ -7,7 +7,7 @@ enum PanelForm {
     case hidden
     /// As high as the menu bar, with the answer you have just given.
     case strip
-    /// The same, with the number of requests that quiet mode holds back.
+    /// The same, with the number of agents that wait without the panel being open.
     case resting
     case open
 }
@@ -66,6 +66,9 @@ struct PanelGeometry: Equatable {
     var nameWidth: CGFloat { (width - (notch?.width ?? 0)) / 2 - Self.padding - 8 }
 
     static let padding: CGFloat = 26
+    /// Where the text beside the eyes begins, and where the numbers before it end.
+    static let textLeading: CGFloat = 85
+    static let numberTrailing: CGFloat = 71
 
     /// Behind the camera, or as a small pill where there is none.
     var hidden: PanelMotion.Target {

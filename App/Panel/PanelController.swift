@@ -7,9 +7,22 @@ import SwiftUI
 @Observable
 final class PanelModel {
     struct Item: Identifiable {
-        let request: PermissionRequest
+        enum Content {
+            case request(PermissionRequest)
+            /// Only shown: the answer is given in the agent's window.
+            case notice(Notice)
+        }
+
+        let content: Content
         let app: AgentApp?
-        var id: UUID { request.id }
+
+        init(_ content: Content) {
+            self.content = content
+            app = AgentApp(content.origin)
+        }
+
+        var id: UUID { content.id }
+        var request: PermissionRequest? { if case .request(let request) = content { request } else { nil } }
     }
 
     /// What you have just answered, and how. Never set for a request that ended in another way.
@@ -26,8 +39,10 @@ final class PanelModel {
     var leaving: UUID?
     /// Others in the queue.
     var othersWaiting = 0
-    /// How many requests quiet mode holds back.
-    var heldBack = 0
+    /// How many wait without the panel being open.
+    var behindEyes = 0
+    /// What has been picked of the questions in the queue. Stays while a permission request goes first.
+    var drafts: [UUID: ChoiceDraft] = [:]
     /// How high the current request is, once it has been laid out.
     var contentHeight: CGFloat = 0
     /// Only for the pill, and for people who want less motion. The notch is as black as the panel.
@@ -48,6 +63,19 @@ final class PanelModel {
     @ObservationIgnored var hold: (UUID, Bool) -> Void = { _, _ in }
     @ObservationIgnored var confirm: (UUID) -> Void = { _ in }
     @ObservationIgnored var open: () -> Void = {}
+    @ObservationIgnored var pick: (UUID, Int) -> Void = { _, _ in }
+    @ObservationIgnored var goOn: (UUID) -> Void = { _ in }
+    @ObservationIgnored var goBack: (UUID) -> Void = { _ in }
+    @ObservationIgnored var putAway: (UUID) -> Void = { _ in }
+    @ObservationIgnored var goThere: (UUID) -> Void = { _ in }
+
+    /// The keys that would do something now. Also while the answer is shown: a second press right after the first must not
+    /// reach the app in front.
+    var usefulKeys: [Shortcut] {
+        guard ![.hidden, .resting].contains(form), let item else { return [] }
+        guard let draft = drafts[item.id] else { return [.allow, .deny] + (item.request?.lastingRule != nil ? [.always] : []) }
+        return draft.question.options.indices.map { .option($0 + 1) } + (draft.sendsAtOnce ? [] : [.allow])
+    }
 
     init(geometry: PanelGeometry, holdTime: Duration) {
         self.geometry = geometry
@@ -56,9 +84,26 @@ final class PanelModel {
     }
 }
 
+extension PanelModel.Item.Content {
+    var id: UUID {
+        switch self {
+        case .request(let request): request.id
+        case .notice(let notice): notice.id
+        }
+    }
+
+    var origin: Origin {
+        switch self {
+        case .request(let request): request.origin
+        case .notice(let notice): notice.origin
+        }
+    }
+}
+
 /// Shows the current request at the top of the screen and takes it away again.
 final class PanelController: NSObject {
     private let queue: RequestQueue
+    private let notices: Notices
     private let lock: ScreenLock
     private let notchApps: NotchApps
     private let model: PanelModel
@@ -71,11 +116,13 @@ final class PanelController: NSObject {
     private var holding: Task<Void, Never>?
     private var reaction: Task<Void, Never>?
     private var looking: Task<Void, Never>?
+    private var staying: Task<Void, Never>?
     /// The fade that takes the panel away. A new request makes it meaningless.
     private var leaving: UUID?
 
-    init(queue: RequestQueue, lock: ScreenLock, notchApps: NotchApps) {
+    init(queue: RequestQueue, notices: Notices, lock: ScreenLock, notchApps: NotchApps) {
         self.queue = queue
+        self.notices = notices
         self.lock = lock
         self.notchApps = notchApps
         let mode = Self.mode(beside: notchApps)
@@ -87,7 +134,12 @@ final class PanelController: NSObject {
         hotkeys = Hotkeys { [weak self] in self?.press($0) } onRelease: { [weak self] in if $0 == .allow { self?.endHold() } }
         model.answer = { [weak self] in self?.answer($0, $1) ?? false }
         model.hold = { [weak self] in $1 ? self?.startHold($0) : self?.endHold() }
-        model.open = { [queue] in queue.open() }
+        model.open = { queue.open(); notices.open() }
+        model.pick = { [weak self] in self?.pick($1, for: $0) }
+        model.goOn = { [weak self] in self?.goOn($0) }
+        model.goBack = { [weak self] in self?.goBack($0) }
+        model.putAway = { [weak self] in self?.putAway($0) }
+        model.goThere = { [weak self] in self?.goThere($0) }
         model.confirm = { [weak self] in self?.confirm($0) }
         shadow.level = window.level
         shadow.collectionBehavior = window.collectionBehavior
@@ -96,31 +148,61 @@ final class PanelController: NSObject {
         NotificationCenter.default.addObserver(
             self, selector: #selector(place), name: NSApplication.didChangeScreenParametersNotification, object: nil
         )
-        track { (queue.onScreen, queue.items.count, queue.isHeldBack, queue.isPaused, notchApps.running) } apply: { [weak self] in
-            self?.update($0.0, count: $0.1, isHeldBack: $0.2, isPaused: $0.3)
+        track {
+            Waiting(
+                requests: queue.items, request: queue.onScreen, isHeldBack: queue.isHeldBack, isPaused: queue.isPaused,
+                notices: notices.items, notice: notices.onScreen, notchApps: notchApps.running
+            )
+        } apply: { [weak self] in self?.update($0) }
+        track { queue.armsAt } apply: { [weak self, model] in
+            // A notice has a half second of its own.
+            if $0 != nil || model.item?.request != nil { self?.arm(at: $0) }
         }
-        track { queue.armsAt } apply: { [weak self] in self?.arm(at: $0) }
         track { [model] in model.contentHeight } apply: { [weak self] _ in self?.fit() }
-        track { [model] in (model.form, model.item?.request.lastingRule != nil) } apply: { [weak self] in self?.setKeys(for: $0, hasRule: $1) }
+        track { [model] in model.usefulKeys } apply: { [weak self] in self?.hotkeys.set($0) }
+        track { [model] in model.form } apply: { [weak self] in self?.lookForModifiers(in: $0) }
         // Also while a request is open.
         track { notchApps.running } apply: { [weak self] _ in self?.rise() }
         track { [hotkeys] in hotkeys?.active ?? [] } apply: { [model] in model.keys = $0 }
     }
 
-    private func update(_ request: PermissionRequest?, count: Int, isHeldBack: Bool, isPaused: Bool) {
-        guard let request else {
-            if isPaused { return takeAway() }
-            return isHeldBack && count > 0 && Self.mode(beside: notchApps).mayRest ? rest(count) : close()
+    /// Everything that decides what the panel shows.
+    private struct Waiting {
+        let requests: [PermissionRequest], request: PermissionRequest?, isHeldBack: Bool, isPaused: Bool
+        let notices: [Notice], notice: Notice?
+        let notchApps: Set<String>
+
+        /// A request goes before a notice: its agent may not go on.
+        var content: PanelModel.Item.Content? {
+            if isPaused { nil } else if let request { .request(request) } else { notice.map { .notice($0) } }
+        }
+
+        /// How many the eyes stand for while nothing is open.
+        var behindEyes: Int { (isHeldBack ? requests.count : 0) + notices.count }
+    }
+
+    private func update(_ waiting: Waiting) {
+        forgetDrafts(except: waiting.requests.map(\.id) + [model.item?.id])
+        guard let content = waiting.content else {
+            staying?.cancel()
+            if waiting.isPaused { return takeAway() }
+            model.behindEyes = waiting.behindEyes
+            return close()
         }
         guard !lock.isAway() else { return }
-        defer { startLookingTime(of: request.id) }
-        model.othersWaiting = count - 1
+        defer { startLookingTime(of: content) }
+        model.othersWaiting = (waiting.request == nil ? 0 : waiting.requests.count - 1)
         model.leaving = nil
-        if model.item?.id != request.id {
-            model.item = .init(request: request, app: AgentApp(request.origin))
+        if model.item?.id != content.id {
+            staying?.cancel()
+            arm(at: nil)
+            if case .request(let request) = content, let choice = request.choice, model.drafts[request.id] == nil {
+                model.drafts[request.id] = ChoiceDraft(choice)
+            }
+            model.item = .init(content)
             Self.reducesMotion ? gaze.stop() : gaze.start()
             tap()
-            announce(request)
+            announce(content)
         }
         guard model.form != .open else { return }
 
@@ -134,6 +216,12 @@ final class PanelController: NSObject {
         fit()
     }
 
+    /// That of the question on the panel stays until it has left: its rows and its keys do as well.
+    private func forgetDrafts(except ids: [UUID?]) {
+        guard model.drafts.keys.contains(where: { !ids.contains($0) }) else { return }
+        model.drafts = model.drafts.filter { ids.contains($0.key) }
+    }
+
     private func comeOut() {
         guard !window.isVisible else { return }
         place()
@@ -144,10 +232,8 @@ final class PanelController: NSObject {
     }
 
     /// Only the eyes and a number look out beside the camera, until you ask to see what waits.
-    private func rest(_ count: Int) {
-        guard !lock.isAway() else { return }
-        model.heldBack = count
-        guard model.form != .resting else { return }
+    private func rest() {
+        guard !lock.isAway(), model.form != .resting else { return }
         comeOut()
         leaving = nil
         gaze.stop()
@@ -177,7 +263,7 @@ final class PanelController: NSObject {
         // The report of a lock may still be on its way.
         guard decision == .deferToAgent || !lock.isAway() else { return false }
         var decision = decision
-        if decision == .allow, model.ticked == id, let item = model.item, item.id == id, let rule = item.request.lastingRule {
+        if decision == .allow, model.ticked == id, let item = model.item, item.id == id, let rule = item.request?.lastingRule {
             decision = .allowAlways(rule: rule.index)
         }
         guard queue.answer(id, decision) else { return false }
@@ -188,11 +274,78 @@ final class PanelController: NSObject {
     private func didAnswer(_ id: UUID, _ decision: HookDecision) {
         tap()
         switch decision {
-        case .allow, .allowAlways: react(to: id, isAllowed: true)
+        case .allow, .allowAlways, .answer: react(to: id, isAllowed: true)
         case .deny: react(to: id, isAllowed: false)
         case .deferToAgent: break
         }
     }
+
+    // MARK: Questions
+
+    private func pick(_ option: Int, for id: UUID) { change(id) { $0.pick(option) } }
+    private func goOn(_ id: UUID) { change(id) { $0.goOn() } }
+
+    private func goBack(_ id: UUID) {
+        change(id) {
+            $0.goBack()
+            return nil
+        }
+    }
+
+    /// - Parameter step: returns the answer when there is nothing more to pick.
+    private func change(_ id: UUID, _ step: (inout ChoiceDraft) -> [[Int]]?) {
+        guard model.isArmed, model.item?.id == id, var draft = model.drafts[id] else { return }
+        let page = draft.page
+        if let answer = step(&draft) {
+            _ = self.answer(id, .answer(answer))
+        } else {
+            model.drafts[id] = draft
+            guard draft.page != page, let content = model.item?.content else { return }
+            // Other rows are under the pointer now.
+            queue.didMove()
+            say(Self.spoken(draft))
+            startLookingTime(of: content)
+        }
+    }
+
+    // MARK: Notices
+
+    /// Long enough to read what an agent wants.
+    private static let timeToRead = Duration.seconds(10)
+
+    /// By itself, unless the pointer rests on it. With VoiceOver on nothing goes away before it has been read.
+    private func stay(_ id: UUID) {
+        staying?.cancel()
+        staying = Task {
+            var time = Duration.zero
+            while time < Self.timeToRead {
+                do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
+                if !isUnderPointer, !NSWorkspace.shared.isVoiceOverEnabled { time += .milliseconds(250) }
+            }
+            notices.putAway(id)
+        }
+    }
+
+    private var isUnderPointer: Bool {
+        let size = CGSize(width: model.geometry.width, height: model.contentHeight), anchor = model.geometry.anchor
+        return CGRect(x: anchor.x - size.width / 2, y: anchor.y - size.height, width: size.width, height: size.height + 1)
+            .contains(NSEvent.mouseLocation)
+    }
+
+    private func putAway(_ id: UUID) {
+        guard model.isArmed, model.item?.id == id else { return }
+        tap()
+        notices.putAway(id)
+    }
+
+    private func goThere(_ id: UUID) {
+        guard model.isArmed, let item = model.item, item.id == id else { return }
+        tap()
+        notices.remove(id)
+        item.app?.bringForward()
+    }
+
+    // MARK: Holding and keys
 
     /// Allows as soon as it has been held for long enough, without waiting for the finger to leave.
     private func startHold(_ id: UUID, while isHeld: @escaping () -> Bool = { true }) {
@@ -219,7 +372,12 @@ final class PanelController: NSObject {
 
     /// The keys do what the buttons do.
     private func press(_ shortcut: Shortcut) {
-        guard model.form == .open, model.isArmed, let request = model.item?.request else { return }
+        guard model.form == .open, model.isArmed, let item = model.item else { return }
+        guard let request = item.request else { return shortcut == .allow ? goThere(item.id) : putAway(item.id) }
+        if let draft = model.drafts[request.id] {
+            let option = draft.question.options.indices.first { Shortcut.option($0 + 1) == shortcut }
+            return option.map { pick($0, for: request.id) } ?? (draft.sendsAtOnce ? () : goOn(request.id))
+        }
         switch shortcut {
         // Letting go of ⌃ or ⌥ first is letting go as well.
         case .allow where request.danger != nil: startHold(request.id) { [hotkeys] in hotkeys?.isHeld(.allow) ?? false }
@@ -230,9 +388,7 @@ final class PanelController: NSObject {
         }
     }
 
-    private func setKeys(for form: PanelForm, hasRule: Bool) {
-        // Also while the answer is shown: a second press right after the first must not reach the app in front.
-        hotkeys.set([.hidden, .resting].contains(form) ? [] : [.allow, .deny] + (hasRule ? [.always] : []))
+    private func lookForModifiers(in form: PanelForm) {
         looking?.cancel()
         guard form == .open else { return }
         looking = Task {
@@ -265,7 +421,7 @@ final class PanelController: NSObject {
                 guard model.form == .strip else { return model.outcome = nil }
                 try await Task.sleep(for: .milliseconds(800))
             } catch { return }
-            hide()
+            leaveStrip()
         }
     }
 
@@ -279,6 +435,18 @@ final class PanelController: NSObject {
     }
 
     /// The panel never takes the keyboard, so VoiceOver would not notice it.
+    private func announce(_ content: PanelModel.Item.Content) {
+        switch content {
+        case .request(let request):
+            if let draft = model.drafts[request.id] { say(request.agent.name + ". " + Self.spoken(draft)) } else { announce(request) }
+        case .notice(let notice): say([notice.agent.name, notice.headline, notice.note].compactMap { $0 }.joined(separator: ". "))
+        }
+    }
+
+    private static func spoken(_ draft: ChoiceDraft) -> String {
+        draft.question.text + ". " + String(localized: "\(draft.question.options.count) choices")
+    }
+
     private func announce(_ request: PermissionRequest) {
         var parts = [request.agent.name, String(request.headline.prefix(300)), request.note]
         // Never sounds like the whole command when it is not.
@@ -298,22 +466,32 @@ final class PanelController: NSObject {
 
     /// Laying out a long text can take a while. The half second in which the buttons ignore clicks starts
     /// only when the request has been handed to the screen.
-    private func startLookingTime(of id: UUID) {
+    private func startLookingTime(of content: PanelModel.Item.Content) {
         Task {
             window.contentView?.layoutSubtreeIfNeeded()
             CATransaction.flush()
-            queue.didShow(id)
+            switch content {
+            case .request(let request): queue.didShow(request.id)
+            case .notice(let notice):
+                guard model.form == .open, model.item?.id == notice.id, !model.isArmed, arming == nil else { return }
+                arm(at: .now + .milliseconds(500))
+                stay(notice.id)
+            }
         }
     }
 
     // MARK: Leaving
 
+    /// Back behind the eyes while somebody waits, otherwise altogether.
+    private func leaveStrip() {
+        if model.behindEyes > 0, Self.mode(beside: notchApps).mayRest { rest() } else { hide() }
+    }
+
     /// Shows the answer for a moment, if the request that was open has got one here.
     private func close() {
-        // Not the strip with an answer, which goes by itself.
-        if model.form == .resting { return hide() }
-        guard model.form == .open else { return }
-        guard let outcome = model.outcome, outcome.request == model.item?.id else { return hide() }
+        // The strip with an answer goes by itself.
+        guard model.form != .strip else { return }
+        guard model.form == .open, let outcome = model.outcome, outcome.request == model.item?.id else { return leaveStrip() }
         gaze.stop()
         model.leaving = model.item?.id
         model.form = .strip
@@ -360,6 +538,7 @@ final class PanelController: NSObject {
 
     /// At once: a locked screen must not show what an agent wants to do.
     private func takeAway() {
+        staying?.cancel()
         gaze.stop()
         forgetAnswer()
         leaving = nil
@@ -367,6 +546,7 @@ final class PanelController: NSObject {
         window.orderOut(nil)
         model.isVisible = false
         model.item = nil
+        forgetDrafts(except: queue.items.map(\.id))
         model.leaving = nil
         model.contentHeight = 0
         model.held = nil
@@ -386,6 +566,7 @@ final class PanelController: NSObject {
 
     private func arm(at instant: ContinuousClock.Instant?) {
         arming?.cancel()
+        arming = nil
         endHold()
         model.isArmed = false
         guard let instant else { return }
@@ -425,9 +606,10 @@ final class PanelController: NSObject {
         window.setFrame(frame, display: true)
         shadow.place(under: frame, isAtEdge: geometry.notch != nil)
         model.animator.jump(to: target)
-        if hasMoved, model.form == .open, let id = queue.onScreen?.id {
+        if hasMoved, model.form == .open, let content = model.item?.content {
             queue.didMove()
-            startLookingTime(of: id)
+            arm(at: nil)
+            startLookingTime(of: content)
         }
         // The displays have changed while it was leaving.
         if model.form == .hidden, window.isVisible { takeAway() }

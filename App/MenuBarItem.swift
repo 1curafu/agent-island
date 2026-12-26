@@ -13,10 +13,12 @@ final class MenuBarItem: NSObject, NSMenuDelegate {
     private var filled: CGFloat = 0
     private var filling: Task<Void, Never>?
     private let queue: RequestQueue
+    private let notices: Notices
     private let quiet: QuietMode
 
-    init(queue: RequestQueue, quiet: QuietMode) {
+    init(queue: RequestQueue, notices: Notices, quiet: QuietMode) {
         self.queue = queue
+        self.notices = notices
         self.quiet = quiet
         super.init()
         let menu = NSMenu()
@@ -35,10 +37,14 @@ final class MenuBarItem: NSObject, NSMenuDelegate {
         item.button?.image = MenuBarGlyph.image(filled: 0)
         item.button?.setAccessibilityTitle("Agent Island")
 
-        track { queue.items.count } apply: { [weak self] in self?.show(waiting: $0) }
+        track { queue.items.count + notices.items.count } apply: { [weak self] in self?.show(waiting: $0) }
     }
 
-    @objc private func showRequest() { queue.open() }
+    @objc private func showRequest() {
+        queue.open()
+        notices.open()
+    }
+
     @objc private func switchQuietMode() { quiet.isSwitchedOn.toggle() }
 
     @objc private func openNotificationSettings() {
@@ -47,7 +53,10 @@ final class MenuBarItem: NSObject, NSMenuDelegate {
     }
 
     func menuNeedsUpdate(_ menu: NSMenu) {
-        request.isHidden = queue.current == nil || !queue.isHeldBack
+        let isHeldBack = queue.current != nil && queue.isHeldBack
+        // Behind an open request it comes by itself.
+        request.isHidden = !isHeldBack && (queue.onScreen != nil || notices.items.isEmpty || notices.onScreen != nil)
+        request.title = isHeldBack ? String(localized: "Show request") : String(localized: "Show question")
         quietMode.state = quiet.isSwitchedOn ? .on : .off
         // Once refused, macOS never asks again, and a request held back would be silent without a word. That happens behind a
         // film as well, with quiet mode switched off, but then the menu is no reason to ask.

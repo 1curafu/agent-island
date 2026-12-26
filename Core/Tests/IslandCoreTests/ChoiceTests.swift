@@ -98,4 +98,41 @@ struct ChoiceTests {
         fields["answers"] = .object(["Which colour?": "Red"])
         #expect(Choice.input(.object(fields), answeredWith: [[1]]) == nil)
     }
+
+    // MARK: Making up your mind
+
+    private func draft(_ questions: JSONValue...) throws -> ChoiceDraft {
+        ChoiceDraft(try #require(Choice(.object(["questions": .array(questions)]))))
+    }
+
+    @Test func `one question with one answer is sent by the click`() throws {
+        var draft = try draft(colour)
+        #expect(draft.sendsAtOnce)
+        #expect(draft.pick(2) == nil && draft.pick(-1) == nil)
+        #expect(draft.pick(1) == [[1]])
+    }
+
+    @Test func `several can be ticked and unticked, and are sent together`() throws {
+        var draft = try draft(sizes)
+        #expect(!draft.sendsAtOnce && draft.isLast && !draft.canGoOn)
+        #expect(draft.goOn() == nil)
+        for option in [2, 0, 1, 1] { #expect(draft.pick(option) == nil) }
+        #expect(draft.picked == [[0, 2]] && draft.canGoOn)
+        #expect(draft.goOn() == [[0, 2]])
+    }
+
+    @Test func `questions come one after the other, and you can go back`() throws {
+        var draft = try draft(colour, sizes)
+        #expect(!draft.sendsAtOnce && !draft.isLast)
+        #expect(draft.pick(0) == nil && draft.pick(1) == nil)
+        #expect(draft.picked[0] == [1])
+        #expect(draft.goOn() == nil && draft.page == 1 && draft.question.text == "Which sizes?" && draft.isLast)
+        #expect(draft.goOn() == nil && draft.page == 1)
+        _ = draft.pick(1)
+        draft.goBack()
+        #expect(draft.page == 0 && draft.picked == [[1], [1]])
+        draft.goBack()
+        #expect(draft.page == 0)
+        #expect(draft.goOn() == nil && draft.goOn() == [[1], [1]])
+    }
 }

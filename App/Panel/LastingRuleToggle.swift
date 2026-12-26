@@ -30,7 +30,7 @@ private struct BoxStyle: ToggleStyle {
     func makeBody(configuration: Configuration) -> some View {
         Button { configuration.isOn.toggle() } label: {
             HStack(alignment: .firstTextBaseline, spacing: 9) {
-                Box(isOn: configuration.isOn)
+                TickBox(isOn: configuration.isOn)
                     .frame(width: Self.size, height: Self.size)
                     .alignmentGuide(.firstTextBaseline) { $0[.bottom] - 3.5 }
                 configuration.label.fixedSize(horizontal: false, vertical: true)
@@ -50,7 +50,7 @@ private struct BoxStyle: ToggleStyle {
     }
 }
 
-private struct Box: View {
+struct TickBox: View {
     let isOn: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 

@@ -61,6 +61,49 @@ public struct Choice: Sendable, Equatable {
     }
 }
 
+/// What has been picked so far. The questions come one at a time.
+public struct ChoiceDraft: Sendable, Equatable {
+    public let choice: Choice
+    public private(set) var page = 0
+    /// For each question.
+    public private(set) var picked: [Set<Int>]
+
+    public init(_ choice: Choice) {
+        self.choice = choice
+        picked = choice.questions.map { _ in [] }
+    }
+
+    public var question: Choice.Question { choice.questions[page] }
+    public var isLast: Bool { page == choice.questions.count - 1 }
+    /// There is nothing to go on to and nothing to tick: a click is the answer.
+    public var sendsAtOnce: Bool { choice.questions.count == 1 && !question.allowsSeveral }
+    public var canGoOn: Bool { !picked[page].isEmpty }
+
+    /// - Returns: the answer, when this click is it.
+    public mutating func pick(_ option: Int) -> [[Int]]? {
+        guard question.options.indices.contains(option) else { return nil }
+        if question.allowsSeveral {
+            picked[page].formSymmetricDifference([option])
+        } else {
+            picked[page] = [option]
+        }
+        return sendsAtOnce ? answer : nil
+    }
+
+    /// To the next question.
+    /// - Returns: the answer, when this was the last one.
+    public mutating func goOn() -> [[Int]]? {
+        guard canGoOn else { return nil }
+        if isLast { return answer }
+        page += 1
+        return nil
+    }
+
+    public mutating func goBack() { page = max(page - 1, 0) }
+
+    private var answer: [[Int]] { picked.map { $0.sorted() } }
+}
+
 // A field we do not know could be something that has to be seen before choosing, like the preview some choices have.
 private extension Choice.Question {
     init?(_ question: JSONValue) {

@@ -10,7 +10,7 @@ struct PanelView: View {
             // Holds the place for the shape while there is no request to draw in it.
             Color.clear.frame(height: 1)
             if let item = model.item {
-                RequestView(item: item, model: model)
+                PanelContent(item: item, model: model)
                     .fixedSize(horizontal: false, vertical: true)
                     .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
                         if item.id == model.item?.id { model.contentHeight = height }
@@ -30,6 +30,23 @@ struct PanelView: View {
         .transaction(value: model.isVisible) { $0.animation = nil }
         .opacity(model.isVisible ? 1 : 0)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+    }
+}
+
+private struct PanelContent: View {
+    let item: PanelModel.Item
+    let model: PanelModel
+
+    var body: some View {
+        switch item.content {
+        case .request(let request):
+            if let draft = model.drafts[item.id] {
+                ChoiceView(item: item, request: request, draft: draft, model: model)
+            } else {
+                RequestView(item: item, request: request, model: model)
+            }
+        case .notice(let notice): NoticeView(item: item, notice: notice, model: model)
+        }
     }
 }
 
@@ -92,12 +109,12 @@ private struct PanelMark: View {
                     .id(outcome.request)
                     .transition(.asymmetric(insertion: .identity, removal: .opacity.animation(.easeOut(duration: 0.11))))
             } else if model.form == .resting {
-                Text(model.heldBack, format: .number)
+                Text(model.behindEyes, format: .number)
                     .font(.system(size: 13, weight: .semibold))
                     .monospacedDigit()
                     .foregroundStyle(.white)
                     .contentTransition(.numericText())
-                    .animation(.easeOut(duration: 0.2), value: model.heldBack)
+                    .animation(.easeOut(duration: 0.2), value: model.behindEyes)
                     .transition(.opacity.animation(.easeOut(duration: 0.16)))
                     .accessibilityHidden(true)
             }
@@ -114,8 +131,8 @@ private struct RestingButton: View {
         Button { model.open() } label: { Color.clear.contentShape(Rectangle()) }
             .buttonStyle(.plain)
             .frame(width: size.width, height: size.height)
-            .accessibilityLabel("\(model.heldBack) waiting")
-            .accessibilityHint("Shows the request")
+            .accessibilityLabel("\(model.behindEyes) waiting")
+            .accessibilityHint("Shows who waits, and for what")
     }
 }
 
