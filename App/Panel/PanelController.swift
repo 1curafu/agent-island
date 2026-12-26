@@ -34,6 +34,8 @@ final class PanelModel {
     var isArmed = false
     /// The dangerous request whose Allow is being held, or has been held to the end.
     var held: UUID?
+    /// The request for which "Don't ask again" is ticked. Never beforehand.
+    var ticked: UUID?
     /// The keys that work, and whether the buttons show them.
     var keys: Set<Shortcut> = []
     var showsKeys = false
@@ -89,7 +91,7 @@ final class PanelController: NSObject {
         }
         track { queue.armsAt } apply: { [weak self] in self?.arm(at: $0) }
         track { [model] in model.contentHeight } apply: { [weak self] _ in self?.fit() }
-        track { [model] in model.form } apply: { [weak self] in self?.setKeys(for: $0) }
+        track { [model] in (model.form, model.item?.request.lastingRule != nil) } apply: { [weak self] in self?.setKeys(for: $0, hasRule: $1) }
         track { [hotkeys] in hotkeys?.active ?? [] } apply: { [model] in model.keys = $0 }
     }
 
@@ -135,6 +137,10 @@ final class PanelController: NSObject {
     private func answer(_ id: UUID, _ decision: HookDecision) -> Bool {
         // The notification about the lock may still be on its way.
         guard decision == .deferToAgent || !ScreenLock.isLocked else { return false }
+        var decision = decision
+        if decision == .allow, model.ticked == id, let item = model.item, item.id == id, let rule = item.request.lastingRule {
+            decision = .allowAlways(rule: rule.index)
+        }
         guard queue.answer(id, decision) else { return false }
         didAnswer(id, decision)
         return true
@@ -143,7 +149,7 @@ final class PanelController: NSObject {
     private func didAnswer(_ id: UUID, _ decision: HookDecision) {
         tap()
         switch decision {
-        case .allow: react(to: id, isAllowed: true)
+        case .allow, .allowAlways: react(to: id, isAllowed: true)
         case .deny: react(to: id, isAllowed: false)
         case .deferToAgent: break
         }
@@ -180,13 +186,14 @@ final class PanelController: NSObject {
         case .allow where request.danger != nil: startHold(request.id) { [hotkeys] in hotkeys?.isHeld(.allow) ?? false }
         case .allow: _ = answer(request.id, .allow)
         case .deny: _ = answer(request.id, .deny(message: nil))
+        case .always where request.lastingRule != nil: model.ticked = model.ticked == request.id ? nil : request.id
         default: break
         }
     }
 
-    private func setKeys(for form: PanelForm) {
+    private func setKeys(for form: PanelForm, hasRule: Bool) {
         // Also while the answer is shown: a second press right after the first must not reach the app in front.
-        hotkeys.set(form == .hidden ? [] : [.allow, .deny])
+        hotkeys.set(form == .hidden ? [] : [.allow, .deny] + (hasRule ? [.always] : []))
         modifiers?.cancel()
         guard form == .open else { return }
         modifiers = Task {
@@ -321,6 +328,7 @@ final class PanelController: NSObject {
         model.leaving = nil
         model.contentHeight = 0
         model.held = nil
+        model.ticked = nil
         model.showsKeys = false
         model.animator.jump(to: target)
     }

@@ -113,7 +113,7 @@ private struct DrawnMark: View {
     }
 }
 
-private nonisolated struct MarkShape: Shape {
+nonisolated struct MarkShape: Shape {
     let isCheck: Bool
 
     func path(in rect: CGRect) -> Path {

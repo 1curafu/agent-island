@@ -78,6 +78,29 @@ extension Danger {
         excerpt = headline.shortened(keepingEnd: false)
     }
 
+    static func isFound(in command: String, folder: String?) -> Bool {
+        Danger(command: command, in: folder, headline: command) { $0 } != nil
+    }
+
+    /// Whether a command that starts like this could be a dangerous one, or start any program.
+    ///
+    /// There is no end to the options and subcommands that do, so it is the other way round: what is not known not to counts as that.
+    static func couldFollow(prefix: String) -> Bool {
+        let words = prefix.split(separator: " ", omittingEmptySubsequences: false).map(String.init)
+        guard words.count > 1, words.allSatisfy({ !$0.isEmpty && !$0.hasPrefix("-") && $0.utf8.allSatisfy(isPlain) }),
+              harmlessStarts[words[0]]?.contains(words[1]) == true else { return true }
+        return isFound(in: prefix, folder: nil)
+    }
+
+    private static func isPlain(_ byte: UInt8) -> Bool { byte.isNamePart || "./:@%+=,-".utf8.contains(byte) }
+
+    /// What may go on in any way. Scripts and tests of the project are its own code, which is read and changed in the project.
+    /// Not here for a reason: "yarn run" starts any installed program, "go test" and "cargo test" one named in an option,
+    /// "npm install" and "npm init" fetch one, "git log" writes to the file after "--output".
+    private static let harmlessStarts: [String: Set<String>] = [
+        "npm": ["run", "test"], "pnpm": ["run", "test"], "yarn": ["test"], "swift": ["build", "test"], "git": ["add", "commit"],
+    ]
+
     /// The files a patch in the format of Codex changes.
     static func files(ofPatch patch: String) -> [String] {
         patch.split(whereSeparator: \.isNewline).compactMap { line in
@@ -666,6 +689,12 @@ private struct DangerSearch {
         "push": (nil, ["receive-pack", "exec"]),
     ]
 
+    /// Commands of git that write to the file after "--output", and after which letter.
+    private static let gitWriters: [String: Character?] = [
+        "diff": nil, "log": nil, "show": nil, "stash": nil, "reflog": nil, "whatchanged": nil, "range-diff": nil, "diff-tree": nil,
+        "diff-index": nil, "diff-files": nil, "archive": "o", "format-patch": "o",
+    ]
+
     private mutating func git(_ program: ShellWord, _ arguments: [ShellWord], level: Int) {
         let ownOptions = Helper(short: "Cc", long: ["git-dir", "work-tree", "namespace", "super-prefix", "config-env", "attr-source"])
         let rest = ownOptions.skip(in: arguments).rest
@@ -679,6 +708,9 @@ private struct DangerSearch {
             for text in long.flatMap({ Self.values(of: letter, long: $0, isShort: true, in: Array(options)) }) {
                 look(atText: [text], by: program, level: level)
             }
+        }
+        if let letter = Self.gitWriters[verb.text] {
+            Self.values(of: letter, long: "output", isShort: true, in: Array(options)).forEach { write(to: $0) }
         }
         switch verb.text {
         case _ where !verb.isKnown || verb.hasPattern:

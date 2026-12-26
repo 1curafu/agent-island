@@ -44,7 +44,7 @@ struct EndToEndTests {
             try await Task.sleep(for: .seconds(2.2))
             queue.didShow(request.id)
             #expect(queue.answer(request.id, decision))
-            #expect(await bridge.result().output == HookReply.output(agent: .claude, isPermissionRequest: true, decision: decision) ?? "")
+            #expect(try await bridge.result().output == Sample.reply(.claude, decision) ?? "")
             #expect(queue.items.isEmpty)
         }
     }

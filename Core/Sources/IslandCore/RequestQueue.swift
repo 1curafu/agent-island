@@ -66,12 +66,14 @@ public final class RequestQueue {
             guard takesAnswer(id) else { return false }
         }
         let request = items.first { $0.id == id }
+        // Only the rule on the panel can be meant, and a dangerous request has none.
+        if case .allowAlways(let rule) = decision, request?.lastingRule?.index != rule { return false }
         if decision == .allow, request?.danger != nil {
             guard keepHold(), let hold, hold.seen >= hold.start + holdTime else { return false }
         }
         guard let reply = remove(id) else { return false }
         // Not every agent reports the end of a tool, so the oldest are dropped at some point.
-        if decision == .allow, let request { allowed = allowed.suffix(19) + [request] }
+        if decision.allows, let request { allowed = allowed.suffix(19) + [request] }
         reply(decision)
         return true
     }

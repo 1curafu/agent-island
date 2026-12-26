@@ -43,7 +43,7 @@ public enum AppMessage: Sendable, Equatable {
 }
 
 extension AppMessage: Codable {
-    private enum CodingKeys: String, CodingKey { case v, id, type, decision, message }
+    private enum CodingKeys: String, CodingKey { case v, id, type, decision, message, rule }
     private enum Kind: String, Codable { case accepted, decision }
     /// Closed on purpose: a word we do not know must fail, never read as "allow".
     private enum Word: String, Codable { case allow, deny, `defer` }
@@ -56,6 +56,8 @@ extension AppMessage: Codable {
             self = .accepted(id: id)
         case .decision:
             self = switch try fields.decode(Word.self, forKey: .decision) {
+            // A rule that is there but no number must fail like a word we do not know.
+            case .allow where fields.contains(.rule): .decision(id: id, .allowAlways(rule: try fields.decode(Int.self, forKey: .rule)))
             case .allow: .decision(id: id, .allow)
             case .deny: .decision(id: id, .deny(message: try fields.decodeIfPresent(String.self, forKey: .message)))
             case .defer: .decision(id: id, .deferToAgent)
@@ -76,6 +78,9 @@ extension AppMessage: Codable {
             switch decision {
             case .allow:
                 try fields.encode(Word.allow, forKey: .decision)
+            case .allowAlways(let rule):
+                try fields.encode(Word.allow, forKey: .decision)
+                try fields.encode(rule, forKey: .rule)
             case .deny(let message):
                 try fields.encode(Word.deny, forKey: .decision)
                 try fields.encodeIfPresent(message, forKey: .message)

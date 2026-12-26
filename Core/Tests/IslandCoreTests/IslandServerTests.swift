@@ -38,7 +38,7 @@ struct IslandServerTests {
         #expect(message.needsReply)
         connection.accept()
         connection.reply(decision)
-        let expected = HookReply.output(agent: agent, isPermissionRequest: true, decision: decision) ?? ""
+        let expected = try Sample.reply(agent, decision) ?? ""
         #expect(await bridge.result().output == expected)
     }
 

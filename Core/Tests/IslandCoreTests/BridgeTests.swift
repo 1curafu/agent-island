@@ -117,7 +117,39 @@ struct BridgeTests {
             peer.waitUntilClosed()
         }
         let result = try await run(agent, socket: listener.path)
-        #expect(result.output == HookReply.output(agent: agent, isPermissionRequest: true, decision: decision))
+        #expect(try result.output == Sample.reply(agent, decision))
+        #expect(result.status == 0)
+    }
+
+    /// - Parameter answer: how the app words it
+    private func run(_ agent: AgentKind, answer: String) async throws -> BridgeProcess.Result {
+        let listener = try ScriptedListener { peer in
+            guard let id = peer.readMessage()?.id, let accepted = try? Wire.encode(AppMessage.accepted(id: id)) else { return }
+            peer.send(accepted + Data(#"{"v":1,"id":"\#(id.uuidString)","type":"decision",\#(answer)}\#n"#.utf8))
+            peer.waitUntilClosed()
+        }
+        return try await run(agent, socket: listener.path, input: .text(Sample.withSuggestions(agent)))
+    }
+
+    @Test func `"don't ask again" sends Claude Code's own rule back to it`() async throws {
+        let result = try await run(.claude, answer: #""decision":"allow","rule":1"#)
+        let output = try JSONDecoder().decode(JSONValue.self, from: Data(result.output.utf8))
+        let rule = try JSONDecoder().decode(JSONValue.self, from: Data(Sample.rule.utf8))
+        #expect(output["hookSpecificOutput"]?["decision"] == .object(["behavior": "allow", "updatedPermissions": .array([rule])]))
+        #expect(result.status == 0)
+    }
+
+    @Test(arguments: ["0", "2", "-1", "1.5", "\"1\"", "null", "true", "99999999999999999999"])
+    func `any other rule allows nothing`(rule: String) async throws {
+        let result = try await run(.claude, answer: #""decision":"allow","rule":\#(rule)"#)
+        #expect(result.output == Sample.failSafe(.claude))
+        #expect(result.status == 0)
+    }
+
+    @Test(arguments: [AgentKind.codex, .antigravity])
+    func `and for other agents none does`(agent: AgentKind) async throws {
+        let result = try await run(agent, answer: #""decision":"allow","rule":1"#)
+        #expect(result.output == Sample.failSafe(agent))
         #expect(result.status == 0)
     }
 
