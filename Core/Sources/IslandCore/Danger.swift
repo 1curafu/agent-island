@@ -7,7 +7,7 @@ import Foundation
 public struct Danger: Sendable, Equatable {
     /// The worst first.
     public enum Reason: Int, Sendable, CaseIterable {
-        case wipesDisk, deletes, discards, runsUnseen, administrator, publishes, specialFile, rights, unknownProgram
+        case wipesDisk, deletes, discards, runsUnseen, administrator, publishes, specialFile, rights, unknownProgram, unknownFile
     }
 
     public let reason: Reason
@@ -15,8 +15,8 @@ public struct Danger: Sendable, Equatable {
     public let parts: [Range<String.Index>]
     /// The words that were found, for when they are out of sight. At most 60 characters.
     public let excerpt: String
-    /// Found among the files of a patch, so the headline does not show it.
-    public let isInBody: Bool
+    /// The headline does not show it: one of the files of a patch, or where a link leads.
+    public let isOutOfSight: Bool
 }
 
 extension Danger.Reason {
@@ -31,6 +31,7 @@ extension Danger.Reason {
         case .wipesDisk: "Can wipe a disk"
         case .runsUnseen: "Runs a script nobody has looked at"
         case .unknownProgram: "Hides which program runs"
+        case .unknownFile: "Could not check where this file leads"
         case .specialFile: "Changes a file that runs by itself or gives agents more rights"
         }
     }
@@ -49,7 +50,7 @@ extension Danger {
         guard let worst = search.found.min(by: { $0.reason.rawValue < $1.reason.rawValue }) else { return nil }
 
         reason = worst.reason
-        isInBody = false
+        isOutOfSight = false
         excerpt = worst.ranges.merged(in: bytes).map { String(decoding: bytes[$0], as: UTF8.self).visibleLine }
             .joined(separator: " … ").shortened(keepingEnd: false)
 
@@ -62,10 +63,20 @@ extension Danger {
         }
     }
 
-    init?(editing files: [String], isPatch: Bool, in folder: String?, headline: String) {
-        guard let file = files.first(where: { SpecialFiles.contain($0, from: [folder]) }) else { return nil }
-        reason = .specialFile
-        isInBody = isPatch
+    /// A file nobody could follow to where it leads is held like a special one.
+    init?(editing files: [String], isPatch: Bool, facts: [FileFacts], in folder: String?, headline: String) {
+        func special(_ files: [String]) -> String? { files.first { SpecialFiles.contain($0, from: [folder]) } }
+        let followed = Set(facts.filter { $0.realPath != nil }.map(\.path))
+        let file: String
+        if let named = special(files) {
+            (reason, file, isOutOfSight) = (.specialFile, named, isPatch)
+        } else if let real = special(facts.compactMap(\.realPath)) {
+            (reason, file, isOutOfSight) = (.specialFile, real, true)
+        } else if let unknown = files.first(where: { !followed.contains($0) }) {
+            (reason, file, isOutOfSight) = (.unknownFile, unknown, isPatch)
+        } else {
+            return nil
+        }
         parts = [headline.startIndex..<headline.endIndex]
         excerpt = file.visibleLine.shortened(keepingEnd: true)
     }
@@ -73,7 +84,7 @@ extension Danger {
     /// A command that is not even text.
     init(unreadable headline: String) {
         reason = .unknownProgram
-        isInBody = false
+        isOutOfSight = false
         parts = [headline.startIndex..<headline.endIndex]
         excerpt = headline.shortened(keepingEnd: false)
     }
@@ -100,17 +111,6 @@ extension Danger {
     private static let harmlessStarts: [String: Set<String>] = [
         "npm": ["run", "test"], "pnpm": ["run", "test"], "yarn": ["test"], "swift": ["build", "test"], "git": ["add", "commit"],
     ]
-
-    /// The files a patch in the format of Codex changes.
-    static func files(ofPatch patch: String) -> [String] {
-        patch.split(whereSeparator: \.isNewline).compactMap { line in
-            let line = line.drop(while: \.isWhitespace)
-            for mark in ["*** Update File: ", "*** Add File: ", "*** Delete File: ", "*** Move to: "] where line.hasPrefix(mark) {
-                return line.dropFirst(mark.count).trimmingCharacters(in: .whitespaces)
-            }
-            return nil
-        }
-    }
 }
 
 private extension String {
@@ -162,7 +162,7 @@ enum SpecialFiles {
 
     /// The folder a "cd" leads to.
     static func path(_ path: String, from folder: String?) -> String {
-        let isAbsolute = path.hasPrefix("/") || path.hasPrefix("~") || folder?.hasPrefix("/") ?? false
+        let isAbsolute = path.startsAtRoot || path.hasPrefix("~") || folder?.startsAtRoot ?? false
         return (isAbsolute ? "/" : "") + resolve(path, from: folder).joined(separator: "/")
     }
 
@@ -171,13 +171,14 @@ enum SpecialFiles {
 
     private static func resolve(_ path: String, from folder: String?) -> [String] {
         var full = path
-        if path == "~" || path.hasPrefix("~/") {
-            full = NSHomeDirectory() + path.dropFirst()
-        } else if !path.hasPrefix("/"), let folder {
+        if path == "~" || path.utf8.starts(with: "~/".utf8) {
+            full = NSHomeDirectory() + String(path.unicodeScalars.dropFirst())
+        } else if !path.startsAtRoot, let folder {
             full = folder + "/" + path
         }
         var parts: [String] = []
-        for part in full.split(separator: "/") where part != "." {
+        // By byte: with an accent after it, "/" is another character to Swift.
+        for part in full.utf8.split(separator: UInt8(ascii: "/")).map(Substring.init) where part != "." {
             if part == ".." { _ = parts.popLast() } else { parts.append(fold(part)) }
         }
         // The same disk under its other names.
@@ -537,7 +538,7 @@ private struct DangerSearch {
         case "apply_patch":
             var texts = arguments.map(\.text)
             if case .text(let text) = input { texts.append(text.text) }
-            for file in texts.flatMap(Danger.files(ofPatch:)) where contain(file, isPattern: false) { add(.specialFile, program) }
+            for file in texts.flatMap(Patch.possibleFiles(in:)) where contain(file, isPattern: false) { add(.specialFile, program) }
         default:
             if let language = Language(name) { return code(language, program, arguments, input: input) }
         }
@@ -807,7 +808,7 @@ private struct DangerSearch {
         if file.bytes.contains(ShellWord.Unknown.process) || file.text.hasPrefix("/dev/fd/") {
             // Another command writes it, so there is nothing to look at yet.
             add(.runsUnseen, program, file)
-        } else if let first = file.bytes.first, ShellWord.Unknown.contains(first), !file.dropping(1).text.hasPrefix("/"),
+        } else if let first = file.bytes.first, ShellWord.Unknown.contains(first), !file.dropping(1).text.startsAtRoot,
             let variable = file.variables.first, variable.name == nil || !variable.isQuoted {
             // It could even be an option, and what follows a command.
             add(.unknownProgram, program, file)
@@ -969,7 +970,7 @@ private struct DangerSearch {
     private mutating func contain(_ path: String, isPattern: Bool) -> Bool {
         steps += folders.count
         if isExhausted || isUnsure && path.utf8.contains(where: ShellWord.Unknown.contains) { return true }
-        if foldersAreUnsure, !path.hasPrefix("/"), !path.hasPrefix("~") { return true }
+        if foldersAreUnsure, !path.startsAtRoot, !path.hasPrefix("~") { return true }
         return SpecialFiles.contain(path, from: folders, isPattern: isPattern || foldersArePatterns)
     }
 

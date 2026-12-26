@@ -120,3 +120,15 @@ enum Sample {
         agent == .antigravity ? #"{"decision":"force_ask"}"# : ""
     }
 }
+
+extension BridgeMessage {
+    /// A request as the bridge would send it, unless told what it has found out about the files.
+    init(asking agent: AgentKind, _ payload: [String: JSONValue], files: [FileFacts]? = nil) {
+        let name = agent == .antigravity ? "PreToolUse" : "PermissionRequest"
+        let event = try? HookEvent(agent: agent, json: JSONEncoder().encode(JSONValue.object(["hook_event_name": .string(name)].merging(payload) { $1 })))
+        self.init(
+            id: UUID(), agent: agent, event: "PermissionRequest", needsReply: true, payload: .object(payload), origin: Origin(),
+            files: files ?? event.map { FileFacts.gather(for: $0, within: .seconds(10)) }
+        )
+    }
+}

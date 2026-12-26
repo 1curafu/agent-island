@@ -8,7 +8,8 @@ public struct PermissionRequest: Sendable, Equatable, Identifiable {
     public let project: String
     /// What is being decided: the command, path or address.
     public let headline: String
-    public let body: String?
+    /// What else has to be read before deciding.
+    public let content: Content?
     /// One line of explanation, sometimes in the agent's own words. It never replaces the headline.
     public let note: String
     /// Set when this has to be held to be allowed.
@@ -22,21 +23,42 @@ public struct PermissionRequest: Sendable, Equatable, Identifiable {
     private let call: ToolCall
     private let turn: Turn
 
+    public enum Content: Sendable, Equatable {
+        case text(String)
+        /// `rest`: what the tool was given besides the change.
+        case diff([DiffLine], rest: String?)
+
+        /// To say how much there is to read.
+        public var texts: [String] {
+            switch self {
+            case .text(let text): [text]
+            case .diff(let lines, let rest): lines.map(\.text) + (rest.map { [$0] } ?? [])
+            }
+        }
+
+        var byteCount: Int {
+            switch self {
+            case .text(let text): text.utf8.count
+            case .diff(let lines, let rest): lines.reduce(rest?.utf8.count ?? 0) { $0 + $1.text.utf8.count + 1 }
+            }
+        }
+    }
+
     /// Beyond this nobody reviews anything on a panel, and laying it out would freeze the app.
-    private static let maxBytes = 100_000
+    static let maxBytes = 100_000
 
     /// - Returns: `nil` when this cannot be decided with yes or no here; the caller leaves it to the agent.
     public init?(message: BridgeMessage, connectionID: UUID) {
-        let call = ToolCall(message)
+        let call = ToolCall(agent: message.agent, payload: message.payload)
         guard let tool = call.name, !tool.isEmpty, !["AskUserQuestion", "ExitPlanMode"].contains(tool) else { return nil }
         let cwd = message.payload["cwd"]?.string
-        let (headline, body, note, subject) = Self.describe(tool, call.input, by: message.agent, cwd: cwd)
-        guard headline.utf8.count + (body?.utf8.count ?? 0) <= Self.maxBytes else { return nil }
+        let files = message.files ?? []
+        guard let (headline, content, note, subject) = try? Self.describe(tool, call.input, by: message.agent, cwd: cwd, files: files),
+              (try? Self.check(headline)) != nil else { return nil }
         let shown = headline.visible
-        self.headline = shown
-        self.body = body?.visible
         // Again, because spelling out makes a text longer.
-        guard self.headline.utf8.count + (self.body?.utf8.count ?? 0) <= Self.maxBytes else { return nil }
+        guard shown.utf8.count + (content?.byteCount ?? 0) <= Self.maxBytes else { return nil }
+        self.headline = shown
 
         id = connectionID
         agent = message.agent
@@ -44,10 +66,16 @@ public struct PermissionRequest: Sendable, Equatable, Identifiable {
         self.note = note
         danger = switch subject {
         case .command(let command): Danger(command: command, in: cwd, headline: shown) { headline.visible(locating: $0).places }
-        case .file(let file): Danger(editing: [file], isPatch: false, in: cwd, headline: shown)
-        case .patch(let patch): Danger(editing: Danger.files(ofPatch: patch), isPatch: true, in: cwd, headline: shown)
+        case .file(let file): Danger(editing: [file], isPatch: false, facts: files, in: cwd, headline: shown)
+        case .patch(let patch): Danger(editing: Patch.possibleFiles(in: patch), isPatch: true, facts: files, in: cwd, headline: shown)
         case .unreadable: Danger(unreadable: shown)
         case .other: nil
+        }
+        if danger != nil, case .file = subject, note != Self.plainEdit, case .diff(let lines, let rest) = content {
+            // The warning takes the place of the note.
+            self.content = .diff([DiffLine(kind: .remark, number: nil, text: note)] + lines, rest: rest)
+        } else {
+            self.content = content
         }
         lastingRule = LastingRule.offered(agent: message.agent, payload: message.payload, danger: danger)
         origin = message.origin
@@ -64,7 +92,7 @@ public struct PermissionRequest: Sendable, Equatable, Identifiable {
     /// Whether this later event of the same agent means that the request was answered there.
     func isSettled(by event: BridgeMessage) -> Bool {
         guard turn.session != nil, turn == Turn(event) else { return false }
-        if event.isAboutOneTool { return call == ToolCall(event) }
+        if event.isAboutOneTool { return call == ToolCall(agent: event.agent, payload: event.payload) }
         return ["PostToolBatch", "Stop", "SubagentStop"].contains(event.event)
     }
 
@@ -88,6 +116,13 @@ public struct PermissionRequest: Sendable, Equatable, Identifiable {
         return .characters(texts.reduce(0) { $0 + $1.unicodeScalars.count })
     }
 
+    private struct TooLong: Error {}
+
+    /// Comparing texts and making them safe to display takes time, so this comes first.
+    private static func check(_ texts: String?...) throws(TooLong) {
+        if texts.reduce(0, { $0 + ($1?.utf8.count ?? 0) }) > maxBytes { throw TooLong() }
+    }
+
     /// What decides whether a request is dangerous.
     private enum Subject {
         case command(String), file(String), patch(String), other
@@ -95,77 +130,83 @@ public struct PermissionRequest: Sendable, Equatable, Identifiable {
         case unreadable
     }
 
-    private typealias Description = (headline: String, body: String?, note: String, subject: Subject)
+    private typealias Description = (headline: String, content: Content?, note: String, subject: Subject)
+
+    private static let plainEdit = "Edit a file"
 
     /// Fields are looked up by agent and tool, never by guessing: what is shown has to be what runs.
-    /// Arguments we do not know to be harmless go into the body.
+    /// Arguments we do not know to be harmless go into the content.
     private static func describe(
-        _ tool: String, _ input: JSONValue?, by agent: AgentKind, cwd: String?
-    ) -> Description {
+        _ tool: String, _ input: JSONValue?, by agent: AgentKind, cwd: String?, files: [FileFacts]
+    ) throws(TooLong) -> Description {
         var subject = Subject.other
+        if let edit = EditTool(tool, of: agent), let description = try describe(edit, input, cwd: cwd, fact: files.first) { return description }
         switch (agent, tool) {
         case (.claude, "Bash"), (.codex, "Bash"):
             guard let command = (input?["command"] ?? "").string else {
                 subject = .unreadable
                 break
             }
-            let rest = arguments(input, except: ["command", "description", "timeout"])
+            let rest = try arguments(input, except: ["command", "description", "timeout"])
             return (command.orEmptyMark, rest, input?["description"]?.string?.note ?? "Run a command", .command(command))
         case (.antigravity, "run_command"):
             guard let command = (input?["CommandLine"] ?? "").string else {
                 subject = .unreadable
                 break
             }
-            let rest = arguments(input, except: ["CommandLine", "toolSummary", "WaitMsBeforeAsync"])
+            let rest = try arguments(input, except: ["CommandLine", "toolSummary", "WaitMsBeforeAsync"])
             return (command.orEmptyMark, rest, "Run a command", .command(command))
-        case (.claude, "Edit"):
-            if let edit = describeEdit(input, path: "file_path", old: "old_string", new: "new_string", cwd: cwd) { return edit }
-        case (.claude, "Write"):
-            if let edit = describeEdit(input, path: "file_path", new: "content", cwd: cwd) { return edit }
-        case (.claude, "NotebookEdit"):
-            if let edit = describeEdit(input, path: "notebook_path", new: "new_source", cwd: cwd) { return edit }
-        case (.antigravity, "write_file"):
-            if let edit = describeEdit(input, path: "Path", new: "Content", cwd: cwd) { return edit }
-        case (.antigravity, "edit_file"):
-            if let edit = describeEdit(input, path: "Path", new: "Replacement", cwd: cwd) { return edit }
         case (.codex, "apply_patch"):
             guard let patch = input?["command"]?.string else { break }
-            let rest = arguments(input, except: ["command", "description"])
-            return ("Patch", lines(patch, rest), input?["description"]?.string?.note ?? "Edit files", .patch(patch))
+            let rest = try arguments(input, except: ["command", "description"])
+            try check(patch)
+            let content = Diff.lines(patch: patch, facts: files).map { Content.diff($0, rest: rest?.text) }
+                ?? .text([patch.visible, rest?.text].compactMap { $0 }.joined(separator: "\n"))
+            return ("Patch", content, input?["description"]?.string?.note ?? "Edit files", .patch(patch))
         case (.claude, "WebFetch"):
             guard let address = input?["url"]?.string else { break }
-            return (address.visibleLine, arguments(input, except: ["url", "prompt"]), "Open a page", .other)
+            return (address.visibleLine, try arguments(input, except: ["url", "prompt"]), "Open a page", .other)
         default:
             if tool.hasPrefix("mcp__") {
                 let parts = tool.dropFirst("mcp__".count).split(separator: "__", maxSplits: 1)
-                return (parts.joined(separator: " · ").visibleLine, arguments(input), "Use a connected tool", .other)
+                return (parts.joined(separator: " · ").visibleLine, try arguments(input), "Use a connected tool", .other)
             }
         }
-        return (tool.visibleLine, arguments(input), "Use a tool", subject)
+        return (tool.visibleLine, try arguments(input), "Use a tool", subject)
     }
 
-    private static func describeEdit(
-        _ input: JSONValue?, path: String, old: String? = nil, new: String, cwd: String?
-    ) -> Description? {
-        guard let file = input?[path]?.string else { return nil }
-        let before = old.flatMap { input?[$0]?.string }
-        let after = input?[new]?.string
-        let change = lines(before?.prefixingLines("- "), after?.prefixingLines("+ "))
-        // Without an old text the new one is the whole file.
-        let text = change ?? (old == nil && after != nil ? "(empty)" : nil)
-        let shown = [path, before == nil ? nil : old, after == nil ? nil : new].compactMap { $0 }
-        return (shorten(file, in: cwd).visibleLine, lines(text, arguments(input, except: Set(shown))), "Edit a file", .file(file))
-    }
+    private static func describe(_ tool: EditTool, _ input: JSONValue?, cwd: String?, fact: FileFacts?) throws(TooLong) -> Description? {
+        guard let file = input?[tool.path]?.string else { return nil }
+        let fact = fact?.path == file ? fact : nil
+        let before = tool.old.flatMap { input?[$0]?.string }
+        let after = input?[tool.new]?.string
+        try check(before, after)
+        let isEverywhere = tool.old != nil && input?["replace_all"] == .bool(true)
+        // Without an old text the new one is the whole file, except for a cell of a notebook.
+        let isWhole = tool.isWholeFile || tool.old != nil && before == "" && fact?.exists == false
 
-    private static func lines(_ parts: String?...) -> String? {
-        let present = parts.compactMap { $0 }
-        return present.isEmpty ? nil : present.joined(separator: "\n")
+        let note = if isWhole {
+            switch fact?.exists {
+            case true?: "Replace the whole file"
+            case false?: "Create a file"
+            case nil: "Write a file"
+            }
+        } else if isEverywhere, fact?.matches != 1 {
+            plainEdit + (fact?.matches.map { ", \($0) places" } ?? ", every place")
+        } else {
+            plainEdit
+        }
+        let shown = [tool.path, before == nil ? nil : tool.old, after == nil ? nil : tool.new, isEverywhere ? "replace_all" : nil]
+        let rest = try arguments(input, except: Set(shown.compactMap { $0 }))
+        var lines = Diff.lines(old: before ?? "", new: after ?? "", from: isWhole ? 1 : fact?.line)
+        if lines.isEmpty, tool.old == nil, after != nil { lines = [DiffLine(kind: .remark, number: nil, text: "(empty)")] }
+        return (shorten(file, in: cwd).visibleLine, lines.isEmpty ? rest : .diff(lines, rest: rest?.text), note, .file(file))
     }
 
     /// Switched off, these change nothing.
     private static let flags: Set<String> = ["replace_all", "run_in_background", "dangerouslyDisableSandbox"]
 
-    private static func arguments(_ input: JSONValue?, except shown: Set<String> = []) -> String? {
+    private static func arguments(_ input: JSONValue?, except shown: Set<String> = []) throws(TooLong) -> Content? {
         guard var input, input != .null else { return nil }
         if case .object(let fields) = input {
             let rest = fields.filter { key, value in !shown.contains(key) && !(flags.contains(key) && value == .bool(false)) }
@@ -174,7 +215,10 @@ public struct PermissionRequest: Sendable, Equatable, Identifiable {
         }
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
-        return (try? encoder.encode(input)).map { String(decoding: $0, as: UTF8.self) }
+        guard let data = try? encoder.encode(input) else { return nil }
+        let text = String(decoding: data, as: UTF8.self)
+        try check(text)
+        return .text(text.visible)
     }
 
     /// A path with ".." stays as it is: if a folder in it is a link, tidying it up would name another file.
@@ -189,6 +233,10 @@ public struct PermissionRequest: Sendable, Equatable, Identifiable {
         guard let cwd, !cwd.isEmpty else { return nil }
         return cwd.split(separator: "/").last.map(String.init) ?? "/"
     }
+}
+
+private extension PermissionRequest.Content {
+    var text: String? { if case .text(let text) = self { text } else { nil } }
 }
 
 extension AgentKind {
@@ -242,38 +290,8 @@ private struct Turn: Equatable {
     }
 }
 
-private struct ToolCall: Equatable {
-    let name: String?
-    let input: JSONValue?
-
-    init(_ message: BridgeMessage) {
-        let payload = message.payload
-        switch message.agent {
-        case .claude, .codex:
-            name = payload["tool_name"]?.string
-            input = payload["tool_input"]
-        case .antigravity:
-            name = payload["toolCall"]?["name"]?.string
-            input = payload["toolCall"]?["args"]
-        }
-    }
-
-    init(_ started: StartedCall) {
-        name = started.tool
-        input = started.input
-    }
-}
-
 private extension String {
     var orEmptyMark: String { allSatisfy(\.isWhitespace) ? "(empty command)" : self }
-
-    /// `nil` for an empty text.
-    func prefixingLines(_ mark: String) -> String? {
-        guard !isEmpty else { return nil }
-        // By scalar: Swift counts "\r\n" as one character that is not equal to "\n".
-        return unicodeScalars.split(separator: "\n", omittingEmptySubsequences: false)
-            .map { mark + String($0) }.joined(separator: "\n")
-    }
 
     /// One short line, or `nil` when there is nothing to say.
     var note: String? {

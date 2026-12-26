@@ -6,15 +6,13 @@ struct DangerTests {
     private let home = NSHomeDirectory()
 
     private func request(
-        _ tool: String, _ input: [String: JSONValue], agent: AgentKind = .claude, cwd: String = "/work/app"
+        _ tool: String, _ input: [String: JSONValue], agent: AgentKind = .claude, cwd: String = "/work/app", leadingTo real: String? = nil
     ) throws -> PermissionRequest {
         let call: [String: JSONValue] = agent == .antigravity
             ? ["toolCall": .object(["name": .string(tool), "args": .object(input)])]
             : ["tool_name": .string(tool), "tool_input": .object(input)]
-        let message = BridgeMessage(
-            id: UUID(), agent: agent, event: "PermissionRequest", needsReply: true,
-            payload: .object(call.merging(["cwd": .string(cwd)]) { $1 }), origin: Origin()
-        )
+        let facts = real.map { [FileFacts(path: "notes.md", realPath: $0, exists: true, lines: [], matches: nil)] }
+        let message = BridgeMessage(asking: agent, call.merging(["cwd": .string(cwd)]) { $1 }, files: facts)
         return try #require(PermissionRequest(message: message, connectionID: UUID()))
     }
 
@@ -247,8 +245,8 @@ struct DangerTests {
 
     @Test func `edits of special files are held`() throws {
         for path in [
-            "\(home)/.zshrc", "/work/app/.claude/settings.local.json", ".claude/settings.json", "x/../.git/hooks/a", "/work/app/.GIT/Hooks/a", "/etc/hosts", "\(home)/.ssh/config", "/work/app/.mcp.json", "~/.gitconfig",
-            "\(home)/Library/LaunchAgents/a.plist", ".codex/config.toml", ".agents/hooks.json", ".gemini/a/b", ".git/config", "\(home)/Library/Application Support/AgentIsland/bin/island-hook",
+            "\(home)/.zshrc", "/work/app/.claude/settings.local.json", ".claude/settings.json", "x/../.git/hooks/a", "/work/app/.GIT/Hooks/a", "/etc/hosts", "/\u{301}x/../etc/hosts", "/\u{301}x/../.vol/1/2", "\(home)/.ssh/config", "/work/app/.mcp.json", "~/.gitconfig",
+            "\(home)/Library/LaunchAgents/a.plist", "\(home)/Library/LaunchAgents/\u{301}a.plist", ".codex/config.toml", ".agents/hooks.json", ".gemini/a/b", ".git/config", "\(home)/Library/Application Support/AgentIsland/bin/island-hook",
         ] {
             let edit = try request("Edit", ["file_path": .string(path), "old_string": "a", "new_string": "b"])
             #expect(edit.danger?.reason == .specialFile, "\(path)")
@@ -258,9 +256,59 @@ struct DangerTests {
         #expect(try request("write_file", ["Path": ".envrc", "Content": "x"], agent: .antigravity).danger != nil)
         #expect(try request("run_command", ["CommandLine": "rm x"], agent: .antigravity).danger != nil)
 
-        for path in ["src/a.swift", "../other/a.swift", ".claude/skills/a.md", "docs/.zshrc.md", "/work/etc/a", ".github/workflows/a.yml"] {
+        for path in ["src/a.swift", ".claude/skills/a.md", "docs/.zshrc.md", "/work/etc/a", ".github/workflows/a.yml"] {
             #expect(try request("Edit", ["file_path": .string(path), "old_string": "a", "new_string": "b"]).danger == nil, "\(path)")
         }
+    }
+
+    @Test func `a command finds the root whatever comes after it`() throws {
+        for path in ["/\u{301}x/../etc/hosts", "/\u{301}x/../.vol/1/2"] {
+            #expect(try danger("echo x > '\(path)'")?.reason == .specialFile, "\(path)")
+            #expect(try danger("cd sub; echo x > '\(path)'")?.reason == .specialFile, "\(path)")
+        }
+    }
+
+    @Test func `a file beside the project is no danger`() throws {
+        let input: [String: JSONValue] = ["file_path": "../other/a.swift", "old_string": "a", "new_string": "b"]
+        #expect(try request("Edit", input, cwd: "/usr").danger == nil)
+        #expect(try request("Edit", input, cwd: "/no/such/folder").danger?.reason == .unknownFile)
+    }
+
+    @Test func `a link to a special file is held like the file`() throws {
+        for real in ["\(home)/.zshrc", "/work/app/.git/hooks/pre-commit", "/private/etc/hosts"] {
+            for danger in [
+                try request("Edit", ["file_path": "notes.md", "old_string": "a", "new_string": "b"], leadingTo: real).danger,
+                try request("Write", ["file_path": "notes.md", "content": "b"], leadingTo: real).danger,
+                try request("apply_patch", ["command": "*** Begin Patch\n*** Delete File: notes.md\n*** End Patch"], agent: .codex, leadingTo: real).danger,
+            ] {
+                let danger = try #require(danger, "\(real)")
+                #expect(danger.reason == .specialFile)
+                #expect(danger.isOutOfSight && real.hasSuffix(danger.excerpt), "the name of the link would say nothing")
+            }
+        }
+        #expect(try request("Edit", ["file_path": "notes.md", "old_string": "a", "new_string": "b"], leadingTo: "/work/other/notes.md").danger == nil)
+        #expect(try #require(try request("Edit", ["file_path": ".envrc", "old_string": "a"], leadingTo: "/etc/x").danger).isOutOfSight == false)
+    }
+
+    /// The bridge had no time, could not follow the path, or has not looked at all.
+    @Test func `a file is held when it is not known where it leads`() throws {
+        func danger(_ tool: String, _ input: [String: JSONValue], _ files: [FileFacts], agent: AgentKind = .claude) throws -> Danger? {
+            let message = BridgeMessage(asking: agent, ["cwd": "/work/app", "tool_name": .string(tool), "tool_input": .object(input)], files: files)
+            return try #require(PermissionRequest(message: message, connectionID: UUID())).danger
+        }
+        func fact(_ path: String, _ real: String?) -> FileFacts { FileFacts(path: path, realPath: real, exists: nil, lines: [], matches: nil) }
+        let edit: [String: JSONValue] = ["file_path": "a.md", "old_string": "a", "new_string": "b"]
+        for files in [[], [fact("a.md", nil)], [fact("b.md", "/work/app/b.md")]] {
+            let danger = try #require(try danger("Edit", edit, files))
+            #expect(danger.reason == .unknownFile && danger.excerpt == "a.md" && !danger.isOutOfSight)
+        }
+        #expect(try danger("Edit", edit, [fact("a.md", "/work/app/a.md")]) == nil)
+
+        let patch: [String: JSONValue] = ["command": "*** Begin Patch\n*** Delete File: a.md\n*** Delete File: b.md \n*** End Patch"]
+        let missing = try #require(try danger("apply_patch", patch, [fact("a.md", "/work/app/a.md")], agent: .codex))
+        #expect(missing.reason == .unknownFile && missing.isOutOfSight)
+        #expect(try danger("apply_patch", patch, [fact("a.md", "/a.md"), fact("b.md", "/b.md"), fact("b.md ", "/work/app/.zshrc")], agent: .codex)?.reason == .specialFile)
+        #expect(try danger("apply_patch", patch, [fact("a.md", "/a.md"), fact("b.md", "/b.md"), fact("b.md ", "/b.md ")], agent: .codex) == nil)
     }
 
     @Test func `one special file among ten in a patch is enough`() throws {
@@ -271,7 +319,7 @@ struct DangerTests {
         let danger = try #require(try patch("*** Update File: .codex/hooks.json\n@@\n-a\n+b"))
         #expect(danger.reason == .specialFile)
         #expect(danger.excerpt == ".codex/hooks.json")
-        #expect(danger.isInBody)
+        #expect(danger.isOutOfSight)
         #expect(try patch("*** Add File: .envrc\n+x") != nil)
         #expect(try patch("*** Update File: a\n*** Move to: .husky/pre-commit") != nil)
         #expect(try patch("  *** Add File:  .envrc \r\n+x") != nil)

@@ -5,7 +5,7 @@ import Testing
 
 struct PermissionRequestTests {
     private func request(
-        _ tool: String?, _ input: JSONValue = .object([:]), agent: AgentKind = .claude, cwd: JSONValue = "/work/app"
+        _ tool: String?, _ input: JSONValue = .object([:]), agent: AgentKind = .claude, cwd: JSONValue = "/work/app", files: [FileFacts]? = nil
     ) -> PermissionRequest? {
         var payload: [String: JSONValue] = ["cwd": cwd]
         switch agent {
@@ -15,10 +15,21 @@ struct PermissionRequestTests {
         case .antigravity:
             payload["toolCall"] = .object(["args": input].merging(tool.map { ["name": .string($0)] } ?? [:]) { $1 })
         }
-        let message = BridgeMessage(
-            id: UUID(), agent: agent, event: "PermissionRequest", needsReply: true, payload: .object(payload), origin: Origin()
-        )
+        let message = BridgeMessage(asking: agent, payload, files: files)
         return PermissionRequest(message: message, connectionID: connectionID)
+    }
+
+    private func fact(_ path: String = "/a", exists: Bool = true, line: Int? = nil, matches: Int? = nil) -> FileFacts {
+        FileFacts(path: path, realPath: path, exists: exists, lines: line.map { [$0] } ?? [], matches: matches)
+    }
+
+    /// What is below the headline, a change as `text(of:)` writes it.
+    private func body(_ request: PermissionRequest?) -> String? {
+        switch request?.content {
+        case .text(let text): text
+        case .diff(let lines, let rest): ([text(of: lines)] + (rest.map { [$0] } ?? [])).joined(separator: "\n")
+        case nil: nil
+        }
     }
 
     private let connectionID = UUID()
@@ -35,7 +46,7 @@ struct PermissionRequestTests {
     func `a command is the headline`(agent: AgentKind, tool: String, key: String) throws {
         let request = try #require(request(tool, .object([key: "swift build -c release"]), agent: agent))
         #expect(request.headline == "swift build -c release")
-        #expect(request.body == nil)
+        #expect(body(request) == nil)
         #expect(request.note == "Run a command")
         #expect(request.agent == agent)
     }
@@ -53,7 +64,7 @@ struct PermissionRequestTests {
     @Test func `a command that is not text is shown as it is`() throws {
         let request = try #require(request("Bash", .object(["command": .array(["rm", "-rf"])])))
         #expect(request.headline == "Bash")
-        #expect(try #require(request.body).contains(#""-rf""#))
+        #expect(try #require(body(request)).contains(#""-rf""#))
     }
 
     @Test func `an edit shows what goes and what comes`() throws {
@@ -61,13 +72,46 @@ struct PermissionRequestTests {
             "file_path": "/work/app/Sources/Router.swift", "old_string": "let a = 1\nlet b = 2", "new_string": "let a = 3", "replace_all": .bool(false),
         ])))
         #expect(edit.headline == "Sources/Router.swift")
-        #expect(edit.body == "- let a = 1\n- let b = 2\n+ let a = 3")
+        #expect(body(edit) == "- let a = 1\n- let b = 2\n+ let a = 3")
         #expect(edit.note == "Edit a file")
 
         let deletion = request("Edit", .object(["file_path": "/a", "old_string": "x", "new_string": ""]))
-        #expect(deletion?.body == "- x")
+        #expect(body(deletion) == "- x")
         let everywhere = try #require(request("Edit", .object(["file_path": "/a", "old_string": "x", "new_string": "y", "replace_all": .bool(true)])))
-        #expect(everywhere.body == "- x\n+ y\n{\n  \"replace_all\" : true\n}")
+        #expect(body(everywhere) == "- x\n+ y")
+        #expect(everywhere.note == "Edit a file, every place")
+    }
+
+    @Test func `an edit has the numbers the bridge has found`() throws {
+        let input = JSONValue.object(["file_path": "/a", "old_string": "x\ny", "new_string": "x\nz", "replace_all": .bool(true)])
+        func numbers(_ files: [FileFacts]?) throws -> [Int?] {
+            guard case .diff(let lines, nil) = try #require(request("Edit", input, files: files)).content else { return [] }
+            return lines.map(\.number)
+        }
+        #expect(try numbers([fact(line: 41)]) == [41, 42, 42])
+        #expect(try numbers([fact()]) == [nil, nil, nil])
+        #expect(try numbers([fact("/b", line: 41)]) == [nil, nil, nil, nil], "about another file, so this one is held and starts with the note")
+        #expect(request("Edit", input, files: [fact(line: 41, matches: 3)])?.note == "Edit a file, 3 places")
+        #expect(request("Edit", input, files: [fact(line: 41, matches: 1)])?.note == "Edit a file")
+    }
+
+    @Test func `the note says what becomes of the file`() throws {
+        let input = JSONValue.object(["file_path": "/a", "content": "x\ny"])
+        #expect(request("Write", input, files: [fact(exists: true)])?.note == "Replace the whole file")
+        #expect(request("Write", input, files: [fact(exists: false)])?.note == "Create a file")
+        #expect(request("Write", input, files: [])?.note == "Write a file")
+        let new = JSONValue.object(["file_path": "/a", "old_string": "", "new_string": "x"])
+        #expect(request("Edit", new, files: [fact(exists: false)])?.note == "Create a file")
+        guard case .diff(let lines, nil) = try #require(request("Write", input, files: [fact()])).content else { return #expect(Bool(false)) }
+        #expect(lines.map(\.number) == [1, 2])
+    }
+
+    /// There the note gives way to a warning.
+    @Test func `with a dangerous file the change itself says it`() throws {
+        let replaced = JSONValue.object(["file_path": "/a/.zshrc", "content": "x"])
+        #expect(body(request("Write", replaced, files: [fact("/a/.zshrc")])) == "… Replace the whole file\n+ x")
+        let edited = JSONValue.object(["file_path": "/a/.zshrc", "old_string": "x", "new_string": "y"])
+        #expect(body(request("Edit", edited)) == "- x\n+ y")
     }
 
     @Test(arguments: [
@@ -77,22 +121,22 @@ struct PermissionRequestTests {
     func `a written file shows its text`(agent: AgentKind, tool: String, path: String, content: String) throws {
         let request = try #require(request(tool, .object([path: "/work/app/a.swift", content: "one\ntwo"]), agent: agent))
         #expect(request.headline == "a.swift")
-        #expect(request.body == "+ one\n+ two")
+        #expect(body(request) == "+ one\n+ two")
     }
 
     @Test func `every line of a change carries its mark, whatever the line ending`() throws {
         let text = JSONValue.string("one\r\ntwo\r\n\r\nthree\n\u{301}four")
-        let edit = try #require(request("Edit", .object(["file_path": "/a", "old_string": text, "new_string": text])))
+        let edit = try #require(request("Edit", .object(["file_path": "/a", "old_string": text, "new_string": "new"])))
         let write = try #require(request("Write", .object(["file_path": "/a", "content": text])))
-        #expect(write.body == "+ one⟨U+000D⟩\n+ two⟨U+000D⟩\n+ ⟨U+000D⟩\n+ three\n+ \u{301}four")
-        for body in [edit.body, write.body] {
-            let lines = try #require(body).unicodeScalars.split(separator: "\n", omittingEmptySubsequences: false)
+        #expect(body(write) == "+ one⟨U+000D⟩\n+ two⟨U+000D⟩\n+ ⟨U+000D⟩\n+ three\n+ \u{301}four")
+        for text in [body(edit), body(write)] {
+            let lines = try #require(text).unicodeScalars.split(separator: "\n", omittingEmptySubsequences: false)
             #expect(lines.allSatisfy { $0.starts(with: "+ ".unicodeScalars) || $0.starts(with: "- ".unicodeScalars) })
         }
     }
 
     @Test func `a file that ends up empty says so`() {
-        #expect(request("Write", .object(["file_path": "/a", "content": ""]))?.body == "(empty)")
+        #expect(body(request("Write", .object(["file_path": "/a", "content": ""]))) == "… (empty)")
     }
 
     @Test func `arguments that change what happens are shown`() throws {
@@ -100,20 +144,20 @@ struct PermissionRequestTests {
             "command": "make", "description": "Build", "timeout": .number(1000), "run_in_background": .bool(false), "dangerouslyDisableSandbox": .bool(true),
         ])))
         #expect(unsafe.headline == "make")
-        #expect(unsafe.body == "{\n  \"dangerouslyDisableSandbox\" : true\n}")
+        #expect(body(unsafe) == "{\n  \"dangerouslyDisableSandbox\" : true\n}")
         #expect(unsafe.note == "Build")
 
         let elsewhere = try #require(request("run_command", .object(["CommandLine": "make", "Cwd": "/etc", "WaitMsBeforeAsync": .number(5)]), agent: .antigravity))
-        #expect(elsewhere.body == "{\n  \"Cwd\" : \"/etc\"\n}")
-        #expect(request("NotebookEdit", .object(["notebook_path": "/a", "edit_mode": "delete"]))?.body == "{\n  \"edit_mode\" : \"delete\"\n}")
+        #expect(body(elsewhere) == "{\n  \"Cwd\" : \"/etc\"\n}")
+        #expect(body(request("NotebookEdit", .object(["notebook_path": "/a", "edit_mode": "delete"]))) == "{\n  \"edit_mode\" : \"delete\"\n}")
     }
 
     @Test func `a field of another agent never becomes the headline`() throws {
         let both = try #require(request("Bash", .object(["command": "ls", "CommandLine": "rm -rf /"])))
         #expect(both.headline == "ls")
-        #expect(try #require(both.body).contains("rm -rf /"))
+        #expect(try #require(body(both)).contains("rm -rf /"))
         #expect(request("Bash", .object(["CommandLine": "rm -rf /"]))?.headline == "(empty command)")
-        #expect(try #require(request("Bash", .object(["CommandLine": "rm -rf /"]))?.body).contains("rm -rf /"))
+        #expect(try #require(body(request("Bash", .object(["CommandLine": "rm -rf /"])))).contains("rm -rf /"))
         #expect(request("Edit", .object(["file_path": "/a", "Path": "/b"]))?.headline == "/a")
         #expect(request("run_command", .object(["CommandLine": "ls"]))?.headline == "run_command", "not a tool of Claude Code")
     }
@@ -131,11 +175,19 @@ struct PermissionRequestTests {
         #expect(request("Edit", .object(["file_path": .string(path)]))?.headline == shown)
     }
 
+    @Test func `a patch that can be read is shown as lines`() throws {
+        let patch = JSONValue.string("*** Begin Patch\n*** Update File: a.swift\n@@\n-x\n+y\n*** End Patch")
+        let request = try #require(request("apply_patch", .object(["command": patch, "other": "z"]), agent: .codex, files: [fact("a.swift", line: 7)]))
+        #expect(body(request) == "= Update a.swift\n… \n- x\n+ y\n{\n  \"other\" : \"z\"\n}")
+        guard case .diff(let lines, _) = request.content else { return #expect(Bool(false)) }
+        #expect(lines.map(\.number) == [nil, nil, 7, 7])
+    }
+
     @Test func `a patch shows its text`() throws {
-        let patch = "*** Begin Patch\n*** Delete File: a.swift\n*** End Patch"
+        let patch = "*** Begin Patch\n*** Delete File: a.swift\n-x\n*** End Patch"
         let request = try #require(request("apply_patch", .object(["command": .string(patch)]), agent: .codex))
         #expect(request.headline == "Patch")
-        #expect(request.body == patch)
+        #expect(body(request) == patch)
         #expect(request.note == "Edit files")
     }
 
@@ -144,18 +196,18 @@ struct PermissionRequestTests {
         let patch = JSONValue.string("*** Begin Patch")
         let reasoned = try #require(request("apply_patch", .object(["command": patch, "description": "Fix the typo"]), agent: .codex))
         #expect(reasoned.note == "Fix the typo")
-        #expect(reasoned.body == "*** Begin Patch")
+        #expect(body(reasoned) == "*** Begin Patch")
 
         let bare = try #require(request("apply_patch", .object(["command": patch, "description": .null]), agent: .codex))
         #expect(bare.note == "Edit files")
-        #expect(bare.body == "*** Begin Patch")
+        #expect(body(bare) == "*** Begin Patch")
     }
 
     /// There "description" is one of the tool's own arguments, and an empty one may clear what is there.
     @Test(arguments: [AgentKind.codex, .claude], [JSONValue.string("x"), .null])
     func `a connected tool's description is shown`(agent: AgentKind, description: JSONValue) throws {
         let request = try #require(request("mcp__a__b", .object(["id": .number(5), "description": description]), agent: agent))
-        #expect(try #require(request.body).contains("description"))
+        #expect(try #require(body(request)).contains("description"))
     }
 
     @Test func `a page shows its address`() throws {
@@ -167,16 +219,16 @@ struct PermissionRequestTests {
     @Test func `a connected tool shows its server, name and arguments`() throws {
         let request = try #require(request("mcp__github__create_issue", .object(["title": "Bug", "id": .number(1234567890123456789)])))
         #expect(request.headline == "github · create_issue")
-        #expect(request.body == "{\n  \"id\" : 1234567890123456789,\n  \"title\" : \"Bug\"\n}")
+        #expect(body(request) == "{\n  \"id\" : 1234567890123456789,\n  \"title\" : \"Bug\"\n}")
         #expect(request.note == "Use a connected tool")
     }
 
     @Test func `any other tool shows its name and arguments`() throws {
         let search = try #require(request("WebSearch", .object(["query": "a/b"])))
         #expect(search.headline == "WebSearch")
-        #expect(search.body == "{\n  \"query\" : \"a/b\"\n}")
+        #expect(body(search) == "{\n  \"query\" : \"a/b\"\n}")
         #expect(search.note == "Use a tool")
-        #expect(request("Mystery")?.body == nil)
+        #expect(body(request("Mystery")) == nil)
         #expect(request("Edit", .object(["other": "x"]))?.headline == "Edit", "no path to show")
         #expect(request("WebFetch", .object(["other": "x"]))?.headline == "WebFetch", "no address to show")
     }
@@ -213,8 +265,8 @@ struct PermissionRequestTests {
         #expect(command.note == "a\(mark)b")
         #expect(command.project == "a\(mark)b")
         #expect(request("mcp__a\(character)b__c")?.headline == "a\(mark)b · c")
-        #expect(request("apply_patch", .object(["command": text]), agent: .codex)?.body == "a\(mark)b")
-        #expect(request("Write", .object(["file_path": "/a", "content": text]))?.body == "+ a\(mark)b")
+        #expect(body(request("apply_patch", .object(["command": text]), agent: .codex)) == "a\(mark)b")
+        #expect(body(request("Write", .object(["file_path": "/a", "content": text]))) == "+ a\(mark)b")
     }
 
     /// To a shell none of these is a space: "echo done #note; rm -rf ~/work" is no comment with one of them
@@ -229,7 +281,7 @@ struct PermissionRequestTests {
         let text = JSONValue.string("echo done\(blank)#note; rm -rf ~/work")
         let shown = "echo done\(mark)#note; rm -rf ~/work"
         #expect(request("Bash", .object(["command": text]))?.headline == shown)
-        #expect(request("Write", .object(["file_path": "/a", "content": text]))?.body == "+ " + shown)
+        #expect(body(request("Write", .object(["file_path": "/a", "content": text]))) == "+ " + shown)
         #expect(request("Bash", .object(["command": "ls"]), cwd: .string("/work/a\(blank)b"))?.project == "a\(mark)b")
     }
 
@@ -367,6 +419,8 @@ struct PermissionRequestTests {
         #expect(request("Bash", .object(["command": .string(String(repeating: "x", count: 100_000))])) != nil)
         #expect(request("Bash", .object(["command": .string(String(repeating: "x", count: 100_001))])) == nil)
         #expect(request("Mystery", .object(["text": .string(String(repeating: "x", count: 100_001))])) == nil)
+        #expect(request("Write", .object(["file_path": "/a", "content": .string(String(repeating: "x\n", count: 40_000))])) != nil)
+        #expect(request("Write", .object(["file_path": "/a", "content": .string(String(repeating: "x\n", count: 60_000))])) == nil)
         // Spelled out, each of these takes ten bytes or more.
         #expect(request("Bash", .object(["command": .string(String(repeating: "\u{1B}", count: 20_000))])) == nil)
     }

@@ -23,8 +23,12 @@ public struct BridgeMessage: Codable, Sendable, Equatable {
     public let needsReply: Bool
     public let payload: JSONValue
     public let origin: Origin
+    /// About the files a request changes. The app does not read them itself: macOS would ask for access to them.
+    public let files: [FileFacts]?
 
-    public init(id: UUID, agent: AgentKind, event: String, needsReply: Bool, payload: JSONValue, origin: Origin) {
+    public init(
+        id: UUID, agent: AgentKind, event: String, needsReply: Bool, payload: JSONValue, origin: Origin, files: [FileFacts]? = nil
+    ) {
         self.v = Wire.version
         self.id = id
         self.agent = agent
@@ -32,6 +36,7 @@ public struct BridgeMessage: Codable, Sendable, Equatable {
         self.needsReply = needsReply
         self.payload = payload
         self.origin = origin
+        self.files = files
     }
 }
 

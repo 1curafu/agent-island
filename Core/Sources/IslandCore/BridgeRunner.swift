@@ -22,7 +22,7 @@ public enum BridgeRunner {
 
         let message = BridgeMessage(
             id: UUID(), agent: agent, event: event.name, needsReply: event.isPermissionRequest,
-            payload: event.payload, origin: .current()
+            payload: event.payload, origin: .current(), files: event.isPermissionRequest ? FileFacts.gather(for: event) : nil
         )
         guard event.isPermissionRequest else {
             try? send(message, to: options.socketPath, deadline: .now + .milliseconds(300)).close()

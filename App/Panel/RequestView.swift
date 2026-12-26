@@ -34,12 +34,9 @@ struct RequestView: View {
             .padding(.top, 14)
             .padding(.leading, textLeading)
             .padding(.trailing, PanelGeometry.padding)
-            if let text = request.body {
-                CodeText(text: text, size: bodySize)
-                    .padding(.horizontal, PanelGeometry.padding)
-                    .padding(.top, 14)
-                    .arriving(hasArrived, after: 0.09)
-            }
+            content
+                .padding(.top, 14)
+                .arriving(hasArrived, after: 0.09)
             buttons
                 .padding(.top, 18)
                 .padding([.horizontal, .bottom], 8)
@@ -64,6 +61,25 @@ struct RequestView: View {
         .lineLimit(1)
         .padding(.horizontal, PanelGeometry.padding)
         .frame(height: model.geometry.topRow)
+    }
+
+    @ViewBuilder private var content: some View {
+        switch request.content {
+        case .text(let text):
+            CodeText(text: text, size: Self.isScrolling(request.content, width: model.geometry.width) ? .scrolling : .small)
+                .padding(.horizontal, PanelGeometry.padding)
+        case .diff(let lines, let rest):
+            DiffView(lines: lines, rest: rest, isScrolling: Self.isScrolling(request.content, width: model.geometry.width))
+        case nil: EmptyView()
+        }
+    }
+
+    private static func isScrolling(_ content: PermissionRequest.Content?, width: CGFloat) -> Bool {
+        switch content {
+        case .text(let text): CodeText.size(of: text, width: width - 2 * PanelGeometry.padding, upTo: .small) == .scrolling
+        case .diff(let lines, let rest): !DiffView.fits(lines, rest: rest, width: width)
+        case nil: false
+        }
     }
 
     private var explanation: some View {
@@ -91,7 +107,7 @@ struct RequestView: View {
         guard let danger = request.danger else { return Text(request.note).foregroundStyle(Color.dim) }
         let warning = Text(danger.reason.warning)
         // The red words may be anywhere in a text that scrolls.
-        guard danger.isInBody || headlineSize == .scrolling else { return warning.foregroundStyle(Color.warning) }
+        guard danger.isOutOfSight || headlineSize == .scrolling else { return warning.foregroundStyle(Color.warning) }
         let excerpt = Text(danger.excerpt.leftToRight).font(.system(size: 13, design: .monospaced)).foregroundStyle(Color.danger)
         return Text("\(warning): \(excerpt)").foregroundStyle(Color.warning)
     }
@@ -100,15 +116,12 @@ struct RequestView: View {
         CodeText.size(of: request.headline, width: model.geometry.width - textLeading - PanelGeometry.padding, upTo: .large)
     }
 
-    private var bodySize: CodeText.Size {
-        CodeText.size(of: request.body ?? "", width: model.geometry.width - 2 * PanelGeometry.padding, upTo: .small)
-    }
-
     /// Says how much there is to read where not all of it is in sight.
     private var length: String? {
-        let scrolling = [(request.headline, headlineSize), (request.body ?? "", bodySize)].filter { $0.1 == .scrolling }
+        var scrolling = headlineSize == .scrolling ? [request.headline] : []
+        if let content = request.content, Self.isScrolling(content, width: model.geometry.width) { scrolling += content.texts }
         guard !scrolling.isEmpty else { return nil }
-        return switch PermissionRequest.length(of: scrolling.map(\.0)) {
+        return switch PermissionRequest.length(of: scrolling) {
         case .lines(let count): String(localized: "\(count) lines")
         case .characters(let count): String(localized: "\(count) characters")
         }
@@ -189,86 +202,6 @@ private struct Arrival: ViewModifier {
                 reduceMotion ? .easeOut(duration: 0.16) : .timingCurve(0.2, 0.8, 0.2, 1, duration: duration).delay(delay),
                 value: hasArrived
             )
-    }
-}
-
-/// A command, path or change. As large as it fits, and never cut off: what does not fit scrolls.
-private struct CodeText: View {
-    enum Size { case large, small, scrolling }
-
-    let text: String
-    var red: [Range<String.Index>] = []
-    let size: Size
-
-    private static let large = NSFont.monospacedSystemFont(ofSize: 17, weight: .medium)
-    private static let small = NSFont.monospacedSystemFont(ofSize: 13, weight: .regular)
-    private static let maxHeight: CGFloat = 160
-    private static let fade: CGFloat = 12
-
-    static func size(of text: String, width: CGFloat, upTo largest: Size) -> Size {
-        // Longer texts never fit, and measuring them takes time.
-        guard text.utf8.count <= 2000 else { return .scrolling }
-        func height(_ font: NSFont) -> CGFloat {
-            let size = CGSize(width: width, height: .greatestFiniteMagnitude)
-            return (drawn(text) as NSString).boundingRect(with: size, options: .usesLineFragmentOrigin, attributes: [.font: font]).height
-        }
-        if largest == .large, height(large) < lineHeight(large) * 3.5 { return .large }
-        return height(small) <= maxHeight ? .small : .scrolling
-    }
-
-    private static func lineHeight(_ font: NSFont) -> CGFloat { NSLayoutManager().defaultLineHeight(for: font) }
-
-    var body: some View {
-        switch size {
-        case .large:
-            code(Self.large).lineSpacing(24 - Self.lineHeight(Self.large))
-        case .small:
-            code(Self.small)
-        case .scrolling:
-            ScrollView {
-                code(Self.small).padding(.bottom, Self.fade)
-            }
-            .frame(height: Self.maxHeight)
-            // Text that runs out of sight fades instead of ending on a full line.
-            .mask {
-                VStack(spacing: 0) {
-                    Color.black
-                    LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom).frame(height: Self.fade)
-                }
-            }
-        }
-    }
-
-    /// A line may not end inside "--filter"; the joiner is invisible and only there for the layout.
-    private static func drawn(_ text: String) -> String {
-        text.replacing("-", with: "-\u{2060}").leftToRight
-    }
-
-    /// The marks around the red words cannot be in the text itself: signs like these are spelled out there.
-    private var colored: AttributedString {
-        var marked = ""
-        var index = text.startIndex
-        for part in red {
-            marked += text[index..<part.lowerBound] + "\u{1}" + text[part] + "\u{1}"
-            index = part.upperBound
-        }
-        marked += text[index...]
-
-        var result = AttributedString()
-        for (index, piece) in Self.drawn(marked).split(separator: "\u{1}", omittingEmptySubsequences: false).enumerated() {
-            var run = AttributedString(piece)
-            if !index.isMultiple(of: 2) { run.foregroundColor = .danger }
-            result += run
-        }
-        return result
-    }
-
-    private func code(_ font: NSFont) -> some View {
-        (red.isEmpty ? Text(Self.drawn(text)) : Text(colored))
-            .font(Font(font))
-            .foregroundStyle(.white)
-            .fixedSize(horizontal: false, vertical: true)
-            .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
