@@ -867,8 +867,9 @@ Files: create `App/Panel/NoticeView.swift`; change `PanelController.swift`, `Pan
 
 - **Several sessions in one app.** "In the agent's app" was too coarse: with many sessions in Claude Desktop a question of another one would have been gone after 20 s, unseen. The session you have written to last now counts as the one you are in.
 - **A request that outlives our hook** becomes a notice, also a permission request. Before, everything was gone from the screen after nine and a half minutes while the agent still waited.
+- **Questions with choices open only where you are not.** The owner, the same evening, in Zed with Claude Code in front: a panel over the very question was a nuisance. Now the eyes look out and blink instead, also beside Alcove, and every question can be put aside with "Later".
 - **Picks are kept in the core** (`ChoiceDraft`), so that the rules for ticking and going on have tests.
-- **Left for later:** a way to put a choice aside, and one to dismiss a notice for good without going there; no polling while the screen is locked; choices that differ only in letters which look alike are not told apart.
+- **Left for later:** a way to dismiss a notice for good without going there; no polling while the screen is locked; choices that differ only in letters which look alike are not told apart.
 
 ### Task 6: Real agents, the record and a review
 

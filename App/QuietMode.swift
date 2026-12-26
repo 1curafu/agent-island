@@ -51,7 +51,7 @@ final class QuietMode: NSObject {
             self, selector: #selector(giveKeyboardBack), name: NSApplication.didBecomeActiveNotification, object: nil
         )
         track {
-            (queue.isHeldBack ? queue.items.map(Reminder.Waiting.init) : []) + (queue.isQuiet ? notices.items.map(Reminder.Waiting.init) : [])
+            (queue.isHeldBack ? queue.items.map(Reminder.Waiting.init) : []) + (queue.isQuiet ? notices.items(besides: queue.items).map(Reminder.Waiting.init) : [])
         } apply: { reminder.show($0) }
         track { queue.current != nil || !notices.items.isEmpty } apply: { [weak self] in self?.keepLooking($0) }
     }
@@ -81,6 +81,7 @@ final class QuietMode: NSObject {
         queue.handBack { AgentApp.running($0.origin)?.processIdentifier == app.processIdentifier }
         appInFront = app
         notices.appCameToFront()
+        queue.putAway { [notices] in notices.isWith($0) }
         hasTakenKeyboard = false
     }
 

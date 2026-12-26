@@ -63,7 +63,16 @@ public final class RequestQueue {
     public var isHeldBack: Bool { isQuiet && !isOpened }
 
     /// The one to show.
-    public var onScreen: PermissionRequest? { isPaused || isHeldBack ? nil : current }
+    public var onScreen: PermissionRequest? { isPaused || isHeldBack ? nil : items.first { !putAway.contains($0.id) } }
+
+    /// Those that wait without being shown.
+    public var behindEyes: [PermissionRequest] { isHeldBack ? items : items.filter { putAway.contains($0.id) } }
+
+    /// Questions you need not see here, or not now. The agent's own window asks them as well.
+    private var putAway: Set<UUID> = []
+
+    /// Asked when a question comes. Where it says no, only the eyes tell of it.
+    @ObservationIgnored public var mayOpen: (PermissionRequest) -> Bool = { _ in true }
 
     /// Without one nobody can answer here, and Codex shows nothing in its terminal while our hook waits. So every request
     /// goes back to its agent at once.
@@ -104,9 +113,25 @@ public final class RequestQueue {
         arrivals[request.id] = now()
         // An agent that may not go on is worse off than one that asks something, also when that is on screen already.
         let place = request.choice == nil ? items.firstIndex { $0.choice != nil } ?? items.endIndex : items.endIndex
-        if place == items.startIndex { armsAt = nil }
-        items.insert(request, at: place)
+        change {
+            if request.isAskedInWindow, !mayOpen(request) { putAway.insert(request.id) }
+            items.insert(request, at: place)
+        }
     }
+
+    /// Another request on screen has to be looked at first.
+    private func change(_ change: () -> Void) {
+        let before = onScreen?.id
+        change()
+        if onScreen?.id != before { armsAt = nil }
+    }
+
+    /// Back behind the eyes, until you ask for it. Only what the agent's own window asks at the same time.
+    public func putAway(where isMeant: (PermissionRequest) -> Bool) {
+        change { putAway.formUnion(items.filter { $0.isAskedInWindow && isMeant($0) }.map(\.id)) }
+    }
+
+    public func putAway(_ id: UUID) { putAway { $0.id == id } }
 
     /// The panel has drawn this request. Only now does the time to look at it start.
     public func didShow(_ id: UUID) {
@@ -177,9 +202,12 @@ public final class RequestQueue {
         return answer(id, .allow)
     }
 
-    /// Shows what quiet mode holds back, until nothing waits any more.
+    /// Shows what quiet mode holds back, until nothing waits any more, and what has been put away.
     public func open() {
-        if isQuiet, !items.isEmpty { isOpened = true }
+        change {
+            if isQuiet, !items.isEmpty { isOpened = true }
+            putAway = []
+        }
     }
 
     /// The panel stands somewhere else now, where a click may have been on its way to another window.
@@ -253,9 +281,10 @@ public final class RequestQueue {
     }
 
     private func remove(_ id: UUID) -> ((HookDecision) -> Void)? {
-        let wasCurrent = id == current?.id
-        items.removeAll { $0.id == id }
-        if wasCurrent { armsAt = nil }
+        change {
+            items.removeAll { $0.id == id }
+            putAway.remove(id)
+        }
         if items.isEmpty { isOpened = false }
         arrivals[id] = nil
         return replies.removeValue(forKey: id)

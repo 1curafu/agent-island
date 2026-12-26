@@ -35,6 +35,8 @@ final class PanelModel {
     var item: Item?
     var outcome: Outcome?
     var gaze = Eyes.Gaze.ahead
+    /// Counts up for every blink that asks you to look.
+    var calls = 0
     /// The request that is fading out while the panel closes.
     var leaving: UUID?
     /// Others in the queue.
@@ -74,7 +76,7 @@ final class PanelModel {
     var usefulKeys: [Shortcut] {
         guard ![.hidden, .resting].contains(form), let item else { return [] }
         guard let draft = drafts[item.id] else { return [.allow, .deny] + (item.request?.lastingRule != nil ? [.always] : []) }
-        return draft.question.options.indices.map { .option($0 + 1) } + (draft.sendsAtOnce ? [] : [.allow])
+        return draft.question.options.indices.map { .option($0 + 1) } + (draft.sendsAtOnce ? [] : [.allow]) + [.deny]
     }
 
     init(geometry: PanelGeometry, holdTime: Duration) {
@@ -117,6 +119,10 @@ final class PanelController: NSObject {
     private var reaction: Task<Void, Never>?
     private var looking: Task<Void, Never>?
     private var staying: Task<Void, Never>?
+    /// The eyes look out for a moment, also where they may not stay.
+    private var peeking: Task<Void, Never>?
+    /// Those you have been told of, by the panel or by the eyes.
+    private var told: Set<UUID> = []
     /// The fade that takes the panel away. A new request makes it meaningless.
     private var leaving: UUID?
 
@@ -150,8 +156,8 @@ final class PanelController: NSObject {
         )
         track {
             Waiting(
-                requests: queue.items, request: queue.onScreen, isHeldBack: queue.isHeldBack, isPaused: queue.isPaused,
-                notices: notices.items, notice: notices.onScreen, behindNotice: notices.behindOnScreen,
+                requests: queue.items, request: queue.onScreen, requestsBehind: queue.behindEyes, isQuiet: queue.isQuiet, isPaused: queue.isPaused,
+                notices: notices.items(besides: queue.items), notice: notices.onScreen, behindNotice: notices.behindOnScreen,
                 hasDisplay: queue.hasDisplay, notchApps: notchApps.running
             )
         } apply: { [weak self] in self?.update($0) }
@@ -169,7 +175,8 @@ final class PanelController: NSObject {
 
     /// Everything that decides what the panel shows.
     private struct Waiting {
-        let requests: [PermissionRequest], request: PermissionRequest?, isHeldBack: Bool, isPaused: Bool
+        let requests: [PermissionRequest], request: PermissionRequest?, requestsBehind: [PermissionRequest]
+        let isQuiet: Bool, isPaused: Bool
         let notices: [Notice], notice: Notice?, behindNotice: Int
         let hasDisplay: Bool
         let notchApps: Set<String>
@@ -180,7 +187,12 @@ final class PanelController: NSObject {
         }
 
         /// How many the eyes stand for while nothing is open.
-        var behindEyes: Int { (isHeldBack ? requests.count : 0) + notices.count }
+        var behindEyes: Int { requestsBehind.count + notices.count }
+
+        /// Agents that do not go on without you. One that only ends with a question you see when you are there.
+        var isStuck: Set<UUID> {
+            Set(requestsBehind.map(\.id) + notices.filter { ![.question, .permission].contains($0.kind) }.map(\.id))
+        }
     }
 
     private func update(_ waiting: Waiting) {
@@ -191,9 +203,15 @@ final class PanelController: NSObject {
             arm(at: nil)
             if waiting.isPaused || !waiting.hasDisplay { return takeAway() }
             model.behindEyes = waiting.behindEyes
+            let isNews = !waiting.isStuck.isSubset(of: told)
+            told = waiting.isStuck
+            if isNews, !waiting.isQuiet { peek() }
             return close()
         }
         guard !lock.isAway() else { return }
+        told.insert(content.id)
+        peeking?.cancel()
+        peeking = nil
         defer { startLookingTime(of: content) }
         model.othersWaiting = waiting.request == nil ? waiting.behindNotice : waiting.requests.count - 1
         model.leaving = nil
@@ -233,6 +251,20 @@ final class PanelController: NSObject {
         window.addChildWindow(shadow, ordered: .below)
         shadow.alphaValue = Self.reducesMotion ? 0 : 1
         window.orderFrontRegardless()
+    }
+
+    /// Nothing opens, but somebody asks: the eyes look out and blink. Beside a notch app they go again after a moment.
+    private func peek() {
+        peeking?.cancel()
+        peeking = Task {
+            for pause in [600, 1700, 1700] {
+                do { try await Task.sleep(for: .milliseconds(pause)) } catch { return }
+                model.calls += 1
+            }
+            do { try await Task.sleep(for: .milliseconds(1500)) } catch { return }
+            peeking = nil
+            if model.form == .resting { leaveStrip() }
+        }
     }
 
     /// Only the eyes and a number look out beside the camera, until you ask to see what waits.
@@ -339,7 +371,7 @@ final class PanelController: NSObject {
     private func putAway(_ id: UUID) {
         guard model.isArmed, model.item?.id == id else { return }
         tap()
-        notices.putAway(id)
+        if model.item?.request == nil { notices.putAway(id) } else { queue.putAway(id) }
     }
 
     private func goThere(_ id: UUID) {
@@ -397,6 +429,8 @@ final class PanelController: NSObject {
                 pick(option, for: request.id)
             } else if shortcut == .allow, !draft.sendsAtOnce {
                 goOn(request.id)
+            } else if shortcut == .deny {
+                putAway(request.id)
             }
             return
         }
@@ -507,7 +541,7 @@ final class PanelController: NSObject {
 
     /// Back behind the eyes while somebody waits, otherwise altogether.
     private func leaveStrip() {
-        if model.behindEyes > 0, Self.mode(beside: notchApps).mayRest { rest() } else { hide() }
+        if model.behindEyes > 0, peeking != nil || Self.mode(beside: notchApps).mayRest { rest() } else { hide() }
     }
 
     /// Shows the answer for a moment, if the request that was open has got one here.
@@ -562,6 +596,8 @@ final class PanelController: NSObject {
     /// At once: a locked screen must not show what an agent wants to do.
     private func takeAway() {
         staying?.cancel()
+        peeking?.cancel()
+        peeking = nil
         gaze.stop()
         forgetAnswer()
         leaving = nil

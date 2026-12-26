@@ -97,7 +97,7 @@ private struct PanelEyes: View {
 
     var body: some View {
         let gesture = model.outcome.map { Eyes.Gesture(kind: $0.isAllowed ? .nod : .shake, id: $0.request) }
-        Eyes(look: look, gaze: model.gaze, gesture: gesture, height: Self.height)
+        Eyes(look: look, gaze: model.gaze, gesture: gesture, calls: model.calls, height: Self.height)
     }
 
     private var look: Eyes.Look {

@@ -37,7 +37,7 @@ final class MenuBarItem: NSObject, NSMenuDelegate {
         item.button?.image = MenuBarGlyph.image(filled: 0)
         item.button?.setAccessibilityTitle("Agent Island")
 
-        track { queue.items.count + notices.items.count } apply: { [weak self] in self?.show(waiting: $0) }
+        track { queue.items.count + notices.items(besides: queue.items).count } apply: { [weak self] in self?.show(waiting: $0) }
     }
 
     @objc private func showRequest() {
@@ -55,7 +55,7 @@ final class MenuBarItem: NSObject, NSMenuDelegate {
     func menuNeedsUpdate(_ menu: NSMenu) {
         let isHeldBack = queue.current != nil && queue.isHeldBack
         // Behind an open request it comes by itself.
-        request.isHidden = !isHeldBack && (queue.onScreen != nil || notices.items.isEmpty || notices.onScreen != nil)
+        request.isHidden = queue.onScreen != nil || notices.onScreen != nil || queue.behindEyes.isEmpty && notices.items.isEmpty
         request.title = isHeldBack ? String(localized: "Show request") : String(localized: "Show question")
         quietMode.state = quiet.isSwitchedOn ? .on : .off
         // Once refused, macOS never asks again, and a request held back would be silent without a word. That happens behind a

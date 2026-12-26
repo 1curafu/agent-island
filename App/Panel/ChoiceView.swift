@@ -103,6 +103,10 @@ private struct ChoicePage: View {
             ) {
                 if model.answer(item.id, .deferToAgent) { item.app?.bringForward() }
             }
+            .overlay(alignment: .trailing) {
+                LaterButton(key: showsKey(.deny) ? .deny : nil) { model.putAway(item.id) }
+                    .padding(.trailing, 12)
+            }
         }
     }
 
@@ -141,6 +145,29 @@ private struct ChoicePage: View {
     }
 
     private func showsKey(_ key: Shortcut) -> Bool { model.showsKeys && model.keys.contains(key) }
+}
+
+/// Back behind the eyes. Quiet, because it answers nothing.
+private struct LaterButton: View {
+    let key: Shortcut?
+    let action: () -> Void
+
+    @State private var isUnderPointer = false
+
+    var body: some View {
+        Button(action: action) {
+            KeyLabel(text: "Later", key: key)
+                .font(.system(size: 13.5, weight: .medium))
+                .foregroundStyle(isUnderPointer ? Color.white : .dim)
+                .animation(.easeOut(duration: 0.14), value: isUnderPointer)
+                .padding(.horizontal, 14)
+                .frame(height: ChoiceRow.minHeight)
+                .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .onHover { isUnderPointer = $0 }
+        .accessibilityHint("The question waits behind the eyes")
+    }
 }
 
 private struct ChoiceRow: View {

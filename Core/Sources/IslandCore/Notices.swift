@@ -14,6 +14,11 @@ public final class Notices {
     /// How many come after it.
     public var behindOnScreen: Int { max(unopened.count - 1, 0) }
 
+    /// Without those about something a request asks for as well.
+    public func items(besides requests: [PermissionRequest]) -> [Notice] {
+        items.filter { notice in !requests.contains(where: notice.isAbout) }
+    }
+
     /// Then nothing opens by itself.
     @ObservationIgnored public var isQuiet: () -> Bool = { false }
     /// The app something came from, and the one you are in, both by process.
@@ -64,9 +69,14 @@ public final class Notices {
     }
 
     /// Whether you are with this agent already, as far as anybody can tell.
-    private func isInFront(_ notice: Notice) -> Bool {
-        guard let app = appOf(notice.origin), app == appInFront() else { return false }
-        return sessions[app].map { $0 == notice.session } ?? true
+    private func isInFront(_ notice: Notice) -> Bool { isWith(notice.origin, notice.session) }
+
+    /// The same for a request.
+    public func isWith(_ request: PermissionRequest) -> Bool { isWith(request.origin, request.turn.session) }
+
+    private func isWith(_ origin: Origin, _ session: String?) -> Bool {
+        guard let app = appOf(origin), app == appInFront() else { return false }
+        return sessions[app].map { $0 == session } ?? true
     }
 
     /// Shows all of them once more, one after the other.

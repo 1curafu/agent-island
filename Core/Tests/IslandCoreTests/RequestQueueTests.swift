@@ -887,6 +887,63 @@ struct RequestQueueTests {
         #expect(PermissionRequest(message: ask(), connectionID: UUID())?.lastingRule == nil)
     }
 
+    // MARK: Behind the eyes
+
+    /// Somebody who is with the agent already sees the question there.
+    @Test func `a question need not open, and waits behind the eyes until you ask for it`() {
+        queue.mayOpen = { _ in false }
+        let id = addChoice("a")
+        #expect(queue.onScreen == nil && queue.current?.id == id && queue.behindEyes.map(\.id) == [id])
+        clock.advance(.seconds(1))
+        #expect(!queue.answer(id, .answer([[0]])))
+        queue.open()
+        #expect(queue.onScreen?.id == id && queue.behindEyes.isEmpty)
+        queue.didShow(id)
+        #expect(!queue.answer(id, .answer([[0]])))
+        clock.advance(.seconds(1))
+        #expect(queue.answer(id, .answer([[0]])))
+    }
+
+    /// Without it the agent may not go on, and Codex would show nothing at all.
+    @Test func `a permission request always opens`() {
+        queue.mayOpen = { _ in false }
+        let id = add("a")
+        #expect(queue.onScreen?.id == id && queue.behindEyes.isEmpty)
+        queue.putAway(id)
+        #expect(queue.onScreen?.id == id)
+    }
+
+    @Test func `later puts a question behind the eyes, and the next one comes`() {
+        let first = addChoice("a"), second = addChoice("b", ChoiceTests.input(ChoiceTests.question("Which size?", ["S", "M"])))
+        clock.advance(.seconds(1))
+        queue.putAway(first)
+        #expect(queue.onScreen?.id == second && queue.behindEyes.map(\.id) == [first])
+        // It has just come under the pointer.
+        #expect(!queue.answer(second, .answer([[0]])))
+        queue.didShow(second)
+        clock.advance(.seconds(1))
+        #expect(!queue.answer(first, .answer([[0]])))
+        #expect(queue.answer(second, .answer([[0]])))
+        #expect(queue.onScreen == nil && queue.items.count == 1)
+        queue.settle(by: message("PostToolBatch", nil))
+        #expect(queue.items.isEmpty && queue.behindEyes.isEmpty)
+    }
+
+    @Test func `going to the agent puts its question away, and only that`() {
+        let a = addChoice("a"), b = add("b")
+        queue.putAway { _ in true }
+        #expect(queue.onScreen?.id == b && queue.behindEyes.map(\.id) == [a])
+    }
+
+    @Test func `in quiet mode all of them are behind the eyes`() {
+        queue.isQuiet = true
+        addChoice("a")
+        add("b")
+        #expect(queue.behindEyes.count == 2 && queue.onScreen == nil)
+        queue.open()
+        #expect(queue.behindEyes.isEmpty && queue.onScreen != nil)
+    }
+
     // MARK: Access to apps
 
     /// Claude Code does not take an "allow" for it from a hook. A button that says so would lie, and one day it might not.

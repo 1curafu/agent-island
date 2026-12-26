@@ -46,6 +46,8 @@ struct Eyes: View {
     let look: Look
     var gaze = Gaze.ahead
     var gesture: Gesture?
+    /// They blink twice, quickly, whenever this counts up: somebody asks, but nothing opens.
+    var calls = 0
     let height: CGFloat
 
     @State private var blinks = 0
@@ -59,6 +61,15 @@ struct Eyes: View {
                 } keyframes: { _ in
                     LinearKeyframe(0.06, duration: 0.1)
                     LinearKeyframe(1, duration: 0.1)
+                }
+                .keyframeAnimator(initialValue: 1.0, trigger: reduceMotion ? 0 : calls) { eyes, openness in
+                    eyes.scaleEffect(y: openness)
+                } keyframes: { _ in
+                    LinearKeyframe(0.06, duration: 0.09)
+                    LinearKeyframe(1, duration: 0.09)
+                    LinearKeyframe(1, duration: 0.09)
+                    LinearKeyframe(0.06, duration: 0.09)
+                    LinearKeyframe(1, duration: 0.12)
                 }
             arcs(from: 9, bend: 8, color: .dim, isShown: look == .closed)
             arcs(from: 16, bend: -10, color: .white, isShown: look == .squinting)

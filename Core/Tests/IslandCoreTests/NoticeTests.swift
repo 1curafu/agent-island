@@ -195,6 +195,18 @@ struct NoticesTests {
         #expect(notices.onScreen?.session == "2")
     }
 
+    @Test func `the same holds for requests`() {
+        be(in: "T")
+        let asked = PermissionRequest(message: event("PermissionRequest", session: "1", tool: "Bash", input: .object(["command": "ls"])), connectionID: UUID())!
+        #expect(notices.isWith(asked))
+        notices.handle(event("UserPromptSubmit", session: "2", app: "T"))
+        #expect(!notices.isWith(asked))
+        notices.handle(event("UserPromptSubmit", session: "1", app: "T"))
+        #expect(notices.isWith(asked))
+        be(in: "other")
+        #expect(!notices.isWith(asked))
+    }
+
     @Test func `a subagent's prompt is not yours`() {
         be(in: "T")
         notices.handle(event("UserPromptSubmit", session: "1", app: "T"))
@@ -260,6 +272,9 @@ struct NoticesTests {
         #expect(notices.onScreen?.session == "1")
         notices.goTo(PermissionRequest(message: event("PermissionRequest", session: "1", tool: access, input: .null), connectionID: UUID())!)
         #expect(notices.onScreen?.session == "2" && notices.items.count == 2)
+        // One wish, told of twice.
+        let wish = PermissionRequest(message: event("PermissionRequest", session: "1", tool: access, input: .null), connectionID: UUID())!
+        #expect(notices.items(besides: [wish]).map(\.session) == ["2"] && notices.items(besides: []).count == 2)
         be(in: "T")
         notices.wasSeen(for: .seconds(20))
         #expect(notices.items.map(\.session) == ["2"])

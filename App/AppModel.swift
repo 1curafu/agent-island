@@ -17,6 +17,7 @@ final class AppModel {
     init() {
         queue = RequestQueue()
         quiet = QuietMode(queue: queue, notices: notices, mayRest: { [notchApps] in PanelController.mode(beside: notchApps).mayRest })
+        queue.mayOpen = { [notices] in !notices.isWith($0) }
         queue.onExpiry = { [notices] in notices.wentOn($0) }
         noticeWatch = NoticeWatch(notices: notices, quiet: quiet)
     }
