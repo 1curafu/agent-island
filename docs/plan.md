@@ -35,7 +35,7 @@ Decisions already made for later milestones, so nothing in milestone 1 blocks th
   | | Claude Code | Codex | Antigravity |
   |---|---|---|---|
   | A question in the last message | `Stop` has `last_assistant_message` | the same | `Stop` has only `transcriptPath`, in a format that is not described |
-  | A question with choices | `AskUserQuestion` reaches `PreToolUse` and, as seen, `PermissionRequest`; a hook can answer it | nothing for `request_user_input` | perhaps `PreToolUse` for `ask_question`; it cannot be answered |
+  | A question with choices | `AskUserQuestion` reaches `PreToolUse` and `PermissionRequest`, also in auto mode, and a hook can answer it (tried, see `checks.md`) | nothing for `request_user_input` | perhaps `PreToolUse` for `ask_question`; it cannot be answered |
   | Access to an app for computer use | not described; perhaps `PreToolUse` for the tool that asks | asked in its own window, no hook described | not mentioned |
   | Going on with your answer | `Stop`: `decision: block` with the answer as `reason`, only while the hook waits | the same | `decision: continue` with `reason` |
 
