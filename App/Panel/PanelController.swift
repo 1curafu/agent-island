@@ -185,6 +185,8 @@ final class PanelController: NSObject {
         forgetDrafts(except: waiting.requests.map(\.id) + [model.item?.id])
         guard let content = waiting.content else {
             staying?.cancel()
+            // The same notice may be opened again, and then its time starts anew.
+            arm(at: nil)
             if waiting.isPaused { return takeAway() }
             model.behindEyes = waiting.behindEyes
             return close()
