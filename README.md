@@ -45,7 +45,7 @@ Claude Code — `.claude/settings.local.json` in the project (use the full path 
 
 `PostToolUse` takes a request off the panel when you answer it in the terminal instead. Add the same entry under `PostToolUseFailure`, `PostToolBatch`, `Stop`, `SubagentStop`, `UserPromptSubmit`, `Interrupt` and `SessionEnd`; `Stop` also tells when Claude Code ends with a question. To hear when it wants to use apps on your Mac, add it once more under `PreToolUse`, with `"matcher": "mcp__computer-use__request_.*"`.
 
-Codex — `.codex/hooks.json` in the project, with `--agent codex` and the entries for `PermissionRequest`, `Stop` and `UserPromptSubmit`; then approve the hook with `/hooks`.
+Codex — `.codex/hooks.json` in the project, with `--agent codex` and the entries for `PermissionRequest`, `Stop`, `UserPromptSubmit` and `SessionEnd` (this one with a timeout of 3); then approve the hook with `/hooks`.
 
 If the app is not running, agents ask in their own window as usual.
 

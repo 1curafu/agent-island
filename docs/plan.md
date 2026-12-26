@@ -872,5 +872,5 @@ Files: create `App/Panel/NoticeView.swift`; change `PanelController.swift`, `Pan
 
 ### Task 6: Real agents, the record and a review
 
-- [ ] Claude Code in a terminal: a choice, several, one answered there and one here, a question in words, a plan; Claude Desktop with the owner, also for computer use; Codex: a question in words. Hooks to add for Claude Code: `SessionEnd`, and `PreToolUse` for `mcp__computer-use__request_.*`.
-- [ ] `design.md`, `architecture.md`, `checks.md`, `CHANGELOG.md`; an independent review of the branch; fixes, each with a test that failed first.
+- [x] Claude Code in a terminal: a choice, several, one answered there and one here, a question in words, a plan; Claude Desktop with the owner, also for computer use; Codex: a question in words. Hooks to add for Claude Code: `SessionEnd`, and `PreToolUse` for `mcp__computer-use__request_.*`.
+- [x] `design.md`, `architecture.md`, `checks.md`, `CHANGELOG.md`; an independent review of the branch; fixes, each with a test that failed first.
