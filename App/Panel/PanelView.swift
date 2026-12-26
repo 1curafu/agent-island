@@ -45,14 +45,14 @@ private struct PanelContent: View {
             } else if request.goesOnInWindow {
                 NoticeView(
                     item: item, agent: request.agent, project: request.project, headline: request.headline,
-                    note: request.note.isEmpty ? nil : request.note, content: request.content?.texts.joined(separator: "\n"), model: model
+                    note: request.note.isEmpty ? nil : request.note, model: model
                 )
             } else {
                 RequestView(item: item, request: request, model: model)
             }
         case .notice(let notice):
             NoticeView(
-                item: item, agent: notice.agent, project: notice.project, headline: notice.headline, note: notice.note, content: nil, model: model
+                item: item, agent: notice.agent, project: notice.project, headline: notice.headline, note: notice.note, model: model
             )
         }
     }

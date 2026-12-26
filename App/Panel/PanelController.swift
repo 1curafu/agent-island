@@ -345,8 +345,8 @@ final class PanelController: NSObject {
     private func goThere(_ id: UUID) {
         guard model.isArmed, let item = model.item, item.id == id else { return }
         if let request = item.request {
-            // What it asks for is decided there. This only lets it ask.
-            guard request.goesOnInWindow, answer(id, .allow) else { return }
+            // It asks there already, and only there it can be allowed.
+            guard request.goesOnInWindow, answer(id, .deferToAgent) else { return }
             notices.goTo(request)
         } else {
             tap()

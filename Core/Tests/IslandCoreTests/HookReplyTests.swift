@@ -85,8 +85,8 @@ struct HookReplyTests {
         #expect(try Sample.reply(.antigravity, .answer([[0]])) == Sample.failSafe(.antigravity))
     }
 
-    @Test(arguments: ["AskUserQuestion", "ExitPlanMode"], [HookDecision.allow, .allowAlways(rule: 0), .deferToAgent])
-    func `a question and a plan are never just allowed`(tool: String, decision: HookDecision) throws {
+    @Test(arguments: ["AskUserQuestion", "ExitPlanMode", "mcp__computer-use__request_access", "mcp__computer-use__request_full_control"], [HookDecision.allow, .allowAlways(rule: 0), .deferToAgent])
+    func `a question, a plan and access to apps are never just allowed`(tool: String, decision: HookDecision) throws {
         #expect(HookReply.output(for: try event(tool, Self.asked), decision: decision) == nil)
     }
 

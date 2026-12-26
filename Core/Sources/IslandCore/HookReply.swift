@@ -28,11 +28,11 @@ public enum HookReply {
         switch event.agent {
         case .claude, .codex:
             let call = ToolCall(agent: event.agent, payload: event.payload)
-            let isQuestion = PermissionRequest.isQuestion(call)
+            let mayBeAllowed = !PermissionRequest.isQuestion(call) && AppAccess(call, of: event.agent) == nil
             switch decision {
-            case .allow where !isQuestion: return permissionRequest(["behavior": "allow"])
+            case .allow where mayBeAllowed: return permissionRequest(["behavior": "allow"])
             case .deny(let message): return permissionRequest(["behavior": "deny", "message": .string(message ?? defaultMessage)])
-            case .allowAlways(let rule) where !isQuestion:
+            case .allowAlways(let rule) where mayBeAllowed:
                 // The entry comes from what the agent has sent. Nothing else can get into its settings.
                 guard let entry = event.suggestion(offeredAs: rule) else { return nil }
                 return permissionRequest(["behavior": "allow", "updatedPermissions": .array([entry])])

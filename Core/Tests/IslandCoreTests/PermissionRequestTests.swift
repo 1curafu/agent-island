@@ -462,35 +462,27 @@ struct PermissionRequestTests {
         return PermissionRequest(message: message, connectionID: UUID())
     }
 
-    /// Allowing it opens the question that counts, in the agent's window.
+    /// Only the agent's own window can give it, so what is shown here decides nothing and need not be complete.
     @Test func `a wish for an app is told in words`() throws {
-        let request = try #require(access(["apps": .array(["TextEdit"]), "reason": "To write a note"]))
-        #expect(request.headline == "Wants to use TextEdit" && request.note == "To write a note" && request.content == nil)
+        let request = try #require(access([
+            "apps": .array(["Notes"]), "reason": "To write a note", "_approval": "Notes: up to 24 hours. Claude can see, click, and type.",
+        ]))
+        #expect(request.headline == "Wants to use Notes" && request.note == "To write a note" && request.content == nil)
         #expect(request.goesOnInWindow && request.danger == nil && request.lastingRule == nil && request.choice == nil)
         let screen = try #require(access([:], tool: "mcp__computer-use__request_full_control"))
         #expect(screen.headline == "Wants to control the whole screen" && screen.goesOnInWindow && screen.note == "")
     }
 
-    @Test func `whatever else is asked for with it is shown`() throws {
-        let known = try #require(access([
-            "apps": .array(["TextEdit"]), "reason": "r", "clipboardRead": .bool(true), "clipboardWrite": .bool(true), "systemKeyCombos": .bool(true),
+    @Test func `several apps, the clipboard and system shortcuts`() throws {
+        let all = try #require(access([
+            "apps": .array(["TextEdit"]), "clipboardRead": .bool(true), "clipboardWrite": .bool(true), "systemKeyCombos": .bool(true),
         ]))
-        #expect(known.headline == "Wants to use TextEdit, the clipboard and system shortcuts" && known.content == nil)
-        let off = try #require(access(["apps": .array(["TextEdit"]), "clipboardRead": .bool(false), "systemKeyCombos": .bool(false)]))
-        #expect(off.headline == "Wants to use TextEdit" && off.content == nil)
-        let more = try #require(access(["apps": .array(["TextEdit"]), "reason": "r", "camera": .bool(true), "clipboardRead": "yes"]))
-        #expect(more.headline == "Wants to use TextEdit" && more.content?.texts.joined().contains("camera") == true)
-        #expect(more.content?.texts.joined().contains("clipboardRead") == true)
-        #expect(more.content?.texts.joined().contains("reason") == false)
-        // An app whose name cannot be read must not be passed over.
-        let odd = try #require(access(["apps": .array([.number(7)])]))
-        #expect(odd.headline == "Wants to use an app" && odd.content?.texts.joined().contains("7") == true)
-        let five = try #require(access(["apps": .array(["A", "B", "C", "D", "Terminal"])]))
-        #expect(five.headline == "Wants to use A, B, C, D and Terminal" && five.content == nil)
+        #expect(all.headline == "Wants to use TextEdit, the clipboard and system shortcuts")
+        #expect(try #require(access(["apps": .array(["TextEdit"]), "clipboardRead": .bool(false)])).headline == "Wants to use TextEdit")
+        #expect(try #require(access(["apps": .array([.number(7)])])).headline == "Wants to use an app")
+        #expect(try #require(access(["apps": .array(["A", "B", "C", "D", "Terminal"])])).headline == "Wants to use A, B, C, D and Terminal")
         let many = try #require(access(["apps": .array(["A", "B", "C", "D", "E", "F", "G", "H", "Terminal"])]))
-        #expect(many.headline == "Wants to use A, B, C, D, E, F, G and 2 more" && many.content?.texts.joined().contains("Terminal") == true)
-        let long = String(repeating: "x", count: 80)
-        #expect(try #require(access(["apps": .array([.string(long)])])).content?.texts.joined().contains(long) == true)
+        #expect(many.headline == "Wants to use A, B, C, D, E, F, G and 2 more")
     }
 
     @Test func `other tools and agents are as before`() throws {

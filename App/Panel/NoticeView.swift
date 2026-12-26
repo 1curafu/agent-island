@@ -2,15 +2,13 @@ import AppKit
 import IslandCore
 import SwiftUI
 
-/// An agent waits for you in its own window, or will when you allow it to ask: what it wants, and the way there.
+/// An agent waits for you in its own window: what it wants, and the way there.
 struct NoticeView: View {
     let item: PanelModel.Item
     let agent: AgentKind
     let project: String
     let headline: String
     let note: String?
-    /// What else has to be read first.
-    let content: String?
     let model: PanelModel
 
     @State private var hasArrived = false
@@ -38,13 +36,6 @@ struct NoticeView: View {
             .padding(.top, 14)
             .padding(.leading, PanelGeometry.textLeading)
             .padding(.trailing, PanelGeometry.padding)
-            if let content {
-                let width = model.geometry.width - 2 * PanelGeometry.padding, maxHeight = model.geometry.scrollHeight
-                CodeText(text: content, size: CodeText.size(of: content, width: width, maxHeight: maxHeight, upTo: .small), maxHeight: maxHeight)
-                    .padding(.horizontal, PanelGeometry.padding)
-                    .padding(.top, 14)
-                    .arriving(hasArrived, after: 0.09)
-            }
             buttons
                 .padding(.top, 18)
                 .padding([.horizontal, .bottom], 8)
@@ -80,7 +71,7 @@ struct NoticeView: View {
     private var way: LocalizedStringKey {
         // Inside tmux and the like nobody knows where the window is.
         switch (item.content, item.app?.name) {
-        case (.request, nil): "Allow"
+        case (.request, nil): "Answer there"
         case (.request, let name?): "Continue in \(name)"
         case (.notice, nil): "Got it"
         case (.notice(let notice), let name?):

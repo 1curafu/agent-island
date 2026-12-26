@@ -18,7 +18,7 @@ public struct PermissionRequest: Sendable, Equatable, Identifiable {
     public let lastingRule: LastingRule?
     /// Set when this is a question. Then it is answered by picking, and never allowed or denied.
     public let choice: Choice?
-    /// The tool does nothing but ask in the agent's own window, so that is where it goes on once this is allowed.
+    /// It can be refused here, but allowed only in the agent's own window.
     public let goesOnInWindow: Bool
     /// Where the agent runs, to find the app to answer in.
     public let origin: Origin
@@ -130,9 +130,10 @@ public struct PermissionRequest: Sendable, Equatable, Identifiable {
         switch decision {
         case .deferToAgent: true
         case .answer(let picks): choice?.accepts(picks) ?? false
-        case .allow, .deny: choice == nil
+        case .deny: choice == nil
+        case .allow: choice == nil && !goesOnInWindow
         // Only the rule on the panel can be meant, and a dangerous request has none.
-        case .allowAlways(let rule): choice == nil && lastingRule?.index == rule
+        case .allowAlways(let rule): choice == nil && !goesOnInWindow && lastingRule?.index == rule
         }
     }
 
@@ -179,7 +180,8 @@ public struct PermissionRequest: Sendable, Equatable, Identifiable {
         var subject = Subject.other
         if let edit = EditTool(tool, of: agent), let description = try describe(edit, input, cwd: cwd, fact: files.first) { return description }
         if let access = AppAccess(ToolCall(name: tool, input: input), of: agent) {
-            return (access.headline, try arguments(input, except: access.shown), access.reason ?? "", .other)
+            // All of it is in the window where it is decided.
+            return (access.headline, nil, access.reason ?? "", .other)
         }
         switch (agent, tool) {
         // "Monitor" can also listen to an address. Then it has no command.

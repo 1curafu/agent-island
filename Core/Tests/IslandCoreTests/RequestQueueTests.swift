@@ -887,6 +887,30 @@ struct RequestQueueTests {
         #expect(PermissionRequest(message: ask(), connectionID: UUID())?.lastingRule == nil)
     }
 
+    // MARK: Access to apps
+
+    /// Claude Code does not take an "allow" for it from a hook. A button that says so would lie, and one day it might not.
+    @Test(arguments: [HookDecision.allow, .allowAlways(rule: 0), .answer([[0]])])
+    func `access to an app cannot be given here, only refused or left to the agent`(decision: HookDecision) {
+        let payload: [String: JSONValue] = [
+            "cwd": "/work/app", "session_id": "s", "tool_name": "mcp__computer-use__request_access", "tool_input": .object(["apps": .array(["Notes"])]),
+        ]
+        let message = BridgeMessage(id: UUID(), agent: .claude, event: "PermissionRequest", needsReply: true, payload: .object(payload), origin: Origin())
+        for (last, answer) in [(HookDecision.deny(message: nil), "deny(message: nil)"), (.deferToAgent, "deferToAgent")] {
+            let id = UUID()
+            queue.enqueue(PermissionRequest(message: message, connectionID: id)!, reply: answers.record("a"))
+            show()
+            clock.advance(.seconds(1))
+            #expect(!queue.answer(id, decision))
+            #expect(!queue.confirm(id))
+            clock.advance(.seconds(2))
+            #expect(!queue.confirm(id))
+            #expect(queue.answer(id, last))
+            #expect(answers.all.last == "a: " + answer)
+        }
+        #expect(answers.all.count == 2)
+    }
+
     // MARK: Longer than our hook may wait
 
     @Test func `what Claude Code still asks in its window is not forgotten`() {
