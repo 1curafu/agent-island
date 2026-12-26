@@ -449,4 +449,53 @@ struct PermissionRequestTests {
     func `anything that is not a transcript's full path is left alone`(path: String) throws {
         #expect(try transcript(["session_id": "s", "transcript_path": .string(path)]) == nil)
     }
+
+    // MARK: Access to apps
+
+    private func access(_ input: [String: JSONValue], tool: String = "mcp__computer-use__request_access", agent: AgentKind = .claude) -> PermissionRequest? {
+        var payload: [String: JSONValue] = ["session_id": "s", "cwd": "/work/app", "tool_name": .string(tool), "tool_input": .object(input)]
+        let rule = JSONValue.object(["toolName": .string(tool)])
+        payload["permission_suggestions"] = .array([
+            .object(["type": "addRules", "behavior": "allow", "destination": "localSettings", "rules": .array([rule])]),
+        ])
+        let message = BridgeMessage(id: UUID(), agent: agent, event: "PermissionRequest", needsReply: true, payload: .object(payload), origin: Origin())
+        return PermissionRequest(message: message, connectionID: UUID())
+    }
+
+    /// Allowing it opens the question that counts, in the agent's window.
+    @Test func `a wish for an app is told in words`() throws {
+        let request = try #require(access(["apps": .array(["TextEdit"]), "reason": "To write a note"]))
+        #expect(request.headline == "Wants to use TextEdit" && request.note == "To write a note" && request.content == nil)
+        #expect(request.goesOnInWindow && request.danger == nil && request.lastingRule == nil && request.choice == nil)
+        let screen = try #require(access([:], tool: "mcp__computer-use__request_full_control"))
+        #expect(screen.headline == "Wants to control the whole screen" && screen.goesOnInWindow && screen.note == "")
+    }
+
+    @Test func `whatever else is asked for with it is shown`() throws {
+        let known = try #require(access([
+            "apps": .array(["TextEdit"]), "reason": "r", "clipboardRead": .bool(true), "clipboardWrite": .bool(true), "systemKeyCombos": .bool(true),
+        ]))
+        #expect(known.headline == "Wants to use TextEdit, the clipboard and system shortcuts" && known.content == nil)
+        let off = try #require(access(["apps": .array(["TextEdit"]), "clipboardRead": .bool(false), "systemKeyCombos": .bool(false)]))
+        #expect(off.headline == "Wants to use TextEdit" && off.content == nil)
+        let more = try #require(access(["apps": .array(["TextEdit"]), "reason": "r", "camera": .bool(true), "clipboardRead": "yes"]))
+        #expect(more.headline == "Wants to use TextEdit" && more.content?.texts.joined().contains("camera") == true)
+        #expect(more.content?.texts.joined().contains("clipboardRead") == true)
+        #expect(more.content?.texts.joined().contains("reason") == false)
+        // An app whose name cannot be read must not be passed over.
+        let odd = try #require(access(["apps": .array([.number(7)])]))
+        #expect(odd.headline == "Wants to use an app" && odd.content?.texts.joined().contains("7") == true)
+        let five = try #require(access(["apps": .array(["A", "B", "C", "D", "Terminal"])]))
+        #expect(five.headline == "Wants to use A, B, C, D and Terminal" && five.content == nil)
+        let many = try #require(access(["apps": .array(["A", "B", "C", "D", "E", "F", "G", "H", "Terminal"])]))
+        #expect(many.headline == "Wants to use A, B, C, D, E, F, G and 2 more" && many.content?.texts.joined().contains("Terminal") == true)
+        let long = String(repeating: "x", count: 80)
+        #expect(try #require(access(["apps": .array([.string(long)])])).content?.texts.joined().contains(long) == true)
+    }
+
+    @Test func `other tools and agents are as before`() throws {
+        #expect(try #require(access(["apps": .array(["TextEdit"])], tool: "mcp__other__request_access")).goesOnInWindow == false)
+        #expect(try #require(access(["apps": .array(["TextEdit"])], agent: .codex)).goesOnInWindow == false)
+        #expect(try #require(access(["x": .number(1)], tool: "mcp__computer-use__left_click")).goesOnInWindow == false)
+    }
 }

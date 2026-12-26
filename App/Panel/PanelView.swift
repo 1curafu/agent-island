@@ -42,10 +42,18 @@ private struct PanelContent: View {
         case .request(let request):
             if let draft = model.drafts[item.id] {
                 ChoiceView(item: item, request: request, draft: draft, model: model)
+            } else if request.goesOnInWindow {
+                NoticeView(
+                    item: item, agent: request.agent, project: request.project, headline: request.headline,
+                    note: request.note.isEmpty ? nil : request.note, content: request.content?.texts.joined(separator: "\n"), model: model
+                )
             } else {
                 RequestView(item: item, request: request, model: model)
             }
-        case .notice(let notice): NoticeView(item: item, notice: notice, model: model)
+        case .notice(let notice):
+            NoticeView(
+                item: item, agent: notice.agent, project: notice.project, headline: notice.headline, note: notice.note, content: nil, model: model
+            )
         }
     }
 }

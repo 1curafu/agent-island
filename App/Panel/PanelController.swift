@@ -344,8 +344,14 @@ final class PanelController: NSObject {
 
     private func goThere(_ id: UUID) {
         guard model.isArmed, let item = model.item, item.id == id else { return }
-        tap()
-        notices.goTo(id)
+        if let request = item.request {
+            // What it asks for is decided there. This only lets it ask.
+            guard request.goesOnInWindow, answer(id, .allow) else { return }
+            notices.goTo(request)
+        } else {
+            tap()
+            notices.goTo(id)
+        }
         item.app?.bringForward()
     }
 
@@ -397,6 +403,7 @@ final class PanelController: NSObject {
         switch shortcut {
         // Letting go of ⌃ or ⌥ first is letting go as well.
         case .allow where request.danger != nil: startHold(request.id) { [hotkeys] in hotkeys?.isHeld(.allow) ?? false }
+        case .allow where request.goesOnInWindow: goThere(request.id)
         case .allow: _ = answer(request.id, .allow)
         case .deny: _ = answer(request.id, .deny(message: nil))
         case .always where request.lastingRule != nil: model.ticked = model.ticked == request.id ? nil : request.id

@@ -19,7 +19,7 @@ struct ToolCall: Equatable {
         input = started.input
     }
 
-    private init(name: String?, input: JSONValue?) {
+    init(name: String?, input: JSONValue?) {
         self.name = name
         self.input = input
     }

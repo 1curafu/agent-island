@@ -88,6 +88,12 @@ public final class Notices {
         removeAll { $0.id == id }
     }
 
+    /// You go to its window, where the same thing is asked. That need not be told once more.
+    public func goTo(_ request: PermissionRequest) {
+        if let session = request.turn.session, let app = appOf(request.origin) { sessions[app] = session }
+        for notice in items where notice.isAbout(request) { putAway(notice.id) }
+    }
+
     public func removeAll(where isOver: (Notice) -> Bool) {
         for (notice, task) in coming where isOver(notice) { task.cancel() }
         coming.removeAll { isOver($0.notice) }

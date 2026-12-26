@@ -43,7 +43,7 @@ struct NoticeTests {
 
     @Test(arguments: [
         (JSONValue.array(["TextEdit"]), "Wants to use TextEdit"), (.array(["TextEdit", "Safari"]), "Wants to use TextEdit and Safari"),
-        (.array(["A", "B", "C"]), "Wants to use A, B and C"), (.array(["A", "B", "C", "D", "E"]), "Wants to use A, B, C and 2 more"),
+        (.array(["A", "B", "C"]), "Wants to use A, B and C"), (.array(["A", "B", "C", "D", "E"]), "Wants to use A, B, C, D and E"),
         (.array([.object(["displayName": "TextEdit"])]), "Wants to use TextEdit"), (.array([.object(["name": "TextEdit"])]), "Wants to use TextEdit"),
         (.array([.number(1)]), "Wants to use an app"), (.array([]), "Wants to use an app"), (.null, "Wants to use an app"),
         (.array(["Text\u{202E}Edit"]), "Wants to use Text⟨U+202E⟩Edit"),
@@ -250,6 +250,19 @@ struct NoticesTests {
         let first = notices.items[0].id
         notices.removeAll { $0.id == first }
         #expect(notices.items.count == 1 && notices.onScreen?.id == notices.items[0].id)
+    }
+
+    /// The panel leads there by itself then, and need not say so once more.
+    @Test func `allowing access takes you to the agent`() {
+        be(in: "other")
+        notices.handle(event("PreToolUse", session: "1", tool: access, input: .null))
+        ask(session: "2")
+        #expect(notices.onScreen?.session == "1")
+        notices.goTo(PermissionRequest(message: event("PermissionRequest", session: "1", tool: access, input: .null), connectionID: UUID())!)
+        #expect(notices.onScreen?.session == "2" && notices.items.count == 2)
+        be(in: "T")
+        notices.wasSeen(for: .seconds(20))
+        #expect(notices.items.map(\.session) == ["2"])
     }
 
     // MARK: A request that our hook could not wait for any longer

@@ -29,9 +29,6 @@ public struct Notice: Sendable, Equatable, Identifiable {
 
     public var session: String? { turn.session }
 
-    private static let screen = "mcp__computer-use__request_full_control"
-    private static let apps = ["mcp__computer-use__request_access", "mcp__computer-use__request_teach_access"]
-
     init?(message: BridgeMessage) {
         turn = Turn(message)
         // Without a session nobody could tell when it is over.
@@ -49,10 +46,9 @@ public struct Notice: Sendable, Equatable, Identifiable {
             (kind, headline, note) = (.choice, first.isEmpty ? "Has a question for you" : first.cut(to: 300), nil)
         case (.claude, "PermissionRequest", "ExitPlanMode"?):
             (kind, headline, note) = (.plan, "Has a plan for you to review", nil)
-        case (.claude, "PreToolUse", Self.screen?):
-            (kind, headline, note) = (.access, "Wants to control the whole screen", Self.reason(call.input))
-        case (.claude, "PreToolUse", let name?) where Self.apps.contains(name):
-            (kind, headline, note) = (.access, "Wants to use " + Self.names(call.input?["apps"]), Self.reason(call.input))
+        case (.claude, "PreToolUse", _):
+            guard let access = AppAccess(call, of: message.agent) else { return nil }
+            (kind, headline, note) = (.access, access.headline, access.reason)
         default: return nil
         }
         id = message.id
@@ -96,19 +92,5 @@ public struct Notice: Sendable, Equatable, Identifiable {
     /// Of one session's agent only the newest can be waiting.
     func isReplaced(by other: Notice) -> Bool { turn == other.turn }
 
-    private static func reason(_ input: JSONValue?) -> String? {
-        let words = input?["reason"]?.string?.prefix(1000).description.words ?? ""
-        return words.isEmpty ? nil : words.cut(to: 160)
-    }
-
-    private static func names(_ apps: JSONValue?) -> String {
-        guard case .array(let apps)? = apps, !apps.isEmpty else { return "an app" }
-        let names = apps.compactMap { ($0.string ?? $0["displayName"]?.string ?? $0["name"]?.string)?.prefix(200).description.words.cut(to: 60) }
-        guard names.count == apps.count, !names.contains("") else { return "an app" }
-        switch names.count {
-        case 1: return names[0]
-        case 2, 3: return names.dropLast().joined(separator: ", ") + " and " + names[names.count - 1]
-        default: return names.prefix(3).joined(separator: ", ") + " and \(names.count - 3) more"
-        }
-    }
+    func isAbout(_ request: PermissionRequest) -> Bool { turn == request.turn && tool == request.call.name }
 }

@@ -18,6 +18,8 @@ public struct PermissionRequest: Sendable, Equatable, Identifiable {
     public let lastingRule: LastingRule?
     /// Set when this is a question. Then it is answered by picking, and never allowed or denied.
     public let choice: Choice?
+    /// The tool does nothing but ask in the agent's own window, so that is where it goes on once this is allowed.
+    public let goesOnInWindow: Bool
     /// Where the agent runs, to find the app to answer in.
     public let origin: Origin
     /// Where Claude Code writes down that this call has started. Only the main agent's calls are found there.
@@ -86,7 +88,8 @@ public struct PermissionRequest: Sendable, Equatable, Identifiable {
         } else {
             self.content = content
         }
-        lastingRule = LastingRule.offered(agent: message.agent, payload: message.payload, danger: danger)
+        goesOnInWindow = AppAccess(call, of: message.agent) != nil
+        lastingRule = goesOnInWindow ? nil : LastingRule.offered(agent: message.agent, payload: message.payload, danger: danger)
         origin = message.origin
         self.call = call
         folder = cwd
@@ -175,6 +178,9 @@ public struct PermissionRequest: Sendable, Equatable, Identifiable {
     ) throws(TooLong) -> Description {
         var subject = Subject.other
         if let edit = EditTool(tool, of: agent), let description = try describe(edit, input, cwd: cwd, fact: files.first) { return description }
+        if let access = AppAccess(ToolCall(name: tool, input: input), of: agent) {
+            return (access.headline, try arguments(input, except: access.shown), access.reason ?? "", .other)
+        }
         switch (agent, tool) {
         // "Monitor" can also listen to an address. Then it has no command.
         case (.claude, "Bash"), (.codex, "Bash"), (.claude, "PowerShell"),
