@@ -51,7 +51,7 @@ public struct PermissionRequest: Sendable, Equatable, Identifiable {
     /// - Returns: `nil` when this cannot be decided with yes or no here; the caller leaves it to the agent.
     public init?(message: BridgeMessage, connectionID: UUID) {
         let call = ToolCall(agent: message.agent, payload: message.payload)
-        guard let tool = call.name, !tool.isEmpty, !["AskUserQuestion", "ExitPlanMode"].contains(tool) else { return nil }
+        guard let tool = call.name, !tool.isEmpty, !Self.isQuestion(call) else { return nil }
         let cwd = message.payload["cwd"]?.string
         let files = message.files ?? []
         guard let (headline, content, note, subject) = try? Self.describe(tool, call.input, by: message.agent, cwd: cwd, files: files),
@@ -89,6 +89,9 @@ public struct PermissionRequest: Sendable, Equatable, Identifiable {
         turn = Turn(message)
         transcriptPath = turn.isMainClaude ? message.payload["transcript_path"]?.string.flatMap(Self.transcript) : nil
     }
+
+    /// Neither yes nor no is an answer to these.
+    static func isQuestion(_ call: ToolCall) -> Bool { [Choice.tool, "ExitPlanMode"].contains(call.name) }
 
     /// Any program of this user can send a path, so nothing else is opened.
     private static func transcript(_ path: String) -> String? {
@@ -311,9 +314,7 @@ private extension String {
     var note: String? {
         // Only the start is read; agents can send megabytes.
         let start = unicodeScalars.prefix(1000)
-        // French and Japanese have spaces of their own. This text is not run, so they are just spaces.
-        let plain = start.map { $0.properties.generalCategory == .spaceSeparator ? " " : String($0) }.joined()
-        let words = plain.visible.split { $0.isWhitespace }.joined(separator: " ")
+        let words = String(String.UnicodeScalarView(start)).words
         guard !words.isEmpty else { return nil }
         let isCut = start.endIndex < unicodeScalars.endIndex
         return words.count > 120 || isCut ? words.prefix(119) + "…" : words

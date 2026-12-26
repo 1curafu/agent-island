@@ -17,7 +17,10 @@ struct WireTests {
         #expect(try Wire.decode(BridgeMessage.self, from: Wire.encode(sent)) == sent)
     }
 
-    @Test(arguments: [HookDecision.allow, .allowAlways(rule: 0), .allowAlways(rule: 3), .deny(message: "no"), .deny(message: nil), .deferToAgent])
+    @Test(arguments: [
+        HookDecision.allow, .allowAlways(rule: 0), .allowAlways(rule: 3), .answer([[0]]), .answer([[1], [0, 2]]), .deny(message: "no"),
+        .deny(message: nil), .deferToAgent,
+    ])
     func `a decision survives the trip`(decision: HookDecision) throws {
         let sent = AppMessage.decision(id: id, decision)
         #expect(try Wire.decode(AppMessage.self, from: Wire.encode(sent)) == sent)
@@ -40,6 +43,9 @@ struct WireTests {
         #expect(json == .object(["v": .number(1), "id": .string(id.uuidString), "type": "decision", "decision": "defer"]))
         let rule = try JSONDecoder().decode(JSONValue.self, from: Wire.encode(AppMessage.decision(id: id, .allowAlways(rule: 2))))
         #expect(rule == .object(["v": .number(1), "id": .string(id.uuidString), "type": "decision", "decision": "allow", "rule": .number(2)]))
+        let answer = try JSONDecoder().decode(JSONValue.self, from: Wire.encode(AppMessage.decision(id: id, .answer([[1], [0, 2]]))))
+        #expect(answer["decision"] == "answer")
+        #expect(answer["picks"] == .array([.array([.number(1)]), .array([.number(0), .number(2)])]))
     }
 
     @Test(arguments: [
@@ -54,6 +60,11 @@ struct WireTests {
         #"{"v":1,"id":"ID","type":"decision","decision":"allow","rule":null}"#,
         #"{"v":1,"id":"ID","type":"decision","decision":"allow","rule":true}"#,
         #"{"v":1,"id":"ID","type":"decision","decision":"allow","rule":99999999999999999999}"#,
+        #"{"v":1,"id":"ID","type":"decision","decision":"answer"}"#,
+        #"{"v":1,"id":"ID","type":"decision","decision":"answer","picks":null}"#,
+        #"{"v":1,"id":"ID","type":"decision","decision":"answer","picks":[0]}"#,
+        #"{"v":1,"id":"ID","type":"decision","decision":"answer","picks":[["0"]]}"#,
+        #"{"v":1,"id":"ID","type":"decision","decision":"answer","picks":[[0.5]]}"#,
         "",
     ])
     func `an app message we do not understand is refused`(template: String) {

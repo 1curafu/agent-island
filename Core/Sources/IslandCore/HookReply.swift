@@ -5,13 +5,15 @@ public enum HookDecision: Sendable, Equatable {
     /// Allows it and tells the agent not to ask again. The number is the place of the rule among the suggestions of the request.
     case allowAlways(rule: Int)
     case deny(message: String?)
+    /// Answers a `Choice`: for each question the numbers of what was picked.
+    case answer([[Int]])
     /// Allows nothing: the agent asks in its own window.
     case deferToAgent
 
     public var allows: Bool {
         switch self {
         case .allow, .allowAlways: true
-        case .deny, .deferToAgent: false
+        case .deny, .answer, .deferToAgent: false
         }
     }
 }
@@ -25,21 +27,27 @@ public enum HookReply {
 
         switch event.agent {
         case .claude, .codex:
+            let call = ToolCall(agent: event.agent, payload: event.payload)
+            let isQuestion = PermissionRequest.isQuestion(call)
             switch decision {
-            case .allow: return permissionRequest(["behavior": "allow"])
+            case .allow where !isQuestion: return permissionRequest(["behavior": "allow"])
             case .deny(let message): return permissionRequest(["behavior": "deny", "message": .string(message ?? defaultMessage)])
-            case .allowAlways(let rule):
+            case .allowAlways(let rule) where !isQuestion:
                 // The entry comes from what the agent has sent. Nothing else can get into its settings.
                 guard let entry = event.suggestion(offeredAs: rule) else { return nil }
                 return permissionRequest(["behavior": "allow", "updatedPermissions": .array([entry])])
-            case .deferToAgent: return nil
+            case .answer(let picks):
+                // Put together from what the agent has sent, and only for the tool that does nothing but ask.
+                guard event.agent == .claude, call.name == Choice.tool, let input = Choice.input(call.input, answeredWith: picks) else { return nil }
+                return permissionRequest(["behavior": "allow", "updatedInput": input])
+            case .allow, .allowAlways, .deferToAgent: return nil
             }
         case .antigravity:
             switch decision {
             case .allow: return text(["decision": "auto_approve"]) ?? antigravityFailSafe
             case .deny(let message): return text(["decision": "deny", "reason": .string(message ?? defaultMessage)]) ?? antigravityFailSafe
             // Never "ask" and never silence: in Auto mode both let the command run.
-            case .deferToAgent, .allowAlways: return antigravityFailSafe
+            case .deferToAgent, .allowAlways, .answer: return antigravityFailSafe
             }
         }
     }
