@@ -18,7 +18,7 @@ _Written 2026-12-23. Milestone 1 is done; milestone 2 was planned and approved o
 |---|---|---|
 | **1. A real request, answered** | Claude Code and Codex in a test folder ask, a panel appears at the top, Allow / Deny works | core package, bridge with every fail-safe path, socket server, queue, plain panel, menu bar icon |
 | **2. The panel as designed** | It looks and moves like the mockups | shape morph with the wing edge, the eyes' flight and moods, three display modes, Alcove, hotkeys, hold-to-allow for dangerous commands, diffs, "Don't ask again" (Claude Code), quiet mode, Reduce Motion |
-| **3. Who is doing what** | Overview of all sessions, "done" notifications, a click opens the agent's window | session store, our own menu, overview, notifications, window focus |
+| **3. Who is doing what** | Overview of all sessions, "done" notifications, word when an agent asks you something in plain text, a click opens the agent's window | session store, our own menu, overview, notifications, window focus |
 | **4. Set up without a terminal** | "Connect agents" adds and removes hooks safely; settings; Antigravity | hook installer, our own settings window with the live panel, close ≠ quit, launch at login, Antigravity |
 | **5. Release** | A signed app others can install, then the website | Live Activities for PROLED Macs, app icon, Developer ID and notarization, distribution choice, and everything around the app (list below) |
 
@@ -30,6 +30,18 @@ Decisions already made for later milestones, so nothing in milestone 1 blocks th
 - **Bridge checks the app's signature (5).** Needs the Developer ID.
 - **Menu (3) and settings window (4)** are drawn by us, see `docs/design.md`; keyboard and VoiceOver support are part of the task, not a later polish. Until then the icon has a plain `NSMenu`.
 - **Status events (3).** Installed with `"async": true` for Claude Code and Codex, so they never slow the agent down.
+- **An agent asks you something (3).** A wish of the owner, 2026-12-26: in an automatic mode hardly any permission request comes, but agents still stop with a question in plain words, a choice, or a wish to use the computer. The panel then says who asks and what, in amber, and a click opens the agent's window. What the documentation of 2026-12-26 offers, each to be tried on the stand before it is built:
+
+  | | Claude Code | Codex | Antigravity |
+  |---|---|---|---|
+  | A question in the last message | `Stop` has `last_assistant_message` | the same | `Stop` has only `transcriptPath`, in a format that is not described |
+  | A question with choices | `AskUserQuestion` reaches `PreToolUse` and, as seen, `PermissionRequest`; a hook can answer it | nothing for `request_user_input` | perhaps `PreToolUse` for `ask_question`; it cannot be answered |
+  | Access to an app for computer use | not described; perhaps `PreToolUse` for the tool that asks | asked in its own window, no hook described | not mentioned |
+  | Going on with your answer | `Stop`: `decision: block` with the answer as `reason`, only while the hook waits | the same | `decision: continue` with `reason` |
+
+  - Whether a last message is a question is decided on this Mac, from its last lines, in any language. A wrong guess costs a reminder too many or too few, never an "allow".
+  - The first version shows and opens the window. Answering in the panel comes after it, if at all: the agent looks busy as long as its `Stop` hook waits.
+  - The text can hold anything: it is shown, not kept, and a notification does not quote it.
 - **Antigravity (4).** The `PreToolUse` matcher lists only tools that change something (`run_command`, `write_file`, `edit_file`, `call_mcp_tool`, `mcp_.*`, `browser_.*`); reading files never involves us. A missing or crashed bridge counts as "allow" there, so the hook command itself needs a shell fallback that prints `force_ask`.
 - **Languages.** Strings go through a String Catalog; English first, Russian in milestone 4.
 
