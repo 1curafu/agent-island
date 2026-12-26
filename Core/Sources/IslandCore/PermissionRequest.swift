@@ -266,7 +266,7 @@ public struct PermissionRequest: Sendable, Equatable, Identifiable {
         return path.hasPrefix(folder) && !rest.isEmpty ? String(rest) : path
     }
 
-    private static func folderName(_ cwd: String?) -> String? {
+    static func folderName(_ cwd: String?) -> String? {
         guard let cwd, !cwd.isEmpty else { return nil }
         return cwd.split(separator: "/").last.map(String.init) ?? "/"
     }
@@ -309,7 +309,7 @@ struct CallID: Equatable {
 }
 
 /// Who asked. A subagent shares the session with the main agent but works on its own.
-private struct Turn: Equatable {
+struct Turn: Equatable {
     let agent: AgentKind
     let session: String?
     let subagent: String?

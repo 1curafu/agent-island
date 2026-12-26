@@ -114,4 +114,25 @@ struct HookEventTests {
         let json = #"{"hook_event_name":"PostToolUse","tool_response":{"n":1234567890123456789012345678901234567890,"a":1,"a":2}}"#
         #expect(try HookEvent(agent: .claude, json: Data(json.utf8)).name == "PostToolUse")
     }
+
+    // MARK: Last words
+
+    private func event(_ fields: [String: JSONValue], agent: AgentKind = .claude) throws -> HookEvent {
+        try HookEvent(agent: agent, json: JSONEncoder().encode(JSONValue.object(fields)))
+    }
+
+    @Test func `of the last message only the end goes to the app, and only when the agent stops`() throws {
+        let text = String(repeating: "a", count: 5000) + " Merge it?"
+        let stop = try event(["hook_event_name": "Stop", "last_assistant_message": .string(text)])
+        #expect(stop.payload["last_assistant_message"] == .string(String(text.suffix(4000))))
+        for name in ["SubagentStop", "PostToolUse", "Whatever"] {
+            #expect(try event(["hook_event_name": .string(name), "last_assistant_message": .string(text)]).payload["last_assistant_message"] == nil)
+        }
+        #expect(try event(["hook_event_name": "Stop", "last_assistant_message": .number(1)]).payload["last_assistant_message"] == nil)
+    }
+
+    @Test func `what runs in the background stays with the agent`() throws {
+        let stop = try event(["hook_event_name": "Stop", "session_crons": .array([.object(["prompt": "secret"])]), "background_tasks": .array(["x"])])
+        #expect(stop.payload == .object(["hook_event_name": "Stop"]))
+    }
 }
