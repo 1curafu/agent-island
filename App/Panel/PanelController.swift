@@ -56,6 +56,7 @@ final class PanelModel {
 /// Shows the current request at the top of the screen and takes it away again.
 final class PanelController: NSObject {
     private let queue: RequestQueue
+    private let lock: ScreenLock
     private let notchApps: NotchApps
     private let model: PanelModel
     private let window: NotchPanel
@@ -66,18 +67,20 @@ final class PanelController: NSObject {
     private var arming: Task<Void, Never>?
     private var holding: Task<Void, Never>?
     private var reaction: Task<Void, Never>?
-    private var modifiers: Task<Void, Never>?
+    private var looking: Task<Void, Never>?
     /// The fade that takes the panel away. A new request makes it meaningless.
     private var leaving: UUID?
 
-    init(queue: RequestQueue, notchApps: NotchApps = NotchApps()) {
+    init(queue: RequestQueue, lock: ScreenLock, notchApps: NotchApps = NotchApps()) {
         self.queue = queue
+        self.lock = lock
         self.notchApps = notchApps
         let mode = Self.mode(beside: notchApps)
         model = PanelModel(geometry: PanelGeometry(screen: Self.screen, shape: mode.shape), holdTime: queue.holdTime)
         window = NotchPanel(content: PanelView(model: model))
         gaze = PanelGaze(model: model, view: window.contentView)
         super.init()
+        queue.hasDisplay = Self.screen != nil
         hotkeys = Hotkeys { [weak self] in self?.press($0) } onRelease: { [weak self] in if $0 == .allow { self?.endHold() } }
         model.answer = { [weak self] in self?.answer($0, $1) ?? false }
         model.hold = { [weak self] in $1 ? self?.startHold($0) : self?.endHold() }
@@ -102,7 +105,7 @@ final class PanelController: NSObject {
 
     private func update(_ request: PermissionRequest?, count: Int, isPaused: Bool) {
         guard let request else { return isPaused ? takeAway() : close() }
-        guard !ScreenLock.isLocked else { return queue.isPaused = true }
+        guard !lock.isAway() else { return }
         defer { startLookingTime(of: request.id) }
         model.othersWaiting = count - 1
         model.leaving = nil
@@ -140,8 +143,8 @@ final class PanelController: NSObject {
     // MARK: The answer
 
     private func answer(_ id: UUID, _ decision: HookDecision) -> Bool {
-        // The notification about the lock may still be on its way.
-        guard decision == .deferToAgent || !ScreenLock.isLocked else { return false }
+        // The report of a lock may still be on its way.
+        guard decision == .deferToAgent || !lock.isAway() else { return false }
         var decision = decision
         if decision == .allow, model.ticked == id, let item = model.item, item.id == id, let rule = item.request.lastingRule {
             decision = .allowAlways(rule: rule.index)
@@ -163,7 +166,7 @@ final class PanelController: NSObject {
     /// Allows as soon as it has been held for long enough, without waiting for the finger to leave.
     private func startHold(_ id: UUID, while isHeld: @escaping () -> Bool = { true }) {
         endHold()
-        guard !ScreenLock.isLocked, queue.startHold(id) else { return }
+        guard !lock.isAway(), queue.startHold(id) else { return }
         model.held = id
         holding = Task {
             while isHeld(), queue.keepHold() {
@@ -199,10 +202,11 @@ final class PanelController: NSObject {
     private func setKeys(for form: PanelForm, hasRule: Bool) {
         // Also while the answer is shown: a second press right after the first must not reach the app in front.
         hotkeys.set(form == .hidden ? [] : [.allow, .deny] + (hasRule ? [.always] : []))
-        modifiers?.cancel()
+        looking?.cancel()
         guard form == .open else { return }
-        modifiers = Task {
-            while !Task.isCancelled {
+        looking = Task {
+            // The panel would otherwise lie on the lock screen until the lock has been reported.
+            while !Task.isCancelled, await !lock.isLocked() {
                 let areDown = Hotkeys.areModifiersDown
                 if areDown != model.showsKeys { model.showsKeys = areDown }
                 try? await Task.sleep(for: .milliseconds(50))
@@ -212,7 +216,7 @@ final class PanelController: NSObject {
 
     /// A press that cannot be held. The first one only asks for another.
     private func confirm(_ id: UUID) {
-        guard !ScreenLock.isLocked, model.item?.id == id, model.isArmed else { return }
+        guard !lock.isAway(), model.item?.id == id, model.isArmed else { return }
         if queue.confirm(id) {
             didAnswer(id, .allow)
         } else {
@@ -364,12 +368,12 @@ final class PanelController: NSObject {
     // MARK: Place
 
     /// The screen with a notch, otherwise the one you are working on.
-    private static var screen: NSScreen {
-        NSScreen.screens.first(where: \.hasNotch) ?? NSScreen.main ?? NSScreen.screens[0]
+    private static var screen: NSScreen? {
+        NSScreen.screens.first(where: \.hasNotch) ?? NSScreen.main ?? NSScreen.screens.first
     }
 
     private static func mode(beside apps: NotchApps) -> DisplayMode {
-        .resolve(hasNotch: screen.hasNotch, running: apps.running)
+        .resolve(hasNotch: screen?.hasNotch ?? false, running: apps.running)
     }
 
     private var target: PanelMotion.Target {
@@ -382,8 +386,10 @@ final class PanelController: NSObject {
     }
 
     @objc private func place() {
-        guard !NSScreen.screens.isEmpty else { return }
-        let geometry = PanelGeometry(screen: Self.screen, shape: Self.mode(beside: notchApps).shape)
+        let screen = Self.screen
+        queue.hasDisplay = screen != nil
+        guard let screen else { return takeAway() }
+        let geometry = PanelGeometry(screen: screen, shape: Self.mode(beside: notchApps).shape)
         model.geometry = geometry
         // Room for the spring to overshoot.
         let size = CGSize(width: geometry.width + 48, height: min(geometry.maxHeight, 640))

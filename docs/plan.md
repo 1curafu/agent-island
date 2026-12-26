@@ -384,7 +384,7 @@ Each is looked at first in its task, before anything is built on it. None of the
 | The transcript names a started command within a second (1) | CLI: yes, timed once. Claude Desktop: the line is there, not timed | Milestone 1's behaviour: the request leaves when the command ends |
 | ⌃⌥ can be read without a permission, and letting go of ⌃ or ⌥ first ends a hold (5) | Yes, with real keys. The letter's key cannot: an app in the background is told that it is up | Keys always shown on the buttons; no hold by key, only by mouse |
 | The bridge may read a project in Documents without a question from macOS (7) | Not tried | No line numbers |
-| The system says itself that the screen saver runs (9) | Not tried | A report counts for 10 s |
+| The system says itself that the screen saver runs (9) | Yes, by private API that only reads | A report counts for 10 s |
 | A full-screen film, show or call keeps the display awake under its own name (10) | Only for other programs | Quiet mode by the switch alone |
 | The wing, the shadow and the blur hold 120 Hz (2) | Not tried | The shadow goes first, then the blur |
 
@@ -708,13 +708,13 @@ public struct DisplayMode: Sendable, Equatable {
 
 **Files:** create `SessionState.swift`; modify `LockWatch.swift`, `App/ScreenLock.swift`, `PanelController.swift`, `RequestQueue.swift`, `AppModel.swift`; tests `LockWatchTests.swift`, `SessionStateTests.swift`, `RequestQueueTests.swift`.
 
-**Produces:** `SessionState.isAway(session: [String: Any]?, saverIsRunning: Bool) -> Bool`; `RequestQueue.hasDisplay: Bool`.
+**Produces:** `SessionState.isAway(session: [String: Any]?, displayIsAsleep: Bool, saverIsRunning: @autoclosure () -> Bool) -> Bool`; `RequestQueue.hasDisplay: Bool`.
 
-- [ ] **Step 1: Find the signal:** with the owner, start the screen saver without a lock and write down what the system itself says while it runs (processes, windows at the saver's level). `com.apple.screensaver.didstart` alone is not enough: any program can post it. If there is no such signal, a report of the saver counts for 10 s, as a report of a lock does.
-- [ ] **Step 2: Failing tests:** locked, no session, another user's session in front (`kCGSSessionOnConsoleKey` is false) or the saver running → away, and while away `.allow` and `.deny` return `false`; the half second starts again afterwards. Without a display every request, waiting or new, is handed back at once: Codex shows nothing in its terminal while a hook waits.
-- [ ] **Step 3:** run → fails. **Step 4: Implement**, with the session notifications of `NSWorkspace`; `PanelController` starts without a screen and shows itself when one appears.
-- [ ] **Step 5: By hand:** saver with a request open and arriving; switch to another user and back; start with no display (virtual displays of the test stand).
-- [ ] **Step 6: Commit** `Hold requests back while nobody can see them`.
+- [x] **Step 1: Find the signal:** with the owner, start the screen saver without a lock and write down what the system itself says while it runs (processes, windows at the saver's level). `com.apple.screensaver.didstart` alone is not enough: any program can post it. If there is no such signal, a report of the saver counts for 10 s, as a report of a lock does. Found: `SACScreenSaverIsRunning` in the private `login.framework`. Added: a display that is asleep counts as well, because the click that wakes it could hit "Allow" where the lock comes later.
+- [x] **Step 2: Failing tests:** locked, no session, another user's session in front (`kCGSSessionOnConsoleKey` is false) or the saver running → away, and while away `.allow` and `.deny` return `false`; the half second starts again afterwards. Without a display every request, waiting or new, is handed back at once: Codex shows nothing in its terminal while a hook waits.
+- [x] **Step 3:** run → fails. **Step 4: Implement**, with the session notifications of `NSWorkspace`; `PanelController` starts without a screen and shows itself when one appears.
+- [x] **Step 5: By hand:** saver with a request open and arriving; switch to another user and back; start with no display (virtual displays of the test stand). Switching users could not be tried: the Mac has one account.
+- [x] **Step 6: Commit** `Hold requests back while nobody can see them`.
 
 ### Task 10: Quiet mode
 

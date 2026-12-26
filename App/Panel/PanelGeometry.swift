@@ -25,9 +25,10 @@ struct PanelGeometry: Equatable {
     let anchor: CGPoint
     let maxHeight: CGFloat
 
-    init(screen: NSScreen, shape: DisplayMode.Shape) {
-        let frame = screen.frame
-        if shape == .notch, let left = screen.auxiliaryTopLeftArea, let right = screen.auxiliaryTopRightArea {
+    /// - Parameter screen: `nil` while no display is connected. Then the panel does not come out.
+    init(screen: NSScreen?, shape: DisplayMode.Shape) {
+        let frame = screen?.frame ?? .zero, visibleFrame = screen?.visibleFrame ?? .zero
+        if shape == .notch, let screen, let left = screen.auxiliaryTopLeftArea, let right = screen.auxiliaryTopRightArea {
             let notch = CGSize(width: frame.width - left.width - right.width, height: screen.safeAreaInsets.top)
             self.notch = notch
             width = max(480, notch.width + 200)
@@ -37,9 +38,9 @@ struct PanelGeometry: Equatable {
             notch = nil
             width = 480
             topRow = 38
-            anchor = CGPoint(x: frame.midX, y: screen.visibleFrame.maxY - 8)
+            anchor = CGPoint(x: frame.midX, y: visibleFrame.maxY - 8)
         }
-        maxHeight = anchor.y - screen.visibleFrame.minY
+        maxHeight = anchor.y - visibleFrame.minY
     }
 
     /// The width of a name beside the camera.

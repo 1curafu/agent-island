@@ -19,8 +19,12 @@ final class PanelAnimator: NSObject {
     }
 
     /// Goes there from wherever the panel is now, at the speed it has now.
-    func move(to target: PanelMotion.Target, on screen: NSScreen) {
+    func move(to target: PanelMotion.Target, on screen: NSScreen?) {
         guard target != motion.target else { return }
+        guard let screen else {
+            jump(to: target)
+            return onRest()
+        }
         motion.target = target
         guard link == nil else { return }
         // The clock of the screen and not of the view: that one stands still while the system believes that

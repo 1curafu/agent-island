@@ -159,6 +159,25 @@ struct RequestQueueTests {
         #expect(answers.all == ["a: allow"])
     }
 
+    /// Codex shows nothing in its terminal while we wait, and here nobody could see it either.
+    @Test func `without a display every request goes back at once`() {
+        add("a")
+        add("b")
+        queue.hasDisplay = false
+        #expect(answers.all == ["a: deferToAgent", "b: deferToAgent"])
+        let c = UUID()
+        queue.enqueue(PermissionRequest(message: message("PermissionRequest", "c"), connectionID: c)!, reply: answers.record("c"))
+        #expect(answers.all.last == "c: deferToAgent" && answers.all.count == 3)
+        #expect(queue.items.isEmpty)
+        #expect(!queue.answer(c, .allow))
+
+        queue.hasDisplay = true
+        let d = add("d")
+        clock.advance(.seconds(1))
+        #expect(queue.answer(d, .allow))
+        #expect(answers.all.last == "d: allow")
+    }
+
     @Test func `quitting leaves everything to the agents`() {
         add("a")
         add("b")

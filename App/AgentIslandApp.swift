@@ -14,7 +14,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let model = AppModel()
     private var menuBarItem: MenuBarItem?
     private var panel: PanelController?
-    private var screenLock: ScreenLock?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         do {
@@ -27,9 +26,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return NSApp.terminate(nil)
         }
         let queue = model.queue
-        screenLock = ScreenLock { queue.isPaused = $0 }
         menuBarItem = MenuBarItem(queue: queue)
-        panel = PanelController(queue: queue)
+        panel = PanelController(queue: queue, lock: ScreenLock { queue.isPaused = $0 })
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
