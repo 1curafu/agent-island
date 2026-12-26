@@ -56,6 +56,7 @@ final class PanelModel {
 /// Shows the current request at the top of the screen and takes it away again.
 final class PanelController: NSObject {
     private let queue: RequestQueue
+    private let notchApps: NotchApps
     private let model: PanelModel
     private let window: NotchPanel
     private let shadow = PanelShadow()
@@ -69,9 +70,11 @@ final class PanelController: NSObject {
     /// The fade that takes the panel away. A new request makes it meaningless.
     private var leaving: UUID?
 
-    init(queue: RequestQueue) {
+    init(queue: RequestQueue, notchApps: NotchApps = NotchApps()) {
         self.queue = queue
-        model = PanelModel(geometry: PanelGeometry(screen: Self.screen), holdTime: queue.holdTime)
+        self.notchApps = notchApps
+        let mode = Self.mode(beside: notchApps)
+        model = PanelModel(geometry: PanelGeometry(screen: Self.screen, shape: mode.shape), holdTime: queue.holdTime)
         window = NotchPanel(content: PanelView(model: model))
         gaze = PanelGaze(model: model, view: window.contentView)
         super.init()
@@ -92,6 +95,8 @@ final class PanelController: NSObject {
         track { queue.armsAt } apply: { [weak self] in self?.arm(at: $0) }
         track { [model] in model.contentHeight } apply: { [weak self] _ in self?.fit() }
         track { [model] in (model.form, model.item?.request.lastingRule != nil) } apply: { [weak self] in self?.setKeys(for: $0, hasRule: $1) }
+        // Also while a request is open.
+        track { notchApps.running } apply: { [weak self] _ in self?.rise() }
         track { [hotkeys] in hotkeys?.active ?? [] } apply: { [model] in model.keys = $0 }
     }
 
@@ -112,7 +117,7 @@ final class PanelController: NSObject {
         // Before it counts as open: placing the window lays out the request, and an open panel would not grow.
         if !window.isVisible {
             place()
-            riseAboveAlcove()
+            rise()
             window.addChildWindow(shadow, ordered: .below)
             shadow.alphaValue = Self.reducesMotion ? 0 : 1
             window.orderFrontRegardless()
@@ -360,7 +365,11 @@ final class PanelController: NSObject {
 
     /// The screen with a notch, otherwise the one you are working on.
     private static var screen: NSScreen {
-        NSScreen.screens.first { $0.safeAreaInsets.top > 0 } ?? NSScreen.main ?? NSScreen.screens[0]
+        NSScreen.screens.first(where: \.hasNotch) ?? NSScreen.main ?? NSScreen.screens[0]
+    }
+
+    private static func mode(beside apps: NotchApps) -> DisplayMode {
+        .resolve(hasNotch: screen.hasNotch, running: apps.running)
     }
 
     private var target: PanelMotion.Target {
@@ -374,7 +383,7 @@ final class PanelController: NSObject {
 
     @objc private func place() {
         guard !NSScreen.screens.isEmpty else { return }
-        let geometry = PanelGeometry(screen: Self.screen)
+        let geometry = PanelGeometry(screen: Self.screen, shape: Self.mode(beside: notchApps).shape)
         model.geometry = geometry
         // Room for the spring to overshoot.
         let size = CGSize(width: geometry.width + 48, height: min(geometry.maxHeight, 640))
@@ -386,13 +395,14 @@ final class PanelController: NSObject {
         if model.form == .hidden, window.isVisible { takeAway() }
     }
 
-    private func riseAboveAlcove() {
-        if NSRunningApplication.runningApplications(withBundleIdentifier: "com.henrikruscon.Alcove").isEmpty {
-            for window in [window, shadow] { topSpace?.remove(windowNumber: window.windowNumber) }
-            topSpace = nil
-        } else {
+    /// Above a notch app while one is running, and down again when it has ended.
+    private func rise() {
+        if Self.mode(beside: notchApps).mustRise {
             topSpace = topSpace ?? TopSpace()
             for window in [window, shadow] { topSpace?.add(windowNumber: window.windowNumber) }
+        } else {
+            for window in [window, shadow] { topSpace?.remove(windowNumber: window.windowNumber) }
+            topSpace = nil
         }
     }
 }

@@ -10,6 +10,10 @@ enum PanelForm {
     case open
 }
 
+extension NSScreen {
+    var hasNotch: Bool { safeAreaInsets.top > 0 && auxiliaryTopLeftArea != nil && auxiliaryTopRightArea != nil }
+}
+
 /// Where the panel is and how large its fixed parts are, read from the screen it is on.
 struct PanelGeometry: Equatable {
     /// `nil` on a screen without a camera.
@@ -21,9 +25,9 @@ struct PanelGeometry: Equatable {
     let anchor: CGPoint
     let maxHeight: CGFloat
 
-    init(screen: NSScreen) {
+    init(screen: NSScreen, shape: DisplayMode.Shape) {
         let frame = screen.frame
-        if screen.safeAreaInsets.top > 0, let left = screen.auxiliaryTopLeftArea, let right = screen.auxiliaryTopRightArea {
+        if shape == .notch, let left = screen.auxiliaryTopLeftArea, let right = screen.auxiliaryTopRightArea {
             let notch = CGSize(width: frame.width - left.width - right.width, height: screen.safeAreaInsets.top)
             self.notch = notch
             width = max(480, notch.width + 200)
