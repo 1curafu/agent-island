@@ -78,8 +78,8 @@ public final class RequestQueue {
 
     /// The choices come under the pointer now, so `didShow` has to be called again.
     public func unfold(_ id: UUID) {
-        guard onScreen?.id == id, onScreen?.choice != nil, unfolded.insert(id).inserted else { return }
-        armsAt = nil
+        guard onScreen?.id == id, onScreen?.choice != nil else { return }
+        change { unfolded.insert(id) }
     }
 
     /// Asked when a question comes. Where it says no, only the eyes tell of it.
@@ -130,11 +130,11 @@ public final class RequestQueue {
         }
     }
 
-    /// Another request on screen has to be looked at first.
+    /// Another request on screen, or the same one with its choices, has to be looked at first.
     private func change(_ change: () -> Void) {
-        let before = onScreen?.id
+        let (request, wasUnfolded) = (onScreen?.id, onScreen.map { isUnfolded($0.id) })
         change()
-        if onScreen?.id != before { armsAt = nil }
+        if onScreen?.id != request || onScreen.map({ isUnfolded($0.id) }) != wasUnfolded { armsAt = nil }
     }
 
     /// Back behind the eyes, until you ask for it. Only what the agent's own window asks at the same time.

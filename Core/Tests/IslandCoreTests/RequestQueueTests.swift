@@ -957,6 +957,21 @@ struct RequestQueueTests {
         #expect(!queue.isUnfolded(id))
     }
 
+    /// Opening the app in Finder does that, also while the small question is there.
+    @Test func `unfolded in any way, its choices have to be looked at first`() {
+        let id = addChoice("a", isUnfolded: false)
+        clock.advance(.seconds(1))
+        queue.open()
+        #expect(queue.isUnfolded(id) && !queue.answer(id, .answer([[0]])))
+        queue.didShow(id)
+        clock.advance(.milliseconds(499))
+        #expect(!queue.answer(id, .answer([[0]])))
+        clock.advance(.milliseconds(1))
+        // Nothing has changed, so it does not start anew.
+        queue.open()
+        #expect(queue.answer(id, .answer([[0]])))
+    }
+
     @Test func `it stays unfolded while a permission request goes first`() {
         let id = addChoice("q", isUnfolded: false)
         queue.unfold(id)
