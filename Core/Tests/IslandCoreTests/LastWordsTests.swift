@@ -57,6 +57,19 @@ struct LastWordsTests {
         #expect(LastWords.question(in: text)?.question == question)
     }
 
+    @Test func `questions in a list count as well, also with a remark after them`() {
+        #expect(LastWords.question(in: "Before I start:\n1. Which database?\n2. Which port?")?.question == "Which port?")
+        #expect(LastWords.question(in: "Before I start:\n1. Which database?\n2. Which port?\n\nLet me know!")?.question == "Which port?")
+    }
+
+    @Test(arguments: [
+        "Should I use a database, e.g. Postgres?", "Should I use A, i.e. the old way?", "Soll ich A nehmen bzw. Option B?", "Soll ich z.B. Postgres nehmen?",
+        "Взять готовое, т.е. Postgres?", "Взять базу, напр. Postgres?", "Should I ask J. Smith?", "Is it Claude vs. Codex?", "Merge No. 6?",
+    ])
+    func `an abbreviation does not end a sentence`(text: String) {
+        #expect(LastWords.question(in: text)?.question == text)
+    }
+
     @Test func `hidden characters are spelled out`() {
         #expect(LastWords.question(in: "Delete \u{202E}it?")?.question == "Delete ⟨U+202E⟩it?")
     }

@@ -830,7 +830,7 @@ Interfaces:
 - `struct Choice { let questions: [Question] }`, `Question { text, options: [Option], allowsSeveral: Bool }`, `Option { label, note: String? }`: safe to display. `init?(_ input: JSONValue?)`, `func accepts(_ picks: [[Int]]) -> Bool` (one list for each question, ascending, in range, exactly one unless `allowsSeveral`, never empty), `static func input(_ input: JSONValue?, answeredWith picks: [[Int]]) -> JSONValue?`.
 - `HookDecision.answer([[Int]])`, `allows` is false for it. On the wire: `"decision":"answer","picks":[[0],[1,2]]`.
 
-- [ ] Tests first: one and several questions, several choices joined with ", ", the rest of the input unchanged; `nil` for a preview, look-alikes, wrong counts and every pick that does not fit; the bridge prints nothing for an answer to another tool, another agent or another event; an app message with broken picks does not decode. Then the code, then commit.
+- [x] Tests first: one and several questions, several choices joined with ", ", the rest of the input unchanged; `nil` for a preview, look-alikes, wrong counts and every pick that does not fit; the bridge prints nothing for an answer to another tool, another agent or another event; an app message with broken picks does not decode. Then the code, then commit.
 
 ### Task 2: Choices in the queue
 
@@ -838,7 +838,7 @@ Files: `PermissionRequest.swift`, `RequestQueue.swift` and their tests.
 
 Interfaces: `PermissionRequest.choice: Choice?`; `HookDecision.answer` through `RequestQueue.answer`.
 
-- [ ] Tests first: a choice becomes a request, its first question is the headline, no danger, no lasting rule; Allow, Deny and a wrong pick are refused, the right one is taken once and only half a second after it was shown; a permission request goes before waiting choices, choices keep their order; `PostToolUse` of the same questions (with `answers` in it) and `PostToolBatch` settle it, the transcript does not. Then the code, then commit.
+- [x] Tests first: a choice becomes a request, its first question is the headline, no danger, no lasting rule; Allow, Deny and a wrong pick are refused, the right one is taken once and only half a second after it was shown; a permission request goes before waiting choices, choices keep their order; `PostToolUse` of the same questions (with `answers` in it) and `PostToolBatch` settle it, the transcript does not. Then the code, then commit.
 
 ### Task 3: Notices
 
@@ -849,19 +849,26 @@ Interfaces:
 - `struct Notice: Identifiable { let id: UUID; agent; project; kind: Kind; headline: String; note: String?; origin: Origin }`, `enum Kind { case question, choice, plan, access }`, `init?(message: BridgeMessage)`, `func ends(with event: BridgeMessage) -> Bool`.
 - `@MainActor @Observable final class Notices { items; onScreen: Notice?; isQuiet; handle(_ message:, isInFront: (Notice) -> Bool); open(); putAway(_ id:); remove(_ id:); seen(for: Duration, where:) }`
 
-- [ ] Tests first: what counts as a question (several languages, code, addresses, lists, bold, long texts, hidden characters); each kind from its event, subagents and sessions without an id; each end; the moment before it appears, and that an end in that moment leaves nothing; one notice for a session, the newest; opening, putting away, quiet mode, 20 s of being seen. Then the code, then commit.
+- [x] Tests first: what counts as a question (several languages, code, addresses, lists, bold, long texts, hidden characters); each kind from its event, subagents and sessions without an id; each end; the moment before it appears, and that an end in that moment leaves nothing; one notice for a session, the newest; opening, putting away, quiet mode, 20 s of being seen. Then the code, then commit.
 
 ### Task 4: A choice on the panel
 
 Files: create `App/Panel/ChoiceView.swift`; change `RequestView.swift`, `PanelController.swift`, `Hotkeys.swift`, `Shortcut.swift`.
 
-- [ ] Rows as drawn: label 15/20 semibold and description 13/18 at 85 pt, the number ends at 71, at least 54 high; under the pointer a capsule `#262626`, 8 from the edges, and an amber number. The last row, "Answer in your own words", has the agent's icon and hands the question back. One question with one answer: a click sends it. Otherwise rows are ticked, one question at a time with "1 of 3", and a white button below says Next or Answer, beside it Back from the second on. More than fits scrolls. ⌃⌥1 to ⌃⌥6 press the rows, ⌃⌥Y the white button; digits are found by their place on the keyboard. VoiceOver hears the question and how many choices there are. The next question slides in like the next request. Try it on the stand, then commit.
+- [x] Rows as drawn: label 15/20 semibold and description 13/18 at 85 pt, the number ends at 71, at least 54 high; under the pointer a capsule `#262626`, 8 from the edges, and an amber number. The last row, "Answer in your own words", has the agent's icon and hands the question back. One question with one answer: a click sends it. Otherwise rows are ticked, one question at a time with "1 of 3", and a white button below says Next or Answer, beside it Back from the second on. More than fits scrolls. ⌃⌥1 to ⌃⌥6 press the rows, ⌃⌥Y the white button; digits are found by their place on the keyboard. VoiceOver hears the question and how many choices there are. The next question slides in like the next request. Try it on the stand, then commit.
 
 ### Task 5: Notices on the panel, the eyes and the icon
 
 Files: create `App/Panel/NoticeView.swift`; change `PanelController.swift`, `PanelView.swift`, `AppModel.swift`, `QuietMode.swift`, `Reminder.swift`, `MenuBarItem.swift`.
 
-- [ ] The question as text of 17/24, the sentence before it below, and two buttons: "Later" and, white and with the app's icon, "Answer in …" (⌃⌥N, ⌃⌥Y). After its time, or on "Later", the panel closes into the strip with the eyes and the number, or beside a notch app altogether; a click on the strip or "Show question" in the menu opens it again. The icon is filled while a notice is there. Try it on the stand, then commit.
+- [x] The question as text of 17/24, the sentence before it below, and two buttons: "Later" and, white and with the app's icon, "Answer in …" (⌃⌥N, ⌃⌥Y). After its time, or on "Later", the panel closes into the strip with the eyes and the number, or beside a notch app altogether; a click on the strip or "Show question" in the menu opens it again. The icon is filled while a notice is there. Try it on the stand, then commit.
+
+### Changed while building this part
+
+- **Several sessions in one app.** "In the agent's app" was too coarse: with many sessions in Claude Desktop a question of another one would have been gone after 20 s, unseen. The session you have written to last now counts as the one you are in.
+- **A request that outlives our hook** becomes a notice, also a permission request. Before, everything was gone from the screen after nine and a half minutes while the agent still waited.
+- **Picks are kept in the core** (`ChoiceDraft`), so that the rules for ticking and going on have tests.
+- **Left for later:** a way to put a choice aside, and one to dismiss a notice for good without going there; no polling while the screen is locked; choices that differ only in letters which look alike are not told apart.
 
 ### Task 6: Real agents, the record and a review
 

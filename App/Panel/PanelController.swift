@@ -151,7 +151,8 @@ final class PanelController: NSObject {
         track {
             Waiting(
                 requests: queue.items, request: queue.onScreen, isHeldBack: queue.isHeldBack, isPaused: queue.isPaused,
-                notices: notices.items, notice: notices.onScreen, notchApps: notchApps.running
+                notices: notices.items, notice: notices.onScreen, behindNotice: notices.behindOnScreen,
+                hasDisplay: queue.hasDisplay, notchApps: notchApps.running
             )
         } apply: { [weak self] in self?.update($0) }
         track { queue.armsAt } apply: { [weak self, model] in
@@ -169,12 +170,13 @@ final class PanelController: NSObject {
     /// Everything that decides what the panel shows.
     private struct Waiting {
         let requests: [PermissionRequest], request: PermissionRequest?, isHeldBack: Bool, isPaused: Bool
-        let notices: [Notice], notice: Notice?
+        let notices: [Notice], notice: Notice?, behindNotice: Int
+        let hasDisplay: Bool
         let notchApps: Set<String>
 
         /// A request goes before a notice: its agent may not go on.
         var content: PanelModel.Item.Content? {
-            if isPaused { nil } else if let request { .request(request) } else { notice.map { .notice($0) } }
+            if isPaused || !hasDisplay { nil } else if let request { .request(request) } else { notice.map { .notice($0) } }
         }
 
         /// How many the eyes stand for while nothing is open.
@@ -187,13 +189,13 @@ final class PanelController: NSObject {
             staying?.cancel()
             // The same notice may be opened again, and then its time starts anew.
             arm(at: nil)
-            if waiting.isPaused { return takeAway() }
+            if waiting.isPaused || !waiting.hasDisplay { return takeAway() }
             model.behindEyes = waiting.behindEyes
             return close()
         }
         guard !lock.isAway() else { return }
         defer { startLookingTime(of: content) }
-        model.othersWaiting = (waiting.request == nil ? 0 : waiting.requests.count - 1)
+        model.othersWaiting = waiting.request == nil ? waiting.behindNotice : waiting.requests.count - 1
         model.leaving = nil
         if model.item?.id != content.id {
             staying?.cancel()
@@ -343,7 +345,7 @@ final class PanelController: NSObject {
     private func goThere(_ id: UUID) {
         guard model.isArmed, let item = model.item, item.id == id else { return }
         tap()
-        notices.remove(id)
+        notices.goTo(id)
         item.app?.bringForward()
     }
 
@@ -375,10 +377,22 @@ final class PanelController: NSObject {
     /// The keys do what the buttons do.
     private func press(_ shortcut: Shortcut) {
         guard model.form == .open, model.isArmed, let item = model.item else { return }
-        guard let request = item.request else { return shortcut == .allow ? goThere(item.id) : putAway(item.id) }
+        guard let request = item.request else {
+            switch shortcut {
+            case .allow: goThere(item.id)
+            case .deny: putAway(item.id)
+            default: break
+            }
+            return
+        }
         if let draft = model.drafts[request.id] {
-            let option = draft.question.options.indices.first { Shortcut.option($0 + 1) == shortcut }
-            return option.map { pick($0, for: request.id) } ?? (draft.sendsAtOnce ? () : goOn(request.id))
+            // One of the request before can still arrive while it is held down.
+            if let option = draft.question.options.indices.first(where: { Shortcut.option($0 + 1) == shortcut }) {
+                pick(option, for: request.id)
+            } else if shortcut == .allow, !draft.sendsAtOnce {
+                goOn(request.id)
+            }
+            return
         }
         switch shortcut {
         // Letting go of ⌃ or ⌥ first is letting go as well.

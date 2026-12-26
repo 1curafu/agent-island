@@ -61,15 +61,16 @@ final class QuietMode: NSObject {
         if queue.current != nil || !notices.items.isEmpty { decide() }
     }
 
-    var isQuiet: Bool { queue.isQuiet }
-
-    func decide() {
+    /// - Returns: whether nothing may come on screen by itself now.
+    @discardableResult
+    func decide() -> Bool {
         // Who keeps the display awake matters only behind an app in full screen.
         let app = isSwitchedOn ? nil : NSScreen.forPanel?.uuid.flatMap(fullScreenApp)
         let isQuiet = Quiet.reason(isSwitchedOn: isSwitchedOn, fullScreenApp: app, holders: app == nil ? [] : holders()) != nil
         // One that has been opened since stays.
         if isQuiet, !queue.isQuiet { notices.putAwayAll() }
         queue.isQuiet = isQuiet
+        return isQuiet
     }
 
     @objc private func didGoToApp(_ notification: Notification) {
@@ -79,6 +80,7 @@ final class QuietMode: NSObject {
         // Only now, and not for a request that comes while you are there: the agent may be in another tab or window.
         queue.handBack { AgentApp.running($0.origin)?.processIdentifier == app.processIdentifier }
         appInFront = app
+        notices.appCameToFront()
         hasTakenKeyboard = false
     }
 

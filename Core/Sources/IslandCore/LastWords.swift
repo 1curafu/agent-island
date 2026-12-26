@@ -12,7 +12,8 @@ enum LastWords {
         guard let last = blocks.indices.last else { return nil }
         // The choices, or some words about them, can come after the question.
         let isAfterList = blocks[last].kind == .text && last > 0 && blocks[last - 1].kind == .list
-        for index in [last, blocks[last].kind == .list ? last - 1 : nil, isAfterList ? last - 2 : nil].compactMap({ $0 }) where index >= 0 {
+        let places = isAfterList ? [last, last - 1, last - 2] : blocks[last].kind == .list ? [last, last - 1] : [last]
+        for index in places where index >= 0 {
             let sentences = sentences(of: blocks[index])
             guard let end = sentences.lastIndex(where: \.isQuestion), index == last || end == sentences.indices.last else { continue }
             var start = end
@@ -115,6 +116,7 @@ enum LastWords {
             let next = letters[index...].first { !$0.character.isWhitespace }?.character
             // "v1.2" goes on, and so does "asked «why?» and".
             guard index == letters.count || isWide || letters[index].character.isWhitespace && next?.isLowercase != true else { continue }
+            if index < letters.count, index == first + 1, letters[first].character == ".", isAbbreviation(letters[start..<first], before: next) { continue }
             let isQuestion = letters[first..<index].contains { !$0.isQuoted && marks.contains($0.character) }
             sentences.append(Sentence(text: String(letters[start..<index].map(\.character)), isQuestion: isQuestion))
             start = index
@@ -124,6 +126,17 @@ enum LastWords {
         if rest.contains(where: \.isLetter) { sentences.append(Sentence(text: rest, isQuestion: false)) }
         return sentences
     }
+
+    /// What stands before a full stop: "e.g", "J" and the like. "etc" is missing on purpose, it often does end a sentence.
+    private static func isAbbreviation(_ letters: ArraySlice<Letter>, before next: Character?) -> Bool {
+        let word = String(letters.reversed().prefix { !$0.character.isWhitespace && $0.character != "(" }.reversed().map(\.character)).lowercased()
+        if ["no", "nr"].contains(word) { return next?.isNumber == true }
+        return word.count == 1 && word.first?.isLetter == true || abbreviations.contains(word)
+    }
+
+    private static let abbreviations: Set<String> = [
+        "e.g", "i.e", "vs", "mr", "mrs", "dr", "ca", "approx", "z.b", "d.h", "bzw", "т.е", "т.к", "напр", "см", "стр",
+    ]
 
     private static func isEnd(_ letter: Letter) -> Bool { !letter.isQuoted && ends.contains(letter.character) }
 

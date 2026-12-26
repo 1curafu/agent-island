@@ -76,6 +76,9 @@ public final class RequestQueue {
     /// Calls whose request has been found. What else is heard of them concerns no other request.
     @ObservationIgnored private var known: [CallID] = []
     @ObservationIgnored private var replies: [UUID: (HookDecision) -> Void] = [:]
+    @ObservationIgnored private var arrivals: [UUID: ContinuousClock.Instant] = [:]
+    /// Told of a request whose bridge has waited for as long as it may, while the agent goes on asking in its own window.
+    @ObservationIgnored public var onExpiry: (PermissionRequest) -> Void = { _ in }
     /// Since when Allow is held for the current request, and when that was last seen to be so.
     @ObservationIgnored private var hold: (start: ContinuousClock.Instant, seen: ContinuousClock.Instant)?
     /// The press that asked for a second one.
@@ -98,6 +101,7 @@ public final class RequestQueue {
     public func enqueue(_ request: PermissionRequest, reply: @escaping (HookDecision) -> Void) {
         guard hasDisplay, !isDeserted || request.agent.asksMeanwhile else { return reply(.deferToAgent) }
         replies[request.id] = reply
+        arrivals[request.id] = now()
         // An agent that may not go on is worse off than one that asks something, also when that is on screen already.
         let place = request.choice == nil ? items.firstIndex { $0.choice != nil } ?? items.endIndex : items.endIndex
         if place == items.startIndex { armsAt = nil }
@@ -235,7 +239,12 @@ public final class RequestQueue {
             enqueue(request) { connection.reply($0) }
             connection.accept()
         case .closed(let id):
+            // Esc and the end of the agent close it as well, but hardly ever at this very time.
+            let expired = items.first { $0.id == id && $0.agent.asksMeanwhile }.flatMap { request in
+                arrivals[id].map { now() >= $0 + BridgeRunner.defaultDeadline - .seconds(10) } == true ? request : nil
+            }
             withdraw(id)
+            if let expired { onExpiry(expired) }
         }
     }
 
@@ -248,6 +257,7 @@ public final class RequestQueue {
         items.removeAll { $0.id == id }
         if wasCurrent { armsAt = nil }
         if items.isEmpty { isOpened = false }
+        arrivals[id] = nil
         return replies.removeValue(forKey: id)
     }
 }

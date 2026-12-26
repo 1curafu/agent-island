@@ -886,4 +886,20 @@ struct RequestQueueTests {
         #expect(PermissionRequest(message: ask(), connectionID: UUID())?.danger == nil)
         #expect(PermissionRequest(message: ask(), connectionID: UUID())?.lastingRule == nil)
     }
+
+    // MARK: Longer than our hook may wait
+
+    @Test func `what Claude Code still asks in its window is not forgotten`() {
+        var wentOn: [UUID] = []
+        queue.onExpiry = { wentOn.append($0.id) }
+        let early = add("a"), choice = addChoice("q"), late = add("b"), codex = add("c", agent: .codex)
+        clock.advance(.seconds(300))
+        queue.handle(.closed(early))
+        clock.advance(.seconds(265))
+        for id in [choice, late, codex] { queue.handle(.closed(id)) }
+        #expect(wentOn == [choice, late])
+        #expect(queue.items.isEmpty && answers.all.isEmpty)
+        queue.handle(.closed(UUID()))
+        #expect(wentOn.count == 2)
+    }
 }

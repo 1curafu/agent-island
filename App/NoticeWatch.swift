@@ -1,7 +1,7 @@
 import AppKit
 import IslandCore
 
-/// Knows whether you are in the app of an agent that waits: then a notice need not open, and after a while it is over.
+/// Tells the notices which app you are in: with the agent already they need not open, and after a while they are over.
 final class NoticeWatch {
     private let notices: Notices
     private var watching: Task<Void, Never>?
@@ -10,16 +10,10 @@ final class NoticeWatch {
 
     init(notices: Notices, quiet: QuietMode) {
         self.notices = notices
-        notices.mayOpen = { [weak self, weak quiet] notice in
-            quiet?.decide()
-            return quiet?.isQuiet == false && self?.isInFront(notice) == false
-        }
+        notices.isQuiet = { [weak quiet] in quiet?.decide() ?? false }
+        notices.appOf = { AgentApp.running($0)?.processIdentifier }
+        notices.appInFront = { NSWorkspace.shared.frontmostApplication?.processIdentifier }
         track { !notices.items.isEmpty } apply: { [weak self] in self?.keepWatching($0) }
-    }
-
-    private func isInFront(_ notice: Notice) -> Bool {
-        guard let app = AgentApp.running(notice.origin) else { return false }
-        return app.processIdentifier == NSWorkspace.shared.frontmostApplication?.processIdentifier
     }
 
     private func keepWatching(_ isWaiting: Bool) {
@@ -32,7 +26,7 @@ final class NoticeWatch {
                 notices.removeAll { withApp.contains($0.id) && !hasApp.contains($0.id) }
                 withApp = hasApp
                 do { try await Task.sleep(for: .seconds(2)) } catch { return }
-                if Self.isSomebodyThere { notices.wasSeen(for: .seconds(2), where: isInFront) }
+                if Self.isSomebodyThere { notices.wasSeen(for: .seconds(2)) }
             }
         }
     }

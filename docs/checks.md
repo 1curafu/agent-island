@@ -198,3 +198,12 @@ What agents tell a hook when they ask you something. Claude Code 2.1.358 in a te
 - **Access for computer use (Claude Code):** the request is a tool of its own, `mcp__computer-use__request_access`, 73 times in real sessions. Which hooks fire for it is still to be seen in Claude Desktop.
 - **Codex:** no hook is described for its questions with choices. In the ChatGPT app they are `request_user_input_async`, which does not wait for the answer. `notify` in its settings holds one program only and may be taken already, for example by Codex's own computer use, so it is not for us.
 - **Antigravity:** the documentation lists a tool `ask_question` with its choices, but not whether `PreToolUse` fires for it. `Stop` has no text. To be tried when Antigravity is connected.
+
+With what was built (Claude Code 2.1.358 in a terminal, the real bridge and server, the panel in the test app):
+
+- **A choice picked on the panel** closed the question in the terminal at once, and Claude Code went on with it. So did two questions together, the first with several choices ticked. **Answered in the terminal,** the question left the panel with `PostToolUse`, and with Esc through `Interrupt`.
+- **A question in words** appeared 0.7 s after `Stop` and was gone with the next prompt, with `/exit`, and when the terminal window was closed: `SessionEnd` comes then as well. **A plan** appeared the same way and was gone with Esc.
+- **On the stand:** clicks, keys (⌃⌥1 to ⌃⌥3, also right after the answer), the first half second, a permission request in the middle of three questions, long texts, going back into the eyes and out again, quiet mode, no display, Reduce Motion, without a notch. All earlier modes as before.
+- **The question finder on 4,296 last messages** from real sessions: 1,093 questions, of 1,101 messages with a question mark in the last line it passed over 15. At most 2 ms each.
+- **An independent review** found no way to an "allow" that nobody gave. Fixed, each with a test that failed first or on the stand: a question gone after nine and a half minutes though its window still asked, a question of another session in the same app gone after 20 s, a notice without a display, keys of the request before, questions in a list with a remark after them, abbreviations.
+- Still to do: all of it in Claude Desktop, also which events come when it asks to use an app; Codex in the ChatGPT app with a question in words, and whether anything tells when its window is closed; a day of normal work.

@@ -11,6 +11,8 @@ public struct Notice: Sendable, Equatable, Identifiable {
         case plan
         /// It wants to use an app or the whole screen.
         case access
+        /// A request that nobody has answered for so long that our hook had to give up.
+        case permission
     }
 
     public let id: UUID
@@ -24,6 +26,8 @@ public struct Notice: Sendable, Equatable, Identifiable {
     public let origin: Origin
     private let turn: Turn
     private let tool: String?
+
+    public var session: String? { turn.session }
 
     private static let screen = "mcp__computer-use__request_full_control"
     private static let apps = ["mcp__computer-use__request_access", "mcp__computer-use__request_teach_access"]
@@ -56,6 +60,21 @@ public struct Notice: Sendable, Equatable, Identifiable {
         project = PermissionRequest.folderName(message.payload["cwd"]?.string)?.visibleLine ?? message.agent.name
         origin = message.origin
         tool = call.name
+    }
+
+    /// What is left of a request when our hook has given up.
+    init?(after request: PermissionRequest) {
+        turn = request.turn
+        guard turn.session != nil else { return nil }
+        // The connection's, and that has ended.
+        id = UUID()
+        agent = request.agent
+        project = request.project
+        kind = request.choice == nil ? .permission : .choice
+        headline = request.headline.words.cut(to: 300)
+        note = request.choice == nil ? "Still waits for your permission" : "Still waits for your answer"
+        origin = request.origin
+        tool = request.call.name
     }
 
     /// Whether this later event means that the agent does not wait for this any more.

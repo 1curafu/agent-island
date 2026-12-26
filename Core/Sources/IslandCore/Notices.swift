@@ -11,16 +11,23 @@ public final class Notices {
 
     /// The one to show, when nothing more important is on the panel.
     public var onScreen: Notice? { unopened.first.flatMap { id in items.first { $0.id == id } } }
+    /// How many come after it.
+    public var behindOnScreen: Int { max(unopened.count - 1, 0) }
 
-    /// Asked when a notice comes. Where it says no, only the eyes tell of it.
-    @ObservationIgnored public var mayOpen: (Notice) -> Bool = { _ in true }
+    /// Then nothing opens by itself.
+    @ObservationIgnored public var isQuiet: () -> Bool = { false }
+    /// The app something came from, and the one you are in, both by process.
+    @ObservationIgnored public var appOf: (Origin) -> Int32? = { _ in nil }
+    @ObservationIgnored public var appInFront: () -> Int32? = { nil }
 
     /// Not there yet: many end in the moment in which they begin.
     @ObservationIgnored private var coming: [(notice: Notice, task: Task<Void, Never>)] = []
     @ObservationIgnored private var seen: [UUID: Duration] = [:]
+    /// The session you were in last, for each app. One app can have many, in tabs and windows nobody tells us about.
+    @ObservationIgnored private var sessions: [Int32: String] = [:]
     @ObservationIgnored private let delay: (Notice.Kind) -> Duration
-    /// In front of the agent's app for this long you have seen that it waits.
-    private static let timeToSee = Duration.seconds(20)
+    /// With the agent for this long you have seen that it waits, and in another session of its app it takes longer.
+    private static let timeToSee = Duration.seconds(20), slower = 15
 
     public init(delay: @escaping (Notice.Kind) -> Duration = { $0 == .access ? .milliseconds(1500) : .milliseconds(700) }) {
         self.delay = delay
@@ -28,6 +35,9 @@ public final class Notices {
 
     /// Keeps the notices in step with what the bridges send.
     public func handle(_ message: BridgeMessage) {
+        if message.event == "UserPromptSubmit", let session = Turn(message).mainSession, let app = appOf(message.origin) {
+            sessions[app] = session
+        }
         removeAll { $0.ends(with: message) }
         guard let notice = Notice(message: message) else { return }
         removeAll { $0.isReplaced(by: notice) }
@@ -41,9 +51,22 @@ public final class Notices {
         }))
     }
 
+    /// Our hook could not wait any longer, but the agent's own window still does.
+    public func wentOn(_ request: PermissionRequest) {
+        guard let notice = Notice(after: request) else { return }
+        removeAll { $0.isReplaced(by: notice) }
+        add(notice)
+    }
+
     private func add(_ notice: Notice) {
         items.append(notice)
-        if mayOpen(notice) { unopened.append(notice.id) }
+        if !isQuiet(), !isInFront(notice) { unopened.append(notice.id) }
+    }
+
+    /// Whether you are with this agent already, as far as anybody can tell.
+    private func isInFront(_ notice: Notice) -> Bool {
+        guard let app = appOf(notice.origin), app == appInFront() else { return false }
+        return sessions[app].map { $0 == notice.session } ?? true
     }
 
     /// Shows all of them once more, one after the other.
@@ -54,8 +77,16 @@ public final class Notices {
 
     public func putAwayAll() { unopened = [] }
 
-    /// You have gone to answer it.
-    public func remove(_ id: UUID) { removeAll { $0.id == id } }
+    /// You have gone to another app, and need not be told of what is in front of you there.
+    public func appCameToFront() {
+        for notice in items where unopened.contains(notice.id) && isInFront(notice) { putAway(notice.id) }
+    }
+
+    /// You go to answer it.
+    public func goTo(_ id: UUID) {
+        if let notice = items.first(where: { $0.id == id }), let app = appOf(notice.origin) { sessions[app] = notice.session }
+        removeAll { $0.id == id }
+    }
 
     public func removeAll(where isOver: (Notice) -> Bool) {
         for (notice, task) in coming where isOver(notice) { task.cancel() }
@@ -67,9 +98,12 @@ public final class Notices {
         for id in ended { seen[id] = nil }
     }
 
-    /// Somebody has been at the Mac for this long, with the app of these agents in front.
-    public func wasSeen(for time: Duration, where isInFront: (Notice) -> Bool) {
-        for notice in items where isInFront(notice) { seen[notice.id, default: .zero] += time }
+    /// Somebody has been at the Mac for this long, in the app that is in front.
+    public func wasSeen(for time: Duration) {
+        let front = appInFront()
+        for notice in items where front != nil && appOf(notice.origin) == front {
+            seen[notice.id, default: .zero] += isInFront(notice) ? time : time / Self.slower
+        }
         removeAll { seen[$0.id, default: .zero] >= Self.timeToSee }
     }
 }

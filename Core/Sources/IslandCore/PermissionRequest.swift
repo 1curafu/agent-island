@@ -22,8 +22,8 @@ public struct PermissionRequest: Sendable, Equatable, Identifiable {
     public let origin: Origin
     /// Where Claude Code writes down that this call has started. Only the main agent's calls are found there.
     public let transcriptPath: String?
-    private let call: ToolCall
-    private let turn: Turn
+    let call: ToolCall
+    let turn: Turn
     private let folder: String?
 
     public enum Content: Sendable, Equatable {
@@ -319,6 +319,9 @@ struct Turn: Equatable {
         session = message.payload["session_id"]?.string
         subagent = message.payload["agent_id"]?.string
     }
+
+    /// The session, when this is not one of its subagents.
+    var mainSession: String? { subagent == nil ? session : nil }
 
     var isMainClaude: Bool { agent == .claude && session != nil && subagent == nil }
 

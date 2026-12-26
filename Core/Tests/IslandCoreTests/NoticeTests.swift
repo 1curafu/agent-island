@@ -4,7 +4,7 @@ import Testing
 
 private func event(
     _ name: String, session: String? = "s", subagent: String? = nil, agent: AgentKind = .claude, tool: String? = nil, input: JSONValue? = nil,
-    says text: String? = nil
+    says text: String? = nil, app: String = "T"
 ) -> BridgeMessage {
     var payload: [String: JSONValue] = ["cwd": "/work/app"]
     payload["session_id"] = session.map(JSONValue.string)
@@ -13,7 +13,7 @@ private func event(
     payload["tool_input"] = input
     payload["last_assistant_message"] = text.map(JSONValue.string)
     return BridgeMessage(
-        id: UUID(), agent: agent, event: name, needsReply: name == "PermissionRequest", payload: .object(payload), origin: Origin(termProgram: "T")
+        id: UUID(), agent: agent, event: name, needsReply: name == "PermissionRequest", payload: .object(payload), origin: Origin(termProgram: app)
     )
 }
 
@@ -115,50 +115,43 @@ struct NoticeTests {
 struct NoticesTests {
     private let notices = Notices(delay: { _ in .zero })
 
-    private func ask(_ text: String = "Merge it?", session: String = "s") async {
-        notices.handle(event("Stop", session: session, says: text))
-        await appear()
+    private func ask(_ text: String = "Merge it?", session: String = "s", app: String = "T") {
+        notices.handle(event("Stop", session: session, says: text, app: app))
     }
 
-    private func appear() async { for _ in 0..<20 { await Task.yield() } }
-
-    @Test func `it opens, goes back into the eyes and can be opened again`() async throws {
-        await ask()
+    @Test func `it opens, goes back into the eyes and can be opened again`() throws {
+        ask()
         let id = try #require(notices.onScreen?.id)
         notices.putAway(id)
         #expect(notices.onScreen == nil && notices.items.map(\.id) == [id])
         notices.open()
         #expect(notices.onScreen?.id == id)
-        notices.remove(id)
+        notices.goTo(id)
         #expect(notices.onScreen == nil && notices.items.isEmpty)
     }
 
-    @Test func `one after another`() async throws {
-        await ask("One?", session: "1")
-        await ask("Two?", session: "2")
-        #expect(notices.onScreen?.headline == "One?")
+    @Test func `one after another`() throws {
+        ask("One?", session: "1")
+        ask("Two?", session: "2")
+        #expect(notices.onScreen?.headline == "One?" && notices.behindOnScreen == 1)
         notices.putAway(try #require(notices.onScreen?.id))
-        #expect(notices.onScreen?.headline == "Two?" && notices.items.count == 2)
+        #expect(notices.onScreen?.headline == "Two?" && notices.items.count == 2 && notices.behindOnScreen == 0)
     }
 
-    @Test func `a session has one, the newest`() async {
-        await ask("One?")
-        await ask("Two?")
+    @Test func `a session has one, the newest`() {
+        ask("One?")
+        ask("Two?")
         #expect(notices.items.map(\.headline) == ["Two?"] && notices.onScreen?.headline == "Two?")
-        await ask("Done.")
+        ask("Done.")
         #expect(notices.items.isEmpty)
     }
 
-    @Test func `where it may not open, only the eyes tell of it`() async {
-        notices.mayOpen = { _ in false }
-        await ask()
+    @Test func `in quiet mode only the eyes tell of it`() {
+        notices.isQuiet = { true }
+        ask()
         #expect(notices.onScreen == nil && notices.items.count == 1)
         notices.open()
         #expect(notices.onScreen != nil)
-    }
-
-    @Test func `quiet mode puts away what is open`() async {
-        await ask()
         notices.putAwayAll()
         #expect(notices.onScreen == nil && notices.items.count == 1)
     }
@@ -176,22 +169,106 @@ struct NoticesTests {
         #expect(slow.items.count == 1)
     }
 
-    @Test func `the eyes close once somebody has been in the agent's app for a while`() async {
-        await ask(session: "1")
-        await ask(session: "2")
-        let first = notices.items[0].id
-        notices.wasSeen(for: .seconds(12)) { $0.id == first }
-        notices.wasSeen(for: .seconds(6)) { $0.id == first }
-        #expect(notices.items.count == 2)
-        notices.wasSeen(for: .seconds(2)) { $0.id == first }
-        #expect(notices.items.count == 1 && notices.items[0].id != first)
+    // MARK: Where you are
+
+    /// Apps are known by a number, as processes are.
+    private func be(in app: String?) {
+        notices.appOf = { $0.termProgram.map { Int32($0.utf8.reduce(0) { $0 + Int($1) }) } }
+        notices.appInFront = { app.map { Int32($0.utf8.reduce(0) { $0 + Int($1) }) } }
     }
 
-    @Test func `an agent whose app has ended waits no more`() async {
-        await ask(session: "1")
-        await ask(session: "2")
+    @Test func `in the agent's app already it does not open`() {
+        be(in: "T")
+        ask()
+        #expect(notices.onScreen == nil && notices.items.count == 1)
+        ask(session: "2", app: "other")
+        #expect(notices.onScreen?.session == "2")
+    }
+
+    /// One app can have many sessions. You are in the one you have written to last.
+    @Test func `another session of the same app opens`() {
+        be(in: "T")
+        notices.handle(event("UserPromptSubmit", session: "1", app: "T"))
+        ask(session: "1")
+        #expect(notices.onScreen == nil)
+        ask(session: "2")
+        #expect(notices.onScreen?.session == "2")
+    }
+
+    @Test func `a subagent's prompt is not yours`() {
+        be(in: "T")
+        notices.handle(event("UserPromptSubmit", session: "1", app: "T"))
+        notices.handle(event("UserPromptSubmit", session: "2", subagent: "b", app: "T"))
+        ask(session: "2")
+        #expect(notices.onScreen?.session == "2")
+    }
+
+    @Test func `going to the agent's app puts away what you find there`() throws {
+        be(in: "other")
+        ask(session: "1")
+        ask(session: "2")
+        be(in: "T")
+        // To the first one, so the second is still news.
+        notices.goTo(try #require(notices.onScreen?.id))
+        notices.appCameToFront()
+        #expect(notices.onScreen?.session == "2")
+        notices.handle(event("UserPromptSubmit", session: "3", app: "T"))
+        ask(session: "3")
+        notices.putAway(try #require(notices.onScreen?.id))
+        #expect(notices.onScreen == nil && notices.items.count == 2)
+        be(in: "other")
+        notices.open()
+        be(in: "T")
+        notices.appCameToFront()
+        #expect(notices.onScreen?.session == "2" && notices.behindOnScreen == 0)
+    }
+
+    @Test func `the eyes close once somebody has been with that agent for a while`() {
+        be(in: "T")
+        ask(session: "1")
+        ask(session: "2", app: "other")
+        notices.wasSeen(for: .seconds(19))
+        #expect(notices.items.count == 2)
+        notices.wasSeen(for: .seconds(1))
+        #expect(notices.items.map(\.session) == ["2"])
+    }
+
+    /// You may not have looked at that one. But it does not wait all day either.
+    @Test func `beside another session of the same app it takes five minutes`() {
+        be(in: "T")
+        notices.handle(event("UserPromptSubmit", session: "1", app: "T"))
+        ask(session: "2")
+        for _ in 0..<149 { notices.wasSeen(for: .seconds(2)) }
+        #expect(notices.items.count == 1)
+        for _ in 0..<2 { notices.wasSeen(for: .seconds(2)) }
+        #expect(notices.items.isEmpty)
+    }
+
+    @Test func `an agent whose app has ended waits no more`() {
+        ask(session: "1")
+        ask(session: "2")
         let first = notices.items[0].id
         notices.removeAll { $0.id == first }
         #expect(notices.items.count == 1 && notices.onScreen?.id == notices.items[0].id)
+    }
+
+    // MARK: A request that our hook could not wait for any longer
+
+    private func request(_ tool: String, _ input: JSONValue) -> PermissionRequest {
+        PermissionRequest(message: event("PermissionRequest", tool: tool, input: input), connectionID: UUID())!
+    }
+
+    @Test func `it goes on in the agent's window, and the eyes with it`() {
+        notices.wentOn(request("AskUserQuestion", ChoiceTests.input(ChoiceTests.question("Which one?", ["A", "B"]))))
+        #expect(notices.items.map(\.kind) == [.choice] && notices.items[0].headline == "Which one?")
+        notices.handle(event("PostToolUse", tool: "AskUserQuestion"))
+        #expect(notices.items.isEmpty)
+        notices.wentOn(request("Bash", .object(["command": "npm\ntest"])))
+        #expect(notices.items.map(\.kind) == [.permission] && notices.items[0].headline == "npm test")
+        #expect(notices.items[0].note == "Still waits for your permission")
+        notices.handle(event("PostToolUse", tool: "Read"))
+        #expect(notices.items.count == 1)
+        notices.handle(event("PostToolBatch"))
+        #expect(notices.items.isEmpty)
     }
 }

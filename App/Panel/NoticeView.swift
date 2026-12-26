@@ -65,7 +65,7 @@ struct NoticeView: View {
         // Inside tmux and the like nobody knows where the window is.
         guard let name = item.app?.name else { return "Got it" }
         return switch notice.kind {
-        case .question, .choice: "Answer in \(name)"
+        case .question, .choice, .permission: "Answer in \(name)"
         case .plan: "Read it in \(name)"
         case .access: "Open \(name)"
         }
