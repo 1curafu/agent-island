@@ -1,0 +1,21 @@
+# Changelog
+
+What people using the app will notice. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), the numbers [Semantic Versioning](https://semver.org); what they mean here is in [docs/releasing.md](docs/releasing.md).
+
+## Unreleased
+
+## 0.1.0 — 2026-12-24
+
+The first version that can be used, set up by hand.
+
+### Added
+
+- Permission requests from Claude Code and Codex, in the terminal and in their desktop apps, appear at the top of the screen and can be allowed, denied or answered in the agent's own window.
+- The whole command, edit or address is shown, with hidden characters spelled out and its length when it is long.
+- Several requests wait in line. The buttons take a click only after half a second, so that one meant for another window allows nothing.
+- The panel shows above full-screen apps and Alcove, and hides while the screen is locked.
+- A menu bar icon.
+
+### Security
+
+- Nothing is ever allowed because of a failure. If the app is closed, frozen or gives an answer that cannot be read, the agent asks in its own window as usual.

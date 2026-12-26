@@ -7,6 +7,7 @@ Status: early development. Requests from Claude Code and Codex can be answered f
 - What and why: [docs/design.md](docs/design.md)
 - How it is built: [docs/architecture.md](docs/architecture.md)
 - What is done and what comes next: [docs/plan.md](docs/plan.md)
+- What changed: [CHANGELOG.md](CHANGELOG.md); versions and releases: [docs/releasing.md](docs/releasing.md)
 
 ## Build
 
