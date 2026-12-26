@@ -32,6 +32,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 
+    /// Opened once more, in Finder or Spotlight.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
+        model.quiet.open()
+        return false
+    }
+
     /// Whatever is still waiting goes back to the agents' own windows.
     func applicationWillTerminate(_ notification: Notification) {
         model.stop()

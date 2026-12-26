@@ -42,6 +42,11 @@ class Reminder: NSObject, UNUserNotificationCenterDelegate {
         (try? await UNUserNotificationCenter.current().requestAuthorization(options: .alert)) == true
     }
 
+    /// Whether you have said no, without asking.
+    func isRefused() async -> Bool {
+        await UNUserNotificationCenter.current().notificationSettings().authorizationStatus == .denied
+    }
+
     func post(_ request: PermissionRequest) {
         let center = UNUserNotificationCenter.current()
         center.delegate = self

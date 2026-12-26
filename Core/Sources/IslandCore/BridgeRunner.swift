@@ -5,8 +5,8 @@ import System
 ///
 /// The one rule: whatever goes wrong here allows nothing. Every early return is the agent's own prompt.
 public enum BridgeRunner {
-    /// Hooks are installed with a timeout of 600 s, and we have to be done before it.
-    public static let defaultDeadline = Duration.seconds(590)
+    /// Hooks are installed with a timeout of 600 s, and we have to be done before it, also on a very busy Mac.
+    public static let defaultDeadline = Duration.seconds(570)
 
     /// - Returns: what to print, `nil` for nothing.
     public static func run(arguments: [String], input: FileDescriptor, output: FileDescriptor) -> String? {
@@ -21,7 +21,11 @@ public enum BridgeRunner {
         }
 
         let origin = Origin.current(for: event)
-        if event.isPermissionRequest, asksItself(agent, from: origin, name: RunningProcess.name) { return HookReply.failSafe(for: agent) }
+        // Our variables tell of the program that called us, not of a window that was found in another way.
+        let calledOverSSH = origin.parentPIDs.first == getppid() && getenv("SSH_CONNECTION") != nil
+        if event.isPermissionRequest, asksItself(agent, from: origin, calledOverSSH: calledOverSSH, processes: RunningProcess.all()) {
+            return HookReply.failSafe(for: agent)
+        }
         let message = BridgeMessage(
             id: UUID(), agent: agent, event: event.name, needsReply: event.isPermissionRequest,
             payload: event.payload, origin: origin, files: event.isPermissionRequest ? FileFacts.gather(for: event) : nil
@@ -35,8 +39,10 @@ public enum BridgeRunner {
     }
 
     /// Over SSH you sit at another computer, and an agent that waits for us without a word would only seem to hang.
-    static func asksItself(_ agent: AgentKind, from origin: Origin, name: (Int32) -> String?) -> Bool {
-        !agent.asksMeanwhile && origin.parentPIDs.contains { name($0)?.hasPrefix("sshd") == true }
+    static func asksItself(
+        _ agent: AgentKind, from origin: Origin, calledOverSSH: Bool, processes: @autoclosure () -> [RunningProcess]
+    ) -> Bool {
+        !agent.asksMeanwhile && RunningProcess.isElsewhere(origin.parentPIDs, calledOverSSH: calledOverSSH, in: processes())
     }
 
     /// The app has two seconds to take the request and until the deadline to answer it.
@@ -115,7 +121,7 @@ extension Origin {
         let environment = ProcessInfo.processInfo.environment
         var parents: [Int32] = []
         var process = getppid()
-        while process > 1, parents.count < 8 {
+        while process > 1, parents.count < 16 {
             parents.append(process)
             guard let next = parent(of: process) else { break }
             process = next
@@ -131,7 +137,7 @@ extension Origin {
             defer { free(path) }
             return String(cString: path)
         }
-        return origin.pastCodexService(folder: folder, processes: RunningProcess.all(), folderOf: RunningProcess.folder)
+        return origin.pastCodexService(folder: folder, processes: RunningProcess.all(), folderOf: RunningProcess.workFolder(of:))
     }
 
     public static func program(of process: Int32) -> String? { RunningProcess.path(of: process) }

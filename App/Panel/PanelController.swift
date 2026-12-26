@@ -419,8 +419,7 @@ final class PanelController: NSObject {
         guard let screen else { return takeAway() }
         let geometry = PanelGeometry(screen: screen, shape: Self.mode(beside: notchApps).shape)
         model.geometry = geometry
-        // Room for the spring to overshoot.
-        let size = CGSize(width: geometry.width + 48, height: min(geometry.maxHeight, 640))
+        let size = geometry.windowSize
         let frame = CGRect(x: geometry.anchor.x - size.width / 2, y: geometry.anchor.y - size.height, width: size.width, height: size.height)
         let hasMoved = window.frame.size != frame.size || window.frame.origin != frame.origin
         window.setFrame(frame, display: true)

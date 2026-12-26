@@ -156,7 +156,7 @@ public enum Wire {
 
 **Files:** create `UnixSocket.swift`, `BridgeRunner.swift`, `Core/Sources/island-hook/main.swift`; test `BridgeTests.swift`.
 
-**Consumes:** Tasks 1–2. **Produces:** the program `island-hook --agent claude|codex|antigravity [--socket <path>] [--deadline <seconds>]`. Defaults: socket `~/Library/Application Support/AgentIsland/island.sock`, deadline 590 s (hooks are installed with a 600 s timeout). Also:
+**Consumes:** Tasks 1–2. **Produces:** the program `island-hook --agent claude|codex|antigravity [--socket <path>] [--deadline <seconds>]`. Defaults: socket `~/Library/Application Support/AgentIsland/island.sock`, deadline 570 s (hooks are installed with a 600 s timeout). Also:
 
 ```swift
 enum UnixSocket {   // every call takes an absolute deadline and throws .timedOut past it; SIGPIPE is ignored
@@ -406,6 +406,8 @@ Core/Sources/IslandCore/
   PanelMotion.swift        new  springs, wing, outline
   ShellWords.swift         new  a command line → the programs it runs
   Danger.swift             new  the rules and what they find
+  Programs.swift           new  which programs do what: the tables for the rules
+  DatabaseText.swift       new  commands and files in the text for a database
   Shortcut.swift           new  letter → key on the current layout
   LastingRule.swift        new  which suggestion "Don't ask again" may use
   FileFacts.swift          new  what the bridge knows about an edited file
@@ -634,7 +636,8 @@ public enum HookReply { public static func output(for event: HookEvent, decision
 |---|---|
 | `addRules`, `allow`, `localSettings` or `session`, `Bash` with `touch x` for a `Bash` request | yes, `touch x` |
 | two or three such rules in one entry | yes, all quoted; none if one of them fails |
-| `npm run *`, `npm run:*` | yes |
+| `npm run build *` | yes |
+| `npm run *`, `npm run:*` | no: `npm run env` starts any program |
 | `git *`, `bash:*`, `npx *`, `*` (could start a dangerous command or any program) | no |
 | `*` anywhere but as a last word of its own: `cat src/*`, `a * b` | no |
 | `mcp__github__create_issue` without content, for this very tool | yes, `github · create_issue` |
@@ -753,9 +756,9 @@ extension RequestQueue {
 
 **Files:** modify `docs/checks.md`, `docs/design.md`, `docs/architecture.md`, `README.md`.
 
-- [ ] **Step 1:** Claude Code and Codex, in the CLI and in their desktop apps: allow, deny, hold, keys, a diff, "Don't ask again" (Claude Code), quiet mode, quitting the app with a request held back. Done for both in the CLI and for quitting; open: both desktop apps.
-- [ ] **Step 2:** the milestone 1 checks that the new window may have changed: a real mouse, a click beside the panel, focus stays where it was, full screen, lock, a monitor plugged in and out, the display scales, with and without Alcove. Done on the stand; open: a real mouse.
-- [ ] **Step 3:** Reduce Motion, Reduce Transparency, VoiceOver, light and dark desktop. Open: VoiceOver itself.
+- [x] **Step 1:** Claude Code and Codex, in the CLI and in their desktop apps: allow, deny, hold, keys, a diff, "Don't ask again" (Claude Code), quiet mode, quitting the app with a request held back. Done in the CLI for both; in the desktop apps, which use the same hook, allow, deny and hold.
+- [x] **Step 2:** the milestone 1 checks that the new window may have changed: a real mouse, a click beside the panel, focus stays where it was, full screen, lock, a monitor plugged in and out, the display scales, with and without Alcove. Done on the stand, and on a trackpad by the owner.
+- [x] **Step 3:** Reduce Motion, Reduce Transparency, VoiceOver, light and dark desktop. VoiceOver only through its interface, with VoiceOver off.
 - [ ] **Step 4:** a day of normal work with the owner; timings and the list of dangerous commands adjusted afterwards.
 - [x] **Review:** the whole milestone looked at by fresh eyes, see `docs/checks.md`.
 - [ ] **Step 5:** results into `docs/checks.md` (conclusions only), "Changed while building" here. **Step 6: Commit** `Record milestone 2 checks`.

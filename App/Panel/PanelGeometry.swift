@@ -55,6 +55,13 @@ struct PanelGeometry: Equatable {
         maxHeight = anchor.y - visibleFrame.minY
     }
 
+    /// What the panel is drawn in, with room for the spring to overshoot.
+    var windowSize: CGSize { CGSize(width: width + 48, height: min(maxHeight, 640)) }
+
+    /// How high a command or a change may be before it scrolls. There can be two of them, and what is around them takes up to
+    /// 310: on a small screen the buttons must not end up below its edge.
+    var scrollHeight: CGFloat { min(max((windowSize.height - 310) / 2, 36), 160) }
+
     /// The width of a name beside the camera.
     var nameWidth: CGFloat { (width - (notch?.width ?? 0)) / 2 - Self.padding - 8 }
 

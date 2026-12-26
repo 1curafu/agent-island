@@ -8,6 +8,7 @@ struct DiffView: View {
     /// What else the tool was given.
     let rest: String?
     let isScrolling: Bool
+    let maxHeight: CGFloat
 
     private static let font = NSFont.monospacedSystemFont(ofSize: 12.5, weight: .regular)
     private static let rowHeight: CGFloat = 22
@@ -15,14 +16,14 @@ struct DiffView: View {
     private static let textLeading: CGFloat = 85
 
     /// Whether all of it is in sight without scrolling.
-    static func fits(_ lines: [DiffLine], rest: String?, width: CGFloat) -> Bool {
+    static func fits(_ lines: [DiffLine], rest: String?, width: CGFloat, maxHeight: CGFloat) -> Bool {
         // Longer ones never do, and measuring them takes time.
-        guard CGFloat(lines.count) * rowHeight <= CodeText.maxHeight, lines.reduce(0, { $0 + $1.text.utf8.count }) <= 2000 else { return false }
+        guard CGFloat(lines.count) * rowHeight <= maxHeight, lines.reduce(0, { $0 + $1.text.utf8.count }) <= 2000 else { return false }
         let rows = lines.reduce(0) { height, line in
             let text = CodeText.height(of: line.text, font: font, width: width - textLeading - PanelGeometry.padding)
             return height + max(1, (text / CodeText.lineHeight(font)).rounded()) * rowHeight
         }
-        return rows + restHeight(rest, width: width) <= CodeText.maxHeight
+        return rows + restHeight(rest, width: width) <= maxHeight
     }
 
     private static func restHeight(_ rest: String?, width: CGFloat) -> CGFloat {
@@ -36,7 +37,7 @@ struct DiffView: View {
     var body: some View {
         if isScrolling {
             // Only the rows in sight are made: there can be thousands.
-            FadingScrollView { LazyVStack(spacing: 0) { rows } }
+            FadingScrollView(height: maxHeight) { LazyVStack(spacing: 0) { rows } }
         } else {
             VStack(spacing: 0) { rows }
         }
@@ -45,7 +46,7 @@ struct DiffView: View {
     @ViewBuilder private var rows: some View {
         ForEach(lines.indices, id: \.self) { row(lines[$0]) }
         if let rest {
-            CodeText(text: rest, size: .small)
+            CodeText(text: rest, size: .small, maxHeight: maxHeight)
                 .padding(.horizontal, PanelGeometry.padding)
                 .padding(.top, Self.restGap)
         }

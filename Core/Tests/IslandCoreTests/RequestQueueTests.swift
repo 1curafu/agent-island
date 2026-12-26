@@ -29,7 +29,7 @@ struct RequestQueueTests {
         _ event: String, _ command: String?, session: String? = "s", subagent: String? = nil, agent: AgentKind = .claude,
         callID: String? = nil
     ) -> BridgeMessage {
-        var payload: [String: JSONValue] = [:]
+        var payload: [String: JSONValue] = ["cwd": "/work/app"]
         payload["session_id"] = session.map(JSONValue.string)
         payload["agent_id"] = subagent.map(JSONValue.string)
         payload["tool_use_id"] = callID.map(JSONValue.string)
@@ -294,6 +294,30 @@ struct RequestQueueTests {
         #expect(answers.all.last == "d: allow")
     }
 
+    /// Codex may be steered from a phone, and says nothing there while our hook waits.
+    @Test func `with nobody at the screen for a while, agents that wait without a word ask themselves`() async throws {
+        let queue = RequestQueue(patience: .milliseconds(50), now: { [clock] in clock.now })
+        func add(_ name: String, _ agent: AgentKind) {
+            queue.enqueue(PermissionRequest(message: message("PermissionRequest", name, agent: agent), connectionID: UUID())!, reply: answers.record(name))
+        }
+        add("a", .codex)
+        add("b", .claude)
+        queue.isPaused = true
+        #expect(answers.all.isEmpty)
+        for _ in 0..<500 where answers.all.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
+        add("c", .codex)
+        add("d", .claude)
+        #expect(answers.all == ["a: deferToAgent", "c: deferToAgent"] && queue.items.count == 2)
+
+        queue.isPaused = false
+        add("e", .codex)
+        // Only a moment away.
+        queue.isPaused = true
+        queue.isPaused = false
+        try await Task.sleep(for: .milliseconds(150))
+        #expect(answers.all.count == 2 && queue.items.count == 3)
+    }
+
     @Test func `quitting leaves everything to the agents`() {
         add("a")
         add("b")
@@ -437,10 +461,23 @@ struct RequestQueueTests {
         #expect(answers.all == ["a: deferToAgent"])
     }
 
-    /// Claude Code can write the command down in another way than it asks for it.
+    /// Claude Code leaves out the way into the folder it is in when it asks, and writes it down when it starts.
+    @Test func `a start with the way into the current folder is recognised`() {
+        for (index, way) in ["cd /work/app && ", "cd '/work/app' && ", #"cd \"/work/app\" && "#, "cd /work/app/ && "].enumerated() {
+            add("make")
+            queue.started(started(way + "make", id: "\(index)"))
+            #expect(queue.items.isEmpty, "\(way)")
+        }
+        add("make")
+        for (index, way) in ["cd /work/other && ", "cd /work/app; ", "cd /work/app && make && "].enumerated() {
+            queue.started(started(way + "make", id: "x\(index)"))
+            #expect(queue.items.count == 1, "\(way)")
+        }
+    }
+
     @Test func `a start that was not recognised does not hide the end`() {
         add("make")
-        queue.started(started("cd /work/app && make", id: "t1"))
+        queue.started(started("cd /work/other && make", id: "t1"))
         #expect(queue.items.count == 1)
         queue.settle(by: message("PostToolUse", "make", callID: "t1"))
         #expect(queue.items.isEmpty)

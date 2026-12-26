@@ -10,6 +10,7 @@ final class AppModel {
     let server = IslandServer(socketPath: Wire.socketPath)
     /// By path, one for every session with a request waiting.
     private var transcripts: [String: TranscriptWatch] = [:]
+    private var isRunning = false
 
     init() {
         queue = RequestQueue()
@@ -18,6 +19,7 @@ final class AppModel {
 
     func start() throws(ServerError) {
         let events = try server.start()
+        isRunning = true
         quiet.reminder.withdrawAll()
         Task {
             for await event in events {
@@ -42,6 +44,8 @@ final class AppModel {
     }
 
     func stop() {
+        // A second copy ends at once, and the notifications belong to the first.
+        guard isRunning else { return }
         queue.deferAll()
         quiet.reminder.withdrawAll()
         server.stop()

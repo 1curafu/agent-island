@@ -49,9 +49,11 @@ final class MenuBarItem: NSObject, NSMenuDelegate {
     func menuNeedsUpdate(_ menu: NSMenu) {
         request.isHidden = queue.current == nil || !queue.isHeldBack
         quietMode.state = quiet.isSwitchedOn ? .on : .off
-        guard quiet.isSwitchedOn else { return notifications.isHidden = true }
-        // Once refused, macOS never asks again, and quiet mode would be silent without a word.
-        Task { notifications.isHidden = await quiet.reminder.askForPermission() }
+        // Once refused, macOS never asks again, and a request held back would be silent without a word. That happens behind a
+        // film as well, with quiet mode switched off, but then the menu is no reason to ask.
+        Task { [quiet] in
+            notifications.isHidden = quiet.isSwitchedOn ? await quiet.reminder.askForPermission() : await !quiet.reminder.isRefused()
+        }
     }
 
     private func show(waiting count: Int) {

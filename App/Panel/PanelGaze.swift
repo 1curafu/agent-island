@@ -23,8 +23,11 @@ final class PanelGaze: NSObject {
         glance = Task {
             do {
                 try await Task.sleep(for: .milliseconds(260))
+                // A pause that has just ended does not notice that the request is gone.
+                try Task.checkCancellation()
                 model.gaze = .command
                 try await Task.sleep(for: .milliseconds(640))
+                try Task.checkCancellation()
             } catch { return }
             model.gaze = .ahead
             followPointer()
