@@ -440,10 +440,12 @@ private struct DangerSearch {
         let texts = words.dropFirst().drop { word in
             word.text == "--" && name == "printf" || word.bytes.count > 1 && word.bytes.first == "-" && word.text.dropFirst().allSatisfy("neE".contains)
         }
-        let isPlain = texts.allSatisfy { word in
+        let isPlain = texts.allSatisfy { (word: ShellWord) -> Bool in
             // "\141" is an "a", and "%s" is another word.
-            word.isKnown && !(name == "printf" && word.bytes.contains(UInt8(ascii: "%")))
-                && zip(word.bytes, word.bytes.dropFirst()).allSatisfy { $0 != "\\" || $1 == "n" || $1 == "t" }
+            if !word.isKnown || name == "printf" && word.bytes.contains(UInt8(ascii: "%")) { return false }
+            return zip(word.bytes, word.bytes.dropFirst()).allSatisfy { (byte: UInt8, next: UInt8) -> Bool in
+                byte != "\\" || next == "n" || next == "t"
+            }
         }
         return isPlain ? Array(texts.map(\.bytes).joined(separator: [UInt8(ascii: " ")])) : nil
     }
