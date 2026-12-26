@@ -75,14 +75,15 @@ Everything that appears, disappears or changes size is animated. The app is not 
 - **Content** follows the shape in order: the top row and the command after 60 ms, the explanation after 90, the buttons after 190 — a fade, a slide of 10 pt and a blur of 4 pt over 0.32 s (the buttons 0.24 s), clipped to the shape. It moves along with the left edge of the panel, so that the names are never cut off at the start and the eyes stay beside the text. It leaves in 110 ms, before the panel gets small.
 - **The shadow** of the open panel is black at 34 %, 22 pt wide and 10 down. It grows with the panel; what is only a strip is part of the menu bar and has none.
 - **Collapsed ↔ expanded ↔ next request in the queue** — one morphing shape; text changes smoothly (`contentTransition(.numericText)` for counters, cross-fade for text).
-- **Eyes:** they blink every few seconds, never in step with each other; on the open panel the large ones follow the pointer. Status changes open or close them. After Allow they squint and nod, after Deny they shake from side to side.
+- **Eyes:** they blink every 3 to 7 seconds, never in step with each other; on the open panel, after their glance at the command, the large ones follow the pointer (by up to 3.2 across and 3.4 up or down, of the 24 they are high, once it is 70 pt away). Status changes open or close them. After Allow they squint and nod (5 down), after Deny they turn white and shake from side to side (6), both in 0.46 s. With another request in line they do that on the open panel and go back to waiting after 0.7 s.
 - **Lists:** when someone starts or stops waiting, rows slide to their new places.
 - **Menu:** grows out of the menu bar icon in 0.26 s and goes back into it.
 - **Settings:** the selection slides along the sidebar, the page rises by 8 pt, the switch's eye opens as it moves, the live panel plays its real animation on every change.
-- **The answer** shows as a check or a cross to the right of the camera for about 1.5 s, then the panel is gone. No coloured flashes.
+- **The answer** to the last request: the panel closes into a strip as high as the menu bar, 46 pt wide on each side of the camera, with the eyes on the left and a check or a cross on the right, drawn like with a pen in 0.26 s. 1.5 s after the answer the strip goes back into the notch; without a notch the small pill fades. A request that ended in another way closes without a mark. No coloured flashes.
 - **Menu bar icon:** a state change is a short morph (the outline fills up when somebody waits), not an abrupt image swap; "done" draws its check mark as a stroke.
 - **Buttons:** pressing scales to 0.97 and springs back; the hold button fills from left to right while held and empties in 0.16 s when released.
 - **Haptics** on the trackpad (`NSHapticFeedbackManager`) when a request appears and when it is answered — optional.
+- **VoiceOver** announces a request when it comes to the front: the agent, the command (its first 300 characters and then how long it is) and the explanation. The panel never takes the keyboard, so nothing else would tell.
 - **Respect system settings:** Reduce Motion replaces springs with cross-fades of 0.16 s, drops the wing and the flight, and the eyes only change state; Reduce Transparency removes blur.
 - **Performance:** 120 Hz on ProMotion with no dropped frames; animation never blocks the socket work.
 

@@ -14,27 +14,114 @@ struct Eyes: View {
         case squinting
     }
 
+    /// What they look at. There are no pupils: the eyes move as a whole.
+    enum Gaze: Equatable {
+        /// You.
+        case ahead
+        /// The command beside them.
+        case command
+        /// Something else, across and down, in units of the 24 the eyes are high.
+        case toward(CGVector)
+
+        fileprivate var offset: CGVector {
+            switch self {
+            case .ahead: .zero
+            case .command: CGVector(dx: 4, dy: 0)
+            case .toward(let offset): offset
+            }
+        }
+
+        fileprivate var animation: Animation {
+            if case .toward = self { .linear(duration: 0.09) } else { .timingCurve(0.3, 1.2, 0.5, 1, duration: 0.22) }
+        }
+    }
+
+    struct Gesture: Equatable {
+        enum Kind { case nod, shake }
+        let kind: Kind
+        /// Another one with another number is played again.
+        let id: UUID
+    }
+
     let look: Look
+    var gaze = Gaze.ahead
+    var gesture: Gesture?
     let height: CGFloat
+
+    @State private var blinks = 0
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         ZStack {
-            EyePair(openness: isOpen ? 1 : 0.08, scale: look == .waiting ? 1.12 : 1)
-                .fill(look == .waiting ? Color.amber : .white)
-                .opacity(isOpen ? 1 : 0)
-            EyeArcs(from: 9, bend: 8)
-                .stroke(Color.dim, style: line)
-                .opacity(look == .closed ? 1 : 0)
-            EyeArcs(from: 16, bend: -10)
-                .stroke(.white, style: line)
-                .opacity(look == .squinting ? 1 : 0)
+            pair
+                .keyframeAnimator(initialValue: 1.0, trigger: blinks) { eyes, openness in
+                    eyes.scaleEffect(y: openness)
+                } keyframes: { _ in
+                    LinearKeyframe(0.06, duration: 0.1)
+                    LinearKeyframe(1, duration: 0.1)
+                }
+            arcs(from: 9, bend: 8, color: .dim, isShown: look == .closed)
+            arcs(from: 16, bend: -10, color: .white, isShown: look == .squinting)
         }
-        .frame(width: height * EyePair.box.width / EyePair.box.height, height: height)
+        .frame(width: Self.width(for: height), height: height)
+        .modifier(Gesturing(gesture: reduceMotion ? nil : gesture, unit: unit))
+        // Each pair on a clock of its own.
+        .task(id: isOpen && !reduceMotion) {
+            while isOpen, !reduceMotion {
+                do { try await Task.sleep(for: .seconds(.random(in: 3...7))) } catch { return }
+                blinks += 1
+            }
+        }
         .accessibilityHidden(true)
     }
 
+    private var pair: some View {
+        let opening: Animation = reduceMotion ? .easeOut(duration: 0.16) : .timingCurve(0.3, 1.7, 0.5, 1, duration: 0.3)
+        return EyePair(openness: isOpen ? 1 : 0.08, scale: look == .waiting ? 1.12 : 1)
+            .fill(.white)
+            .animation(opening, value: look)
+            .animation(.easeOut(duration: 0.18)) { $0.colorMultiply(look == .waiting ? .amber : .white) }
+            .animation(.easeOut(duration: 0.12)) { $0.opacity(isOpen ? 1 : 0) }
+            .animation(gaze.animation) { $0.offset(x: gaze.offset.dx * unit, y: gaze.offset.dy * unit) }
+    }
+
+    static func width(for height: CGFloat) -> CGFloat { height * EyePair.box.width / EyePair.box.height }
+
     private var isOpen: Bool { look == .open || look == .waiting }
-    private var line: StrokeStyle { StrokeStyle(lineWidth: 3.4 * height / EyePair.box.height, lineCap: .round) }
+    private var unit: CGFloat { height / EyePair.box.height }
+
+    private func arcs(from: CGFloat, bend: CGFloat, color: Color, isShown: Bool) -> some View {
+        EyeArcs(from: from, bend: bend)
+            .stroke(color, style: StrokeStyle(lineWidth: 3.4 * unit, lineCap: .round))
+            .animation(.easeOut(duration: 0.14)) { $0.opacity(isShown ? 1 : 0) }
+    }
+}
+
+/// A nod after Allow, a shake of the head after Deny.
+private struct Gesturing: ViewModifier {
+    let gesture: Eyes.Gesture?
+    let unit: CGFloat
+
+    func body(content: Content) -> some View {
+        // Keyframes take no conditions, so the direction that is not needed is as large as nothing.
+        let shake: CGFloat = gesture?.kind == .shake ? unit : 0
+        let nod: CGFloat = gesture?.kind == .nod ? unit : 0
+        content.keyframeAnimator(initialValue: CGSize.zero, trigger: gesture) { eyes, offset in
+            eyes.offset(offset)
+        } keyframes: { _ in
+            KeyframeTrack(\.width) {
+                CubicKeyframe(-6 * shake, duration: 0.09)
+                CubicKeyframe(6 * shake, duration: 0.12)
+                CubicKeyframe(-3 * shake, duration: 0.11)
+                CubicKeyframe(0, duration: 0.14)
+            }
+            KeyframeTrack(\.height) {
+                CubicKeyframe(5 * nod, duration: 0.16)
+                CubicKeyframe(-2 * nod, duration: 0.16)
+                CubicKeyframe(0, duration: 0.14)
+            }
+        }
+    }
 }
 
 extension Color {
@@ -86,7 +173,26 @@ private nonisolated struct EyeArcs: Shape {
 
 /// The panel in small, for the menu bar: an outline while nobody needs you, filled when somebody waits.
 enum MenuBarGlyph {
-    static let idle = image { context in
+    /// - Parameter filled: how far it is filled from below, 0 to 1.
+    static func image(filled: CGFloat) -> NSImage {
+        let size = NSSize(width: 26, height: 17)
+        let image = NSImage(size: size, flipped: true) { bounds in
+            guard let context = NSGraphicsContext.current?.cgContext else { return false }
+            let level = bounds.height * (1 - filled)
+            let (above, below) = bounds.divided(atDistance: level, from: .minYEdge)
+            context.saveGState()
+            context.clip(to: above)
+            drawOutline(in: context)
+            context.restoreGState()
+            context.clip(to: below)
+            drawFilled(in: context)
+            return true
+        }
+        image.isTemplate = true
+        return image
+    }
+
+    private nonisolated static func drawOutline(in context: CGContext) {
         context.setLineCap(.round)
         context.setLineWidth(1.6)
         context.addPath(CGPath(
@@ -99,7 +205,7 @@ enum MenuBarGlyph {
         context.strokePath()
     }
 
-    static let waiting = image { context in
+    private nonisolated static func drawFilled(in context: CGContext) {
         context.addPath(CGPath(
             roundedRect: CGRect(x: 1, y: 1, width: 24, height: 15), cornerWidth: 5.2, cornerHeight: 5.2, transform: nil
         ))
@@ -107,15 +213,5 @@ enum MenuBarGlyph {
             context.addEllipse(in: CGRect(x: x - 2.5, y: 8.5 - 4.4, width: 5, height: 8.8))
         }
         context.fillPath(using: .evenOdd)
-    }
-
-    private static func image(_ draw: @escaping (CGContext) -> Void) -> NSImage {
-        let image = NSImage(size: NSSize(width: 26, height: 17), flipped: true) { _ in
-            guard let context = NSGraphicsContext.current?.cgContext else { return false }
-            draw(context)
-            return true
-        }
-        image.isTemplate = true
-        return image
     }
 }

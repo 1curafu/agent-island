@@ -22,7 +22,7 @@ struct PanelView: View {
             }
         }
         .frame(width: model.geometry.width)
-        .modifier(MovingShape(animator: model.animator, width: model.geometry.width))
+        .modifier(MovingShape(animator: model.animator, geometry: model.geometry, eyes: PanelEyes(model: model), mark: PanelMark(model: model)))
         // Every frame of the movement is worked out already. Fading in must not animate it once more.
         .transaction(value: model.isVisible) { $0.animation = nil }
         .opacity(model.isVisible ? 1 : 0)
@@ -33,24 +33,103 @@ struct PanelView: View {
 /// The only part that is worked out again for every frame. The request inside is laid out once.
 private struct MovingShape: ViewModifier {
     let animator: PanelAnimator
-    let width: CGFloat
+    let geometry: PanelGeometry
+    let eyes: PanelEyes
+    let mark: PanelMark
 
     func body(content: Content) -> some View {
         let motion = animator.motion
+        let leftEdge = (geometry.width - motion.size.width) / 2
         content
             // Goes along with the left edge, like the eyes. Otherwise they would fly across the text.
-            .offset(x: (width - motion.size.width) / 2)
-            .overlay(alignment: .topLeading) { eyes(motion) }
+            .offset(x: leftEdge)
+            .overlay(alignment: .topLeading) {
+                // Drawn large and made smaller, so that they stay sharp and need no layout.
+                let scale = motion.eyes.height / PanelEyes.height
+                eyes
+                    .scaleEffect(x: scale * (1 - motion.eyeStretch), y: scale * (1 + motion.eyeStretch), anchor: .topLeading)
+                    .offset(x: leftEdge + motion.eyes.x, y: motion.eyes.y)
+            }
+            .overlay(alignment: .topTrailing) {
+                mark
+                    .frame(width: 2 * geometry.markInset, height: motion.target.stripHeight)
+                    .offset(x: -leftEdge)
+                    // With Reduce Motion the open panel fades first, and the mark would stand on its text.
+                    .opacity(motion.target.isOpen ? 0 : 1)
+                    .animation(.easeOut(duration: 0.11), value: motion.target.isOpen)
+            }
             .clipShape(Outline(motion.outline(flared: false)))
             .background { Outline(motion.outline(flared: true)).fill(.black) }
     }
+}
 
-    /// Drawn large and made smaller, so that they stay sharp and need no layout.
-    private func eyes(_ motion: PanelMotion) -> some View {
-        let scale = motion.eyes.height / 24
-        return Eyes(look: .waiting, height: 24)
-            .scaleEffect(x: scale * (1 - motion.eyeStretch), y: scale * (1 + motion.eyeStretch), anchor: .topLeading)
-            .offset(x: (width - motion.size.width) / 2 + motion.eyes.x, y: motion.eyes.y)
+private struct PanelEyes: View {
+    static let height: CGFloat = 24
+    let model: PanelModel
+
+    var body: some View {
+        let gesture = model.outcome.map { Eyes.Gesture(kind: $0.isAllowed ? .nod : .shake, id: $0.request) }
+        Eyes(look: look, gaze: model.gaze, gesture: gesture, height: Self.height)
+    }
+
+    private var look: Eyes.Look {
+        if let outcome = model.outcome { return outcome.isAllowed ? .squinting : .open }
+        return model.form == .open ? .waiting : .closed
+    }
+}
+
+/// A check or a cross on the other side of the camera, once the last request has been answered.
+private struct PanelMark: View {
+    let model: PanelModel
+
+    var body: some View {
+        ZStack {
+            if model.form == .strip, let outcome = model.outcome {
+                DrawnMark(isCheck: outcome.isAllowed)
+                    .id(outcome.request)
+                    .transition(.asymmetric(insertion: .identity, removal: .opacity.animation(.easeOut(duration: 0.11))))
+            }
+        }
+    }
+}
+
+/// Drawn like with a pen.
+private struct DrawnMark: View {
+    let isCheck: Bool
+    @State private var isDrawn = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        let isThere = isDrawn || reduceMotion
+        MarkShape(isCheck: isCheck)
+            .trim(from: 0, to: isThere ? 1 : 0)
+            .stroke(.white, style: StrokeStyle(lineWidth: 2.6, lineCap: .round, lineJoin: .round))
+            .animation(.easeOut(duration: 0.26).delay(0.16), value: isDrawn)
+            .frame(width: 18, height: 18)
+            .scaleEffect(isThere ? 1 : 0.6)
+            .animation(.timingCurve(0.3, 1.5, 0.5, 1, duration: 0.26).delay(0.1), value: isDrawn)
+            .onAppear { isDrawn = true }
+            .accessibilityHidden(true)
+    }
+}
+
+private nonisolated struct MarkShape: Shape {
+    let isCheck: Bool
+
+    func path(in rect: CGRect) -> Path {
+        Path { path in
+            if isCheck {
+                path.move(to: CGPoint(x: 3, y: 8.6))
+                path.addLine(to: CGPoint(x: 6.6, y: 12))
+                path.addLine(to: CGPoint(x: 13, y: 4.6))
+            } else {
+                path.move(to: CGPoint(x: 4, y: 4))
+                path.addLine(to: CGPoint(x: 12, y: 12))
+                path.move(to: CGPoint(x: 12, y: 4))
+                path.addLine(to: CGPoint(x: 4, y: 12))
+            }
+        }
+        .applying(CGAffineTransform(scaleX: rect.width / 16, y: rect.height / 16))
     }
 }
 
