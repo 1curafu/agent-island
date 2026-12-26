@@ -1,0 +1,14 @@
+name: An idea
+description: Something the app should do, or do differently
+body:
+  - type: textarea
+    id: when
+    attributes:
+      label: When would you need it?
+      description: What you were doing, and what was in the way. This page is public.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: What should the app do then?

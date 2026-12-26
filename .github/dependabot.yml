@@ -1,0 +1,10 @@
+# The app has no third-party dependencies. What runs the checks has.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ["*"]

@@ -8,10 +8,11 @@ Status: early development. Requests from Claude Code and Codex can be answered f
 - How it is built: [docs/architecture.md](docs/architecture.md)
 - What is done and what comes next: [docs/plan.md](docs/plan.md)
 - What changed: [CHANGELOG.md](CHANGELOG.md); versions and releases: [docs/releasing.md](docs/releasing.md)
+- Taking part: [CONTRIBUTING.md](CONTRIBUTING.md); a hole in the security: [SECURITY.md](SECURITY.md)
 
 ## Build
 
-Needs Xcode 26 or newer and [XcodeGen](https://github.com/yonaskolb/XcodeGen) (`brew install xcodegen`). Runs on macOS 14 and newer.
+Needs Xcode 27 or newer and [XcodeGen](https://github.com/yonaskolb/XcodeGen) (`brew install xcodegen`). Runs on macOS 14 and newer.
 
 ```bash
 swift test --package-path Core

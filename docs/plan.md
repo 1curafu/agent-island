@@ -38,9 +38,9 @@ Decisions already made for later milestones, so nothing in milestone 1 blocks th
 - **README as the product page:** the product video at the top (from 1.0.0 on), what the app does in one sentence, how to install it, which agents work, why it never allows anything by itself, what stays on the Mac. The build instructions move to `CONTRIBUTING.md`.
 - **Product video,** 20 to 40 seconds, made once the app is at 1.0.0 (the owner, 2026-12-24), so that it shows the finished panel. The panel and its motion are recorded from the real app, not redrawn: a request arrives, is answered with a key, a dangerous one is held. Titles, camera moves and sound around the recording are made with HyperFrames (Apache 2.0, HTML rendered to video); ffmpeg cuts it and makes the light version for the README. To try first: a recording does not show the camera housing, so the notch has to be drawn in. An MP4 for the website. Demo project and commands only, nothing private in the picture.
 - **Semantic versioning:** in use since 0.1.0, see `releasing.md`.
-- **Checks on every pull request** (GitHub Actions): the tests and a build of the app.
-- **Dependabot** for GitHub Actions, and for Swift packages if there ever are any. The app has no third-party dependencies, so there is nothing else for it to watch.
-- **The usual files:** `LICENSE` (once chosen), `CONTRIBUTING.md`, templates for issues and pull requests, and `SECURITY.md`: this app answers for people, so there must be a private way to report a hole.
+- **Checks on every pull request, CodeQL and Dependabot:** in use since 2026-12-26, see `releasing.md`. The repository is public since that day.
+- **The usual files:** `CONTRIBUTING.md`, `SECURITY.md` and the templates for issues and pull requests are there. Missing: `LICENSE` (once chosen). Until then nobody else may use or change the code.
+- **A signed and notarized app in a DMG,** built by GitHub from the tag, with the section of the changelog as the text of the release.
 - **Updates and installation:** how the app updates itself, and Homebrew. To decide together with distribution.
 
 ## Global constraints
