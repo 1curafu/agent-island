@@ -71,6 +71,17 @@ public final class RequestQueue {
     /// Questions you need not see here, or not now. The agent's own window asks them as well.
     private var putAway: Set<UUID> = []
 
+    /// Questions with their choices in sight. They come without them, because all of it takes much of the screen.
+    private var unfolded: Set<UUID> = []
+
+    public func isUnfolded(_ id: UUID) -> Bool { unfolded.contains(id) }
+
+    /// The choices come under the pointer now, so `didShow` has to be called again.
+    public func unfold(_ id: UUID) {
+        guard onScreen?.id == id, onScreen?.choice != nil, unfolded.insert(id).inserted else { return }
+        armsAt = nil
+    }
+
     /// Asked when a question comes. Where it says no, only the eyes tell of it.
     @ObservationIgnored public var mayOpen: (PermissionRequest) -> Bool = { _ in true }
 
@@ -128,7 +139,11 @@ public final class RequestQueue {
 
     /// Back behind the eyes, until you ask for it. Only what the agent's own window asks at the same time.
     public func putAway(where isMeant: (PermissionRequest) -> Bool) {
-        change { putAway.formUnion(items.filter { $0.isAskedInWindow && isMeant($0) }.map(\.id)) }
+        change {
+            let ids = items.filter { $0.isAskedInWindow && isMeant($0) }.map(\.id)
+            putAway.formUnion(ids)
+            unfolded.subtract(ids)
+        }
     }
 
     public func putAway(_ id: UUID) { putAway { $0.id == id } }
@@ -148,6 +163,7 @@ public final class RequestQueue {
         }
         let request = items.first { $0.id == id }
         guard request?.takes(decision) ?? true else { return false }
+        if case .answer = decision, !unfolded.contains(id) { return false }
         if decision == .allow, request?.danger != nil {
             guard keepHold(), let hold, hold.seen >= hold.start + holdTime else { return false }
         }
@@ -207,6 +223,7 @@ public final class RequestQueue {
         change {
             if isQuiet, !items.isEmpty { isOpened = true }
             putAway = []
+            unfolded = Set(items.filter { $0.choice != nil }.map(\.id))
         }
     }
 
@@ -284,6 +301,7 @@ public final class RequestQueue {
         change {
             items.removeAll { $0.id == id }
             putAway.remove(id)
+            unfolded.remove(id)
         }
         if items.isEmpty { isOpened = false }
         arrivals[id] = nil

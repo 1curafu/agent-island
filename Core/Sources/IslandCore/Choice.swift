@@ -4,6 +4,8 @@
 public struct Choice: Sendable, Equatable {
     public struct Question: Sendable, Equatable {
         public let text: String
+        /// Only the question in it, without what leads up to it.
+        public var inShort: String { LastWords.question(in: text)?.question ?? text }
         public let options: [Option]
         /// Several may be picked.
         public let allowsSeveral: Bool

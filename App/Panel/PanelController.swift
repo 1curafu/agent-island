@@ -45,6 +45,8 @@ final class PanelModel {
     var behindEyes = 0
     /// What has been picked of the questions in the queue. Stays while a permission request goes first.
     var drafts: [UUID: ChoiceDraft] = [:]
+    /// Whether the choices of the question on the panel are in sight.
+    var isUnfolded = false
     /// How high the current request is, once it has been laid out.
     var contentHeight: CGFloat = 0
     /// Only for the pill, and for people who want less motion. The notch is as black as the panel.
@@ -65,6 +67,7 @@ final class PanelModel {
     @ObservationIgnored var hold: (UUID, Bool) -> Void = { _, _ in }
     @ObservationIgnored var confirm: (UUID) -> Void = { _ in }
     @ObservationIgnored var open: () -> Void = {}
+    @ObservationIgnored var unfold: (UUID) -> Void = { _ in }
     @ObservationIgnored var pick: (UUID, Int) -> Void = { _, _ in }
     @ObservationIgnored var goOn: (UUID) -> Void = { _ in }
     @ObservationIgnored var goBack: (UUID) -> Void = { _ in }
@@ -75,7 +78,7 @@ final class PanelModel {
     /// reach the app in front.
     var usefulKeys: [Shortcut] {
         guard ![.hidden, .resting].contains(form), let item else { return [] }
-        guard let draft = drafts[item.id] else { return [.allow, .deny] + (item.request?.lastingRule != nil ? [.always] : []) }
+        guard let draft = drafts[item.id], isUnfolded else { return [.allow, .deny] + (item.request?.lastingRule != nil ? [.always] : []) }
         return draft.question.options.indices.map { .option($0 + 1) } + (draft.sendsAtOnce ? [] : [.allow]) + [.deny]
     }
 
@@ -141,6 +144,7 @@ final class PanelController: NSObject {
         model.answer = { [weak self] in self?.answer($0, $1) ?? false }
         model.hold = { [weak self] in $1 ? self?.startHold($0) : self?.endHold() }
         model.open = { queue.open(); notices.open() }
+        model.unfold = { [weak self] in self?.unfold($0) }
         model.pick = { [weak self] in self?.pick($1, for: $0) }
         model.goOn = { [weak self] in self?.goOn($0) }
         model.goBack = { [weak self] in self?.goBack($0) }
@@ -156,7 +160,7 @@ final class PanelController: NSObject {
         )
         track {
             Waiting(
-                requests: queue.items, request: queue.onScreen, requestsBehind: queue.behindEyes, isQuiet: queue.isQuiet, isPaused: queue.isPaused,
+                requests: queue.items, request: queue.onScreen, isUnfolded: queue.onScreen.map { queue.isUnfolded($0.id) } ?? false, requestsBehind: queue.behindEyes, isQuiet: queue.isQuiet, isPaused: queue.isPaused,
                 notices: notices.items(besides: queue.items), notice: notices.onScreen, behindNotice: notices.behindOnScreen,
                 hasDisplay: queue.hasDisplay, notchApps: notchApps.running
             )
@@ -175,7 +179,7 @@ final class PanelController: NSObject {
 
     /// Everything that decides what the panel shows.
     private struct Waiting {
-        let requests: [PermissionRequest], request: PermissionRequest?, requestsBehind: [PermissionRequest]
+        let requests: [PermissionRequest], request: PermissionRequest?, isUnfolded: Bool, requestsBehind: [PermissionRequest]
         let isQuiet: Bool, isPaused: Bool
         let notices: [Notice], notice: Notice?, behindNotice: Int
         let hasDisplay: Bool
@@ -198,7 +202,7 @@ final class PanelController: NSObject {
     private func update(_ waiting: Waiting) {
         forgetDrafts(except: waiting.requests.map(\.id) + [model.item?.id])
         guard let content = waiting.content else {
-            staying?.cancel()
+            stopStaying()
             // The same notice may be opened again, and then its time starts anew.
             arm(at: nil)
             if waiting.isPaused || !waiting.hasDisplay { return takeAway() }
@@ -215,8 +219,10 @@ final class PanelController: NSObject {
         defer { startLookingTime(of: content) }
         model.othersWaiting = waiting.request == nil ? waiting.behindNotice : waiting.requests.count - 1
         model.leaving = nil
+        // Only here: a question that has been answered must not fold while it leaves.
+        if model.item?.id != content.id || waiting.isUnfolded { stopStaying() }
+        if model.isUnfolded != waiting.isUnfolded { model.isUnfolded = waiting.isUnfolded }
         if model.item?.id != content.id {
-            staying?.cancel()
             arm(at: nil)
             if case .request(let request) = content, let choice = request.choice, model.drafts[request.id] == nil {
                 model.drafts[request.id] = ChoiceDraft(choice)
@@ -318,6 +324,12 @@ final class PanelController: NSObject {
 
     // MARK: Questions
 
+    private func unfold(_ id: UUID) {
+        guard model.isArmed, model.item?.id == id else { return }
+        tap()
+        queue.unfold(id)
+    }
+
     private func pick(_ option: Int, for id: UUID) { change(id) { $0.pick(option) } }
     private func goOn(_ id: UUID) { change(id) { $0.goOn() } }
 
@@ -349,9 +361,9 @@ final class PanelController: NSObject {
     /// Long enough to read what an agent wants.
     private static let timeToRead = Duration.seconds(10)
 
-    /// By itself, unless the pointer rests on it. With VoiceOver on nothing goes away before it has been read.
+    /// Goes by itself after that, unless the pointer rests on it. With VoiceOver on nothing goes away before it has been read.
     private func stay(_ id: UUID) {
-        staying?.cancel()
+        guard staying == nil else { return }
         staying = Task {
             var time = Duration.zero
             while time < Self.timeToRead {
@@ -359,7 +371,13 @@ final class PanelController: NSObject {
                 if !isUnderPointer, !NSWorkspace.shared.isVoiceOverEnabled { time += .milliseconds(250) }
             }
             notices.putAway(id)
+            queue.putAway(id)
         }
+    }
+
+    private func stopStaying() {
+        staying?.cancel()
+        staying = nil
     }
 
     private var isUnderPointer: Bool {
@@ -424,6 +442,10 @@ final class PanelController: NSObject {
             return
         }
         if let draft = model.drafts[request.id] {
+            guard model.isUnfolded else {
+                if shortcut == .allow { unfold(request.id) } else if shortcut == .deny { putAway(request.id) }
+                return
+            }
             // One of the request before can still arrive while it is held down.
             if let option = draft.question.options.indices.first(where: { Shortcut.option($0 + 1) == shortcut }) {
                 pick(option, for: request.id)
@@ -528,7 +550,9 @@ final class PanelController: NSObject {
             window.contentView?.layoutSubtreeIfNeeded()
             CATransaction.flush()
             switch content {
-            case .request(let request): queue.didShow(request.id)
+            case .request(let request):
+                queue.didShow(request.id)
+                if request.choice != nil, !model.isUnfolded, model.form == .open, model.item?.id == request.id { stay(request.id) }
             case .notice(let notice):
                 guard model.form == .open, model.item?.id == notice.id, !model.isArmed, arming == nil else { return }
                 arm(at: .now + .milliseconds(500))
@@ -595,7 +619,7 @@ final class PanelController: NSObject {
 
     /// At once: a locked screen must not show what an agent wants to do.
     private func takeAway() {
-        staying?.cancel()
+        stopStaying()
         peeking?.cancel()
         peeking = nil
         gaze.stop()

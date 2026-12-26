@@ -39,6 +39,16 @@ struct ChoiceTests {
         #expect(choice.questions[0].options[0].label == "A⟨U+202E⟩")
     }
 
+    /// For the small panel, which leaves out what leads up to it.
+    @Test(arguments: [
+        ("All checks pass, no conflicts. Merge it now?", "Merge it now?"), ("Which colour?", "Which colour?"),
+        ("Pick a colour", "Pick a colour"), ("Merge it? It cannot be undone.", "Merge it?"),
+        ("Delete \u{202E}it?", "Delete ⟨U+202E⟩it?"),
+    ])
+    func `the question itself`(text: String, question: String) throws {
+        #expect(try #require(Choice(Self.input(Self.question(text, ["A", "B"])))).questions[0].inShort == question)
+    }
+
     /// What the panel cannot show whole, or not tell apart, is asked in the agent's window.
     @Test(arguments: [
         nil, "text", .object([:]), .object(["questions": "text"]), .object(["questions": .array([])]),

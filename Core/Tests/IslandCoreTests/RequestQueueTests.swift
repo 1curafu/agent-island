@@ -794,9 +794,10 @@ struct RequestQueueTests {
     }
 
     @discardableResult
-    private func addChoice(_ name: String, _ input: JSONValue = Self.colours) -> UUID {
+    private func addChoice(_ name: String, _ input: JSONValue = Self.colours, isUnfolded: Bool = true) -> UUID {
         let id = UUID()
         queue.enqueue(PermissionRequest(message: ask(input), connectionID: id)!, reply: answers.record(name))
+        if isUnfolded { queue.unfold(id) }
         show()
         return id
     }
@@ -920,6 +921,7 @@ struct RequestQueueTests {
         #expect(queue.onScreen?.id == second && queue.behindEyes.map(\.id) == [first])
         // It has just come under the pointer.
         #expect(!queue.answer(second, .answer([[0]])))
+        queue.unfold(second)
         queue.didShow(second)
         clock.advance(.seconds(1))
         #expect(!queue.answer(first, .answer([[0]])))
@@ -927,6 +929,40 @@ struct RequestQueueTests {
         #expect(queue.onScreen == nil && queue.items.count == 1)
         queue.settle(by: message("PostToolBatch", nil))
         #expect(queue.items.isEmpty && queue.behindEyes.isEmpty)
+    }
+
+    /// With all its choices it takes a third of the screen. That is only for those who have asked for it.
+    @Test func `a question comes folded, and you unfold it`() {
+        let id = addChoice("a", isUnfolded: false)
+        #expect(queue.onScreen?.id == id && !queue.isUnfolded(id))
+        clock.advance(.seconds(1))
+        // Nobody has seen what there is to pick.
+        #expect(!queue.answer(id, .answer([[0]])))
+        queue.unfold(id)
+        #expect(queue.isUnfolded(id))
+        // The rows have just come under the pointer.
+        #expect(!queue.answer(id, .answer([[0]])))
+        queue.didShow(id)
+        clock.advance(.seconds(1))
+        #expect(queue.answer(id, .answer([[0]])))
+        #expect(!queue.isUnfolded(id))
+    }
+
+    @Test func `asked for from behind the eyes it is unfolded, and folded again when you put it away`() {
+        let id = addChoice("a", isUnfolded: false)
+        queue.putAway(id)
+        queue.open()
+        #expect(queue.onScreen?.id == id && queue.isUnfolded(id))
+        queue.putAway(id)
+        #expect(!queue.isUnfolded(id))
+    }
+
+    @Test func `it stays unfolded while a permission request goes first`() {
+        let id = addChoice("q", isUnfolded: false)
+        queue.unfold(id)
+        let a = add("a")
+        clock.advance(.seconds(1))
+        #expect(queue.answer(a, .allow) && queue.onScreen?.id == id && queue.isUnfolded(id))
     }
 
     @Test func `going to the agent puts its question away, and only that`() {

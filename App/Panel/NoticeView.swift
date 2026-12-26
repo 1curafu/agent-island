@@ -2,13 +2,22 @@ import AppKit
 import IslandCore
 import SwiftUI
 
-/// An agent waits for you in its own window: what it wants, and the way there.
+/// Something in a few words, and two buttons: an agent waits for you in its own window, or has choices to show.
 struct NoticeView: View {
-    let item: PanelModel.Item
+    struct Way {
+        let title: LocalizedStringKey
+        var icon: NSImage?
+        let action: () -> Void
+    }
+
     let agent: AgentKind
     let project: String
     let headline: String
     let note: String?
+    /// `nil`: all of the headline.
+    let maxLines: Int?
+    let left: Way
+    let right: Way
     let model: PanelModel
 
     @State private var hasArrived = false
@@ -18,7 +27,7 @@ struct NoticeView: View {
             PanelNames(agent: agent, project: project, geometry: model.geometry)
                 .arriving(hasArrived, after: 0.06)
             VStack(alignment: .leading, spacing: 4) {
-                QuestionText(text: headline, geometry: model.geometry)
+                QuestionText(text: headline, geometry: model.geometry, maxLines: maxLines)
                     .arriving(hasArrived, after: 0.06)
                 if note != nil || model.othersWaiting > 0 {
                     HStack(alignment: .firstTextBaseline, spacing: 10) {
@@ -46,16 +55,12 @@ struct NoticeView: View {
 
     private var buttons: some View {
         HStack(spacing: 6) {
-            Button {
-                if item.request == nil { model.putAway(item.id) } else { _ = model.answer(item.id, .deny(message: nil)) }
-            } label: {
-                KeyLabel(text: item.request == nil ? "Later" : "Deny", key: shown(.deny))
-            }
+            Button(action: left.action) { KeyLabel(text: left.title, key: shown(.deny)) }
                 .buttonStyle(PanelButtonStyle(fill: .fill, text: .white, corner: .leading))
-            Button { model.goThere(item.id) } label: {
+            Button(action: right.action) {
                 HStack(spacing: 9) {
-                    if let icon = item.app?.icon { Image(nsImage: icon).resizable().frame(width: 24, height: 24).accessibilityHidden(true) }
-                    KeyLabel(text: way, key: shown(.allow)).lineLimit(1)
+                    if let icon = right.icon { Image(nsImage: icon).resizable().frame(width: 24, height: 24).accessibilityHidden(true) }
+                    KeyLabel(text: right.title, key: shown(.allow)).lineLimit(1)
                 }
                 .padding(.horizontal, 12)
             }
@@ -68,20 +73,42 @@ struct NoticeView: View {
         .allowsHitTesting(model.isArmed)
     }
 
-    private var way: LocalizedStringKey {
+    private func shown(_ key: Shortcut) -> Shortcut? { model.showsKeys && model.keys.contains(key) ? key : nil }
+}
+
+extension NoticeView {
+    /// Somebody waits, and the answer is given in the agent's window.
+    init(item: PanelModel.Item, notice: Notice, model: PanelModel) {
+        let way: LocalizedStringKey = switch (item.app?.name, notice.kind) {
         // Inside tmux and the like nobody knows where the window is.
-        switch (item.content, item.app?.name) {
-        case (.request, nil): "Answer there"
-        case (.request, let name?): "Continue in \(name)"
-        case (.notice, nil): "Got it"
-        case (.notice(let notice), let name?):
-            switch notice.kind {
-            case .question, .choice, .permission: "Answer in \(name)"
-            case .plan: "Read it in \(name)"
-            case .access: "Open \(name)"
-            }
+        case (nil, _): "Got it"
+        case (let name?, .question), (let name?, .choice), (let name?, .permission): "Answer in \(name)"
+        case (let name?, .plan): "Read it in \(name)"
+        case (let name?, .access): "Open \(name)"
         }
+        self.init(
+            agent: notice.agent, project: notice.project, headline: notice.headline, note: notice.note, maxLines: nil,
+            left: .init(title: "Later") { model.putAway(item.id) },
+            right: .init(title: way, icon: item.app?.icon) { model.goThere(item.id) }, model: model
+        )
     }
 
-    private func shown(_ key: Shortcut) -> Shortcut? { model.showsKeys && model.keys.contains(key) ? key : nil }
+    /// Access to an app: refused here, or decided there.
+    init(item: PanelModel.Item, access request: PermissionRequest, model: PanelModel) {
+        self.init(
+            agent: request.agent, project: request.project, headline: request.headline, note: request.note.isEmpty ? nil : request.note, maxLines: nil,
+            left: .init(title: "Deny") { _ = model.answer(item.id, .deny(message: nil)) },
+            right: .init(title: item.app.map { "Continue in \($0.name)" } ?? "Answer there", icon: item.app?.icon) { model.goThere(item.id) }, model: model
+        )
+    }
+
+    /// A question whose choices you have not asked for yet.
+    init(item: PanelModel.Item, folded choice: Choice, of request: PermissionRequest, model: PanelModel) {
+        let count = choice.questions.count
+        self.init(
+            agent: request.agent, project: request.project, headline: choice.questions[0].inShort,
+            note: count > 1 ? String(localized: "\(count) questions") : String(localized: "\(choice.questions[0].options.count) choices"), maxLines: 3,
+            left: .init(title: "Later") { model.putAway(item.id) }, right: .init(title: "Choose") { model.unfold(item.id) }, model: model
+        )
+    }
 }

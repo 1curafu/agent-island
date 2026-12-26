@@ -41,21 +41,24 @@ private struct PanelContent: View {
         switch item.content {
         case .request(let request):
             if let draft = model.drafts[item.id] {
-                ChoiceView(item: item, request: request, draft: draft, model: model)
+                // The choices come like the next request, on top of the question alone.
+                ZStack(alignment: .top) {
+                    if model.isUnfolded {
+                        ChoiceView(item: item, request: request, draft: draft, model: model).transition(coming)
+                    } else {
+                        NoticeView(item: item, folded: draft.choice, of: request, model: model).transition(coming)
+                    }
+                }
             } else if request.goesOnInWindow {
-                NoticeView(
-                    item: item, agent: request.agent, project: request.project, headline: request.headline,
-                    note: request.note.isEmpty ? nil : request.note, model: model
-                )
+                NoticeView(item: item, access: request, model: model)
             } else {
                 RequestView(item: item, request: request, model: model)
             }
-        case .notice(let notice):
-            NoticeView(
-                item: item, agent: notice.agent, project: notice.project, headline: notice.headline, note: notice.note, model: model
-            )
+        case .notice(let notice): NoticeView(item: item, notice: notice, model: model)
         }
     }
+
+    private var coming: AnyTransition { .asymmetric(insertion: .identity, removal: .opacity.animation(.easeOut(duration: 0.11))) }
 }
 
 /// The only part that is worked out again for every frame. The request inside is laid out once.

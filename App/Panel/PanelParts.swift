@@ -43,6 +43,8 @@ struct OthersWaiting: View {
 struct QuestionText: View {
     let text: String
     let geometry: PanelGeometry
+    /// Then the rest is left out, and says so.
+    var maxLines: Int?
 
     private static let large = NSFont.systemFont(ofSize: 17, weight: .medium), small = NSFont.systemFont(ofSize: 14, weight: .medium)
 
@@ -58,7 +60,7 @@ struct QuestionText: View {
     }
 
     var body: some View {
-        let (font, height) = Self.size(of: text, in: geometry)
+        let (font, height) = maxLines == nil ? Self.size(of: text, in: geometry) : (Self.large, 0)
         if font == Self.small, height > geometry.scrollHeight {
             FadingScrollView(height: geometry.scrollHeight) { words(font, line: 19) }
         } else {
@@ -71,6 +73,7 @@ struct QuestionText: View {
             .font(Font(font))
             .lineSpacing(line - CodeText.lineHeight(font))
             .foregroundStyle(.white)
+            .lineLimit(maxLines)
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading)
     }
