@@ -771,6 +771,18 @@ extension RequestQueue {
 - [x] **Step 1:** Claude Code and Codex, in the CLI and in their desktop apps: allow, deny, hold, keys, a diff, "Don't ask again" (Claude Code), quiet mode, quitting the app with a request held back. Done in the CLI for both; in the desktop apps, which use the same hook, allow, deny and hold.
 - [x] **Step 2:** the milestone 1 checks that the new window may have changed: a real mouse, a click beside the panel, focus stays where it was, full screen, lock, a monitor plugged in and out, the display scales, with and without Alcove. Done on the stand, and on a trackpad by the owner.
 - [x] **Step 3:** Reduce Motion, Reduce Transparency, VoiceOver, light and dark desktop. VoiceOver only through its interface, with VoiceOver off.
-- [ ] **Step 4:** a day of normal work with the owner; timings and the list of dangerous commands adjusted afterwards.
+- [ ] **Step 4:** a day of normal work with the owner; timings and the list of dangerous commands adjusted afterwards. Goes on with 0.2.0, released before it by the owner's wish; what it shows becomes 0.2.1 or part of 0.3.0.
 - [x] **Review:** the whole milestone looked at by fresh eyes, see `docs/checks.md`.
-- [ ] **Step 5:** results into `docs/checks.md` (conclusions only), "Changed while building" here. **Step 6: Commit** `Record milestone 2 checks`.
+- [x] **Step 5:** results into `docs/checks.md` (conclusions only), "Changed while building" here. **Step 6: Commit** `Record milestone 2 checks`.
+
+### Changed while building milestone 2
+
+- One branch per task instead of one for the milestone, and from 2026-12-26 on `develop` (see `releasing.md`).
+- The shadow is a window of its own: drawn in the panel's window it took clicks up to 35 pt around it.
+- A hold counts only while it is watched. When the app was busy for more than 0.2 s it has to begin again, because letting go could have been missed.
+- The hold by key follows what macOS reports about the shortcut. Asking for the key itself does not work for an app in the background.
+- What cannot be read or followed is held: programs that only become known while the command runs, files whose path can be read in two ways, code in PowerShell.
+- "Don't ask again" is offered from a list of harmless commands. A list of dangerous ones had gaps three times.
+- A sleeping display counts as nobody being there, like the lock and the screen saver. After a minute of that, Codex asks in its own window.
+- Quiet mode sends one notification for each request and asks for the permission when it is switched on.
+- For texts given to a database client it does not matter which client reads them: whatever starts a program in one of them counts in all. What somebody hides on purpose in variables of `psql` may still take one press.
