@@ -449,4 +449,45 @@ struct PermissionRequestTests {
     func `anything that is not a transcript's full path is left alone`(path: String) throws {
         #expect(try transcript(["session_id": "s", "transcript_path": .string(path)]) == nil)
     }
+
+    // MARK: Access to apps
+
+    private func access(_ input: [String: JSONValue], tool: String = "mcp__computer-use__request_access", agent: AgentKind = .claude) -> PermissionRequest? {
+        var payload: [String: JSONValue] = ["session_id": "s", "cwd": "/work/app", "tool_name": .string(tool), "tool_input": .object(input)]
+        let rule = JSONValue.object(["toolName": .string(tool)])
+        payload["permission_suggestions"] = .array([
+            .object(["type": "addRules", "behavior": "allow", "destination": "localSettings", "rules": .array([rule])]),
+        ])
+        let message = BridgeMessage(id: UUID(), agent: agent, event: "PermissionRequest", needsReply: true, payload: .object(payload), origin: Origin())
+        return PermissionRequest(message: message, connectionID: UUID())
+    }
+
+    /// Only the agent's own window can give it, so what is shown here decides nothing and need not be complete.
+    @Test func `a wish for an app is told in words`() throws {
+        let request = try #require(access([
+            "apps": .array(["Notes"]), "reason": "To write a note", "_approval": "Notes: up to 24 hours. Claude can see, click, and type.",
+        ]))
+        #expect(request.headline == "Wants to use Notes" && request.note == "To write a note" && request.content == nil)
+        #expect(request.goesOnInWindow && request.danger == nil && request.lastingRule == nil && request.choice == nil)
+        let screen = try #require(access([:], tool: "mcp__computer-use__request_full_control"))
+        #expect(screen.headline == "Wants to control the whole screen" && screen.goesOnInWindow && screen.note == "")
+    }
+
+    @Test func `several apps, the clipboard and system shortcuts`() throws {
+        let all = try #require(access([
+            "apps": .array(["TextEdit"]), "clipboardRead": .bool(true), "clipboardWrite": .bool(true), "systemKeyCombos": .bool(true),
+        ]))
+        #expect(all.headline == "Wants to use TextEdit, the clipboard and system shortcuts")
+        #expect(try #require(access(["apps": .array(["TextEdit"]), "clipboardRead": .bool(false)])).headline == "Wants to use TextEdit")
+        #expect(try #require(access(["apps": .array([.number(7)])])).headline == "Wants to use an app")
+        #expect(try #require(access(["apps": .array(["A", "B", "C", "D", "Terminal"])])).headline == "Wants to use A, B, C, D and Terminal")
+        let many = try #require(access(["apps": .array(["A", "B", "C", "D", "E", "F", "G", "H", "Terminal"])]))
+        #expect(many.headline == "Wants to use A, B, C, D, E, F, G and 2 more")
+    }
+
+    @Test func `other tools and agents are as before`() throws {
+        #expect(try #require(access(["apps": .array(["TextEdit"])], tool: "mcp__other__request_access")).goesOnInWindow == false)
+        #expect(try #require(access(["apps": .array(["TextEdit"])], agent: .codex)).goesOnInWindow == false)
+        #expect(try #require(access(["x": .number(1)], tool: "mcp__computer-use__left_click")).goesOnInWindow == false)
+    }
 }

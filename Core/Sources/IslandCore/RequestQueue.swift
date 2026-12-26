@@ -63,7 +63,30 @@ public final class RequestQueue {
     public var isHeldBack: Bool { isQuiet && !isOpened }
 
     /// The one to show.
-    public var onScreen: PermissionRequest? { isPaused || isHeldBack ? nil : current }
+    public var onScreen: PermissionRequest? { isPaused || isHeldBack ? nil : items.first { !putAway.contains($0.id) } }
+
+    /// Those that wait without being shown.
+    public var behindEyes: [PermissionRequest] { isHeldBack ? items : items.filter { putAway.contains($0.id) } }
+
+    /// Those you need not see here, or not now. The agent's own window asks them as well.
+    private var putAway: Set<UUID> = []
+
+    /// Questions with their choices in sight. They come without them, because all of it takes much of the screen.
+    private var unfolded: Set<UUID> = []
+
+    public func isUnfolded(_ id: UUID) -> Bool { unfolded.contains(id) }
+
+    /// The choices come under the pointer now, so `didShow` has to be called again.
+    public func unfold(_ id: UUID) {
+        guard onScreen?.id == id, onScreen?.choice != nil else { return }
+        change { unfolded.insert(id) }
+    }
+
+    /// Asked when a request comes. Where it says no, only the eyes tell of it, if the agent's own window asks as well.
+    @ObservationIgnored public var mayOpen: (PermissionRequest) -> Bool = { _ in true }
+
+    /// Whether you look at the very session that asks. An agent that shows nothing while our hook waits then asks there at once.
+    @ObservationIgnored public var isInSight: (PermissionRequest) -> Bool = { _ in false }
 
     /// Without one nobody can answer here, and Codex shows nothing in its terminal while our hook waits. So every request
     /// goes back to its agent at once.
@@ -76,6 +99,9 @@ public final class RequestQueue {
     /// Calls whose request has been found. What else is heard of them concerns no other request.
     @ObservationIgnored private var known: [CallID] = []
     @ObservationIgnored private var replies: [UUID: (HookDecision) -> Void] = [:]
+    @ObservationIgnored private var arrivals: [UUID: ContinuousClock.Instant] = [:]
+    /// Told of a request whose bridge has waited for as long as it may, while the agent goes on asking in its own window.
+    @ObservationIgnored public var onExpiry: (PermissionRequest) -> Void = { _ in }
     /// Since when Allow is held for the current request, and when that was last seen to be so.
     @ObservationIgnored private var hold: (start: ContinuousClock.Instant, seen: ContinuousClock.Instant)?
     /// The press that asked for a second one.
@@ -96,10 +122,34 @@ public final class RequestQueue {
     }
 
     public func enqueue(_ request: PermissionRequest, reply: @escaping (HookDecision) -> Void) {
-        guard hasDisplay, !isDeserted || request.agent.asksMeanwhile else { return reply(.deferToAgent) }
+        guard hasDisplay, request.agent.asksMeanwhile || !isDeserted && !isInSight(request) else { return reply(.deferToAgent) }
         replies[request.id] = reply
-        items.append(request)
+        arrivals[request.id] = now()
+        // An agent that may not go on is worse off than one that asks something, also when that is on screen already.
+        let place = request.choice == nil ? items.firstIndex { $0.choice != nil } ?? items.endIndex : items.endIndex
+        change {
+            if request.agent.asksMeanwhile, !mayOpen(request) { putAway.insert(request.id) }
+            items.insert(request, at: place)
+        }
     }
+
+    /// Another request on screen, or the same one with its choices, has to be looked at first.
+    private func change(_ change: () -> Void) {
+        let (request, wasUnfolded) = (onScreen?.id, onScreen.map { isUnfolded($0.id) })
+        change()
+        if onScreen?.id != request || onScreen.map({ isUnfolded($0.id) }) != wasUnfolded { armsAt = nil }
+    }
+
+    /// Back behind the eyes, until you ask for it. Only what the agent's own window asks at the same time.
+    public func putAway(where isMeant: (PermissionRequest) -> Bool) {
+        change {
+            let ids = items.filter { $0.agent.asksMeanwhile && isMeant($0) }.map(\.id)
+            putAway.formUnion(ids)
+            unfolded.subtract(ids)
+        }
+    }
+
+    public func putAway(_ id: UUID) { putAway { $0.id == id } }
 
     /// The panel has drawn this request. Only now does the time to look at it start.
     public func didShow(_ id: UUID) {
@@ -107,16 +157,16 @@ public final class RequestQueue {
         armsAt = now() + armDelay
     }
 
-    /// - Returns: `false` when the answer was not taken: too early, not on screen, already gone, or dangerous and
-    ///   not held for long enough.
+    /// - Returns: `false` when the answer was not taken: too early, not on screen, already gone, no answer to this request, or
+    ///   dangerous and not held for long enough.
     @discardableResult
     public func answer(_ id: UUID, _ decision: HookDecision) -> Bool {
         if decision != .deferToAgent {
             guard takesAnswer(id) else { return false }
         }
         let request = items.first { $0.id == id }
-        // Only the rule on the panel can be meant, and a dangerous request has none.
-        if case .allowAlways(let rule) = decision, request?.lastingRule?.index != rule { return false }
+        guard request?.takes(decision) ?? true else { return false }
+        if case .answer = decision, !unfolded.contains(id) { return false }
         if decision == .allow, request?.danger != nil {
             guard keepHold(), let hold, hold.seen >= hold.start + holdTime else { return false }
         }
@@ -171,9 +221,13 @@ public final class RequestQueue {
         return answer(id, .allow)
     }
 
-    /// Shows what quiet mode holds back, until nothing waits any more.
+    /// Shows what quiet mode holds back, until nothing waits any more, and what has been put away.
     public func open() {
-        if isQuiet, !items.isEmpty { isOpened = true }
+        change {
+            if isQuiet, !items.isEmpty { isOpened = true }
+            putAway = []
+            unfolded = Set(items.filter { $0.choice != nil }.map(\.id))
+        }
     }
 
     /// The panel stands somewhere else now, where a click may have been on its way to another window.
@@ -233,7 +287,12 @@ public final class RequestQueue {
             enqueue(request) { connection.reply($0) }
             connection.accept()
         case .closed(let id):
+            // Esc and the end of the agent close it as well, but hardly ever at this very time.
+            let expired = items.first { $0.id == id && $0.agent.asksMeanwhile }.flatMap { request in
+                arrivals[id].map { now() >= $0 + BridgeRunner.defaultDeadline - .seconds(10) } == true ? request : nil
+            }
             withdraw(id)
+            if let expired { onExpiry(expired) }
         }
     }
 
@@ -242,10 +301,13 @@ public final class RequestQueue {
     }
 
     private func remove(_ id: UUID) -> ((HookDecision) -> Void)? {
-        let wasCurrent = id == current?.id
-        items.removeAll { $0.id == id }
-        if wasCurrent { armsAt = nil }
+        change {
+            items.removeAll { $0.id == id }
+            putAway.remove(id)
+            unfolded.remove(id)
+        }
         if items.isEmpty { isOpened = false }
+        arrivals[id] = nil
         return replies.removeValue(forKey: id)
     }
 }

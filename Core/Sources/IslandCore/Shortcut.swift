@@ -7,6 +7,12 @@ public struct Shortcut: Sendable, Hashable {
     /// Ticks "Don't ask again".
     public static let always = Shortcut(letter: "a")
 
+    /// Picks a choice, from 1 on.
+    public static func option(_ number: Int) -> Shortcut { Shortcut(letter: Character("\(min(max(number, 1), digits.count))")) }
+
+    /// Where 1 to 6 are, on every keyboard.
+    private static let digits = [kVK_ANSI_1, kVK_ANSI_2, kVK_ANSI_3, kVK_ANSI_4, kVK_ANSI_5, kVK_ANSI_6].map(UInt32.init)
+
     public let letter: Character
 
     public var title: String { "⌃⌥" + letter.uppercased() }
@@ -16,6 +22,7 @@ public struct Shortcut: Sendable, Hashable {
     ///   one, the last layout that has Latin letters counts.
     @MainActor
     public func keyCode(layout: String? = nil) -> UInt32? {
+        if let digit = letter.wholeNumberValue { return Self.digits[digit - 1] }
         let chosen = if let layout {
             (TISCreateInputSourceList([kTISPropertyInputSourceID as String: layout] as CFDictionary, true)?
                 .takeRetainedValue() as? [TISInputSource])?.first

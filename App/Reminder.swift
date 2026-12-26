@@ -4,10 +4,31 @@ import UserNotifications
 /// Tells of requests that quiet mode holds back: who waits and where, never what for. A notification is no place to
 /// decide, and it may be seen on a locked screen.
 class Reminder: NSObject, UNUserNotificationCenterDelegate {
+    /// What may be told of somebody who waits.
+    struct Waiting: Equatable {
+        let id: UUID
+        let title: String
+        let project: String
+
+        init(_ request: PermissionRequest) {
+            id = request.id
+            title = request.choice == nil ? String(localized: "\(request.agent.name) is waiting") : Self.isAsking(request.agent)
+            project = request.project
+        }
+
+        init(_ notice: Notice) {
+            id = notice.id
+            title = Self.isAsking(notice.agent)
+            project = notice.project
+        }
+
+        private static func isAsking(_ agent: AgentKind) -> String { String(localized: "\(agent.name) is asking") }
+    }
+
     var onClick: () -> Void = {}
     /// There is no permission for the requests that wait now.
     var onRefusal: () -> Void = {}
-    private var waiting: [PermissionRequest] = []
+    private var waiting: [Waiting] = []
     /// A film that is paused and goes on holds the same request back again.
     private var told: [UUID] = []
     private var asking: Task<Bool, Never>?
@@ -25,7 +46,7 @@ class Reminder: NSObject, UNUserNotificationCenterDelegate {
     }
 
     /// One for each request, once. Those that are not held back any more disappear.
-    func show(_ requests: [PermissionRequest]) {
+    func show(_ requests: [Waiting]) {
         withdraw(Set(waiting.map(\.id)).subtracting(requests.map(\.id)))
         waiting = requests
         guard requests.contains(where: { !told.contains($0.id) }) else { return }
@@ -47,11 +68,11 @@ class Reminder: NSObject, UNUserNotificationCenterDelegate {
         await UNUserNotificationCenter.current().notificationSettings().authorizationStatus == .denied
     }
 
-    func post(_ request: PermissionRequest) {
+    func post(_ request: Waiting) {
         let center = UNUserNotificationCenter.current()
         center.delegate = self
         let content = UNMutableNotificationContent()
-        content.title = String(localized: "\(request.agent.name) is waiting")
+        content.title = request.title
         content.body = request.project
         content.threadIdentifier = "waiting"
         center.add(UNNotificationRequest(identifier: request.id.uuidString, content: content, trigger: nil))

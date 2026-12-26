@@ -5,16 +5,16 @@ import SwiftUI
 /// What an agent wants to do, and the answers.
 struct RequestView: View {
     let item: PanelModel.Item
+    let request: PermissionRequest
     let model: PanelModel
 
     @State private var hasArrived = false
 
-    private var request: PermissionRequest { item.request }
-    private let textLeading: CGFloat = 85
+    private let textLeading = PanelGeometry.textLeading
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            names
+            PanelNames(agent: request.agent, project: request.project, geometry: model.geometry)
                 .arriving(hasArrived, after: 0.06)
             // The eyes are beside this, at the size of the whole panel's movement.
             VStack(alignment: .leading, spacing: 8) {
@@ -43,24 +43,6 @@ struct RequestView: View {
                 .arriving(hasArrived, after: 0.19, for: 0.24)
         }
         .onAppear { hasArrived = true }
-    }
-
-    /// Both names end before the camera.
-    private var names: some View {
-        HStack {
-            Text(request.agent.name)
-                .fontWeight(.semibold)
-                .foregroundStyle(.white)
-                .frame(maxWidth: model.geometry.nameWidth, alignment: .leading)
-            Spacer(minLength: 0)
-            Text(request.project.leftToRight)
-                .foregroundStyle(Color.dim)
-                .frame(maxWidth: model.geometry.nameWidth, alignment: .trailing)
-        }
-        .font(.system(size: 13))
-        .lineLimit(1)
-        .padding(.horizontal, PanelGeometry.padding)
-        .frame(height: model.geometry.topRow)
     }
 
     @ViewBuilder private var content: some View {
@@ -94,12 +76,7 @@ struct RequestView: View {
             if let length {
                 Text(length).foregroundStyle(.white)
             }
-            if model.othersWaiting > 0 {
-                Text("\(model.othersWaiting) more")
-                    .foregroundStyle(Color.amber)
-                    .contentTransition(.numericText())
-                    .animation(.snappy(duration: 0.3), value: model.othersWaiting)
-            }
+            OthersWaiting(model: model)
         }
         .font(.system(size: 13.5))
     }
@@ -179,63 +156,5 @@ struct RequestView: View {
 
     private var answerElsewhere: String {
         item.app.map { String(localized: "Answer in \($0.name)") } ?? String(localized: "Answer in the agent’s window")
-    }
-}
-
-private extension View {
-    /// Slides down into its place while the panel opens around it.
-    func arriving(_ hasArrived: Bool, after delay: Double, for duration: Double = 0.32) -> some View {
-        modifier(Arrival(hasArrived: hasArrived, delay: delay, duration: duration))
-    }
-}
-
-private struct Arrival: ViewModifier {
-    let hasArrived: Bool
-    let delay: Double
-    let duration: Double
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-
-    func body(content: Content) -> some View {
-        content
-            .opacity(hasArrived ? 1 : 0)
-            .offset(y: hasArrived || reduceMotion ? 0 : -10)
-            .blur(radius: hasArrived || reduceMotion || reduceTransparency ? 0 : 4)
-            .animation(
-                reduceMotion ? .easeOut(duration: 0.16) : .timingCurve(0.2, 0.8, 0.2, 1, duration: duration).delay(delay),
-                value: hasArrived
-            )
-    }
-}
-
-/// The corner of the panel a button sits in.
-enum PanelCorner { case leading, trailing }
-
-extension View {
-    /// All buttons of the panel look and give way alike.
-    func panelButton(isPressed: Bool, corner: PanelCorner?, @ViewBuilder fill: () -> some View) -> some View {
-        let shape = UnevenRoundedRectangle(
-            topLeadingRadius: 12, bottomLeadingRadius: corner == .leading ? 26 : 12,
-            bottomTrailingRadius: corner == .trailing ? 26 : 12, topTrailingRadius: 12, style: .continuous
-        )
-        return font(.system(size: 15, weight: .semibold))
-            .frame(maxWidth: .infinity)
-            .frame(height: 50)
-            .background { fill().clipShape(shape) }
-            .contentShape(shape)
-            .scaleEffect(isPressed ? 0.97 : 1)
-            .animation(.spring(duration: 0.2, bounce: 0), value: isPressed)
-    }
-}
-
-private struct PanelButtonStyle: ButtonStyle {
-    let fill: Color
-    let text: Color
-    let corner: PanelCorner?
-
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .foregroundStyle(text)
-            .panelButton(isPressed: configuration.isPressed, corner: corner) { fill }
     }
 }

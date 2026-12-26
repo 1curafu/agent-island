@@ -16,12 +16,16 @@ public struct PermissionRequest: Sendable, Equatable, Identifiable {
     public let danger: Danger?
     /// What "Don't ask again" would tell the agent, if it can be offered.
     public let lastingRule: LastingRule?
+    /// Set when this is a question. Then it is answered by picking, and never allowed or denied.
+    public let choice: Choice?
+    /// It can be refused here, but allowed only in the agent's own window.
+    public let goesOnInWindow: Bool
     /// Where the agent runs, to find the app to answer in.
     public let origin: Origin
     /// Where Claude Code writes down that this call has started. Only the main agent's calls are found there.
     public let transcriptPath: String?
-    private let call: ToolCall
-    private let turn: Turn
+    let call: ToolCall
+    let turn: Turn
     private let folder: String?
 
     public enum Content: Sendable, Equatable {
@@ -48,13 +52,15 @@ public struct PermissionRequest: Sendable, Equatable, Identifiable {
     /// Beyond this nobody reviews anything on a panel, and laying it out would freeze the app.
     static let maxBytes = 100_000
 
-    /// - Returns: `nil` when this cannot be decided with yes or no here; the caller leaves it to the agent.
+    /// - Returns: `nil` when this cannot be decided here; the caller leaves it to the agent.
     public init?(message: BridgeMessage, connectionID: UUID) {
         let call = ToolCall(agent: message.agent, payload: message.payload)
-        guard let tool = call.name, !tool.isEmpty, !["AskUserQuestion", "ExitPlanMode"].contains(tool) else { return nil }
+        choice = message.agent == .claude && call.name == Choice.tool ? Choice(call.input) : nil
+        guard let tool = call.name, !tool.isEmpty, choice != nil || !Self.isQuestion(call) else { return nil }
         let cwd = message.payload["cwd"]?.string
         let files = message.files ?? []
-        guard let (headline, content, note, subject) = try? Self.describe(tool, call.input, by: message.agent, cwd: cwd, files: files),
+        let question = choice.map { Description($0.questions[0].text, nil, "", .other) }
+        guard let (headline, content, note, subject) = try? question ?? Self.describe(tool, call.input, by: message.agent, cwd: cwd, files: files),
               (try? Self.check(headline)) != nil else { return nil }
         let shown = headline.visible
         // Again, because spelling out makes a text longer.
@@ -82,13 +88,18 @@ public struct PermissionRequest: Sendable, Equatable, Identifiable {
         } else {
             self.content = content
         }
-        lastingRule = LastingRule.offered(agent: message.agent, payload: message.payload, danger: danger)
+        goesOnInWindow = AppAccess(call, of: message.agent) != nil
+        lastingRule = goesOnInWindow ? nil : LastingRule.offered(agent: message.agent, payload: message.payload, danger: danger)
         origin = message.origin
         self.call = call
         folder = cwd
         turn = Turn(message)
-        transcriptPath = turn.isMainClaude ? message.payload["transcript_path"]?.string.flatMap(Self.transcript) : nil
+        // Nobody has told when the start of a question is written down. It may be before the answer.
+        transcriptPath = turn.isMainClaude && choice == nil ? message.payload["transcript_path"]?.string.flatMap(Self.transcript) : nil
     }
+
+    /// Neither yes nor no is an answer to these.
+    static func isQuestion(_ call: ToolCall) -> Bool { [Choice.tool, "ExitPlanMode"].contains(call.name) }
 
     /// Any program of this user can send a path, so nothing else is opened.
     private static func transcript(_ path: String) -> String? {
@@ -98,16 +109,32 @@ public struct PermissionRequest: Sendable, Equatable, Identifiable {
     /// Whether this later event of the same agent means that the request was answered there.
     func isSettled(by event: BridgeMessage) -> Bool {
         guard turn.session != nil, turn == Turn(event) else { return false }
-        if event.isAboutOneTool { return call == ToolCall(agent: event.agent, payload: event.payload) }
+        if event.isAboutOneTool {
+            let other = ToolCall(agent: event.agent, payload: event.payload)
+            // With the answers in it the input is another one.
+            return call == other || choice != nil && other.name == Choice.tool && choice == Choice(other.input)
+        }
         return ["PostToolBatch", "Stop", "SubagentStop"].contains(event.event)
     }
 
     /// Whether this is the call that has started.
     func isStarted(by started: StartedCall) -> Bool {
-        guard turn.isMainClaude, turn.session == started.session else { return false }
+        guard turn.isMainClaude, choice == nil, turn.session == started.session else { return false }
         let other = ToolCall(started)
         // The way into the folder it is in already is left out when Claude Code asks, but not when it writes down the start.
         return call == other || folder.flatMap(other.without) == call
+    }
+
+    /// Whether this can be the answer at all, whenever it comes.
+    func takes(_ decision: HookDecision) -> Bool {
+        switch decision {
+        case .deferToAgent: true
+        case .answer(let picks): choice?.accepts(picks) ?? false
+        case .deny: choice == nil
+        case .allow: choice == nil && !goesOnInWindow
+        // Only the rule on the panel can be meant, and a dangerous request has none.
+        case .allowAlways(let rule): choice == nil && !goesOnInWindow && lastingRule?.index == rule
+        }
     }
 
     /// Whether this event means that a call allowed before it and not started yet will never run.
@@ -152,6 +179,10 @@ public struct PermissionRequest: Sendable, Equatable, Identifiable {
     ) throws(TooLong) -> Description {
         var subject = Subject.other
         if let edit = EditTool(tool, of: agent), let description = try describe(edit, input, cwd: cwd, fact: files.first) { return description }
+        if let access = AppAccess(ToolCall(name: tool, input: input), of: agent) {
+            // All of it is in the window where it is decided.
+            return (access.headline, nil, access.reason ?? "", .other)
+        }
         switch (agent, tool) {
         // "Monitor" can also listen to an address. Then it has no command.
         case (.claude, "Bash"), (.codex, "Bash"), (.claude, "PowerShell"),
@@ -243,7 +274,7 @@ public struct PermissionRequest: Sendable, Equatable, Identifiable {
         return path.hasPrefix(folder) && !rest.isEmpty ? String(rest) : path
     }
 
-    private static func folderName(_ cwd: String?) -> String? {
+    static func folderName(_ cwd: String?) -> String? {
         guard let cwd, !cwd.isEmpty else { return nil }
         return cwd.split(separator: "/").last.map(String.init) ?? "/"
     }
@@ -286,7 +317,7 @@ struct CallID: Equatable {
 }
 
 /// Who asked. A subagent shares the session with the main agent but works on its own.
-private struct Turn: Equatable {
+struct Turn: Equatable {
     let agent: AgentKind
     let session: String?
     let subagent: String?
@@ -296,6 +327,9 @@ private struct Turn: Equatable {
         session = message.payload["session_id"]?.string
         subagent = message.payload["agent_id"]?.string
     }
+
+    /// The session, when this is not one of its subagents.
+    var mainSession: String? { subagent == nil ? session : nil }
 
     var isMainClaude: Bool { agent == .claude && session != nil && subagent == nil }
 
@@ -311,9 +345,7 @@ private extension String {
     var note: String? {
         // Only the start is read; agents can send megabytes.
         let start = unicodeScalars.prefix(1000)
-        // French and Japanese have spaces of their own. This text is not run, so they are just spaces.
-        let plain = start.map { $0.properties.generalCategory == .spaceSeparator ? " " : String($0) }.joined()
-        let words = plain.visible.split { $0.isWhitespace }.joined(separator: " ")
+        let words = String(String.UnicodeScalarView(start)).words
         guard !words.isEmpty else { return nil }
         let isCut = start.endIndex < unicodeScalars.endIndex
         return words.count > 120 || isCut ? words.prefix(119) + "…" : words

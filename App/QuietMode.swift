@@ -16,6 +16,7 @@ final class QuietMode: NSObject {
     }
 
     @ObservationIgnored private let queue: RequestQueue
+    @ObservationIgnored private let notices: Notices
     @ObservationIgnored let reminder: Reminder
     /// Whether a strip can stay at the notch and show that somebody waits.
     @ObservationIgnored private let mayRest: () -> Bool
@@ -27,11 +28,12 @@ final class QuietMode: NSObject {
     @ObservationIgnored private var hasTakenKeyboard = false
 
     init(
-        queue: RequestQueue, reminder: Reminder = Reminder(), mayRest: @escaping () -> Bool,
+        queue: RequestQueue, notices: Notices = Notices(), reminder: Reminder = Reminder(), mayRest: @escaping () -> Bool,
         fullScreenApp: @escaping (String) -> Int32? = { ScreenUse.fullScreenApp(on: $0) },
         holders: @escaping () -> [[Int32]] = { ScreenUse.holders }
     ) {
         self.queue = queue
+        self.notices = notices
         self.reminder = reminder
         self.mayRest = mayRest
         self.fullScreenApp = fullScreenApp
@@ -48,16 +50,27 @@ final class QuietMode: NSObject {
         NotificationCenter.default.addObserver(
             self, selector: #selector(giveKeyboardBack), name: NSApplication.didBecomeActiveNotification, object: nil
         )
-        track { queue.isHeldBack ? queue.items : [] } apply: { reminder.show($0) }
-        track { queue.current != nil } apply: { [weak self] in self?.keepLooking($0) }
+        track {
+            (queue.isHeldBack ? queue.items.map(Reminder.Waiting.init) : []) + (queue.isQuiet ? notices.items(besides: queue.items).map(Reminder.Waiting.init) : [])
+        } apply: { reminder.show($0) }
+        track { queue.current != nil || !notices.items.isEmpty } apply: { [weak self] in self?.keepLooking($0) }
     }
 
     /// To be called right after a request has come, before the panel hears of it.
     @objc func look() {
-        guard queue.current != nil else { return }
+        if queue.current != nil || !notices.items.isEmpty { decide() }
+    }
+
+    /// - Returns: whether nothing may come on screen by itself now.
+    @discardableResult
+    func decide() -> Bool {
         // Who keeps the display awake matters only behind an app in full screen.
         let app = isSwitchedOn ? nil : NSScreen.forPanel?.uuid.flatMap(fullScreenApp)
-        queue.isQuiet = Quiet.reason(isSwitchedOn: isSwitchedOn, fullScreenApp: app, holders: app == nil ? [] : holders()) != nil
+        let isQuiet = Quiet.reason(isSwitchedOn: isSwitchedOn, fullScreenApp: app, holders: app == nil ? [] : holders()) != nil
+        // One that has been opened since stays.
+        if isQuiet, !queue.isQuiet { notices.putAwayAll() }
+        queue.isQuiet = isQuiet
+        return isQuiet
     }
 
     @objc private func didGoToApp(_ notification: Notification) {
@@ -67,12 +80,15 @@ final class QuietMode: NSObject {
         // Only now, and not for a request that comes while you are there: the agent may be in another tab or window.
         queue.handBack { AgentApp.running($0.origin)?.processIdentifier == app.processIdentifier }
         appInFront = app
+        notices.appCameToFront()
+        queue.putAway { [notices] in notices.isInApp($0) }
         hasTakenKeyboard = false
     }
 
     /// Shows what is held back, after a click on a notification or on the app itself.
     func open() {
         queue.open()
+        notices.open()
         hasTakenKeyboard = true
         giveKeyboardBack()
     }

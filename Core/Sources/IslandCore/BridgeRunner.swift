@@ -130,8 +130,8 @@ extension Origin {
             termProgram: environment["TERM_PROGRAM"], bundleIdentifier: environment["__CFBundleIdentifier"],
             parentPIDs: parents
         )
-        // Only a request leads to a window.
-        guard event.agent == .codex, event.isPermissionRequest else { return origin }
+        // Only these lead to a window: a request, and the end of a turn, where the agent may ask something.
+        guard event.agent == .codex, event.isPermissionRequest || event.name == "Stop" else { return origin }
         // The system names folders without symbolic links, as "/private/tmp".
         let folder = event.cwd.flatMap { realpath($0, nil) }.map { path in
             defer { free(path) }

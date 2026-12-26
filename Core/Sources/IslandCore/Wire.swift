@@ -48,10 +48,10 @@ public enum AppMessage: Sendable, Equatable {
 }
 
 extension AppMessage: Codable {
-    private enum CodingKeys: String, CodingKey { case v, id, type, decision, message, rule }
+    private enum CodingKeys: String, CodingKey { case v, id, type, decision, message, rule, picks }
     private enum Kind: String, Codable { case accepted, decision }
     /// Closed on purpose: a word we do not know must fail, never read as "allow".
-    private enum Word: String, Codable { case allow, deny, `defer` }
+    private enum Word: String, Codable { case allow, deny, answer, `defer` }
 
     public init(from decoder: any Decoder) throws {
         let fields = try decoder.container(keyedBy: CodingKeys.self)
@@ -65,6 +65,7 @@ extension AppMessage: Codable {
             case .allow where fields.contains(.rule): .decision(id: id, .allowAlways(rule: try fields.decode(Int.self, forKey: .rule)))
             case .allow: .decision(id: id, .allow)
             case .deny: .decision(id: id, .deny(message: try fields.decodeIfPresent(String.self, forKey: .message)))
+            case .answer: .decision(id: id, .answer(try fields.decode([[Int]].self, forKey: .picks)))
             case .defer: .decision(id: id, .deferToAgent)
             }
         }
@@ -89,6 +90,9 @@ extension AppMessage: Codable {
             case .deny(let message):
                 try fields.encode(Word.deny, forKey: .decision)
                 try fields.encodeIfPresent(message, forKey: .message)
+            case .answer(let picks):
+                try fields.encode(Word.answer, forKey: .decision)
+                try fields.encode(picks, forKey: .picks)
             case .deferToAgent:
                 try fields.encode(Word.defer, forKey: .decision)
             }

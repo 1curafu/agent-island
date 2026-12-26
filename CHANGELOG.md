@@ -4,6 +4,12 @@ What people using the app will notice. The format follows [Keep a Changelog](htt
 
 ## Unreleased
 
+### Added
+
+- Questions with choices from Claude Code are answered on the panel, also in its automatic mode: it comes small, "Choose" shows the choices, then click a row or press ⌃⌥1 to ⌃⌥6. Several questions come one after the other, and where several choices are possible they are ticked. "Answer in your own words" leads to the agent's window, and "Later" puts the question aside. While you are in the app that asks nothing opens, neither for a question nor for a permission request: the eyes look out and blink, with the icon of the app on the other side of the camera, and a click on them shows what waits.
+- The panel says when Claude Code or Codex stops with a question, when Claude Code has a plan to review and when it wants to use an app on your Mac, with a button to the agent's window. It goes back behind the eyes after 10 s, and in the agent's app only the eyes tell of it. A wish to use apps can be denied on the panel, and "Continue in Claude" leads to where they are allowed. For this Claude Code needs two more hooks and Codex three, see the README.
+- Permission requests always go before questions.
+
 ## 0.2.0 — 2026-12-26
 
 The panel as designed. The code is public now, under GPL-3.0. Hooks still have to be set up by hand, and the app has to be built with Xcode 27; it runs on macOS 14 and newer.

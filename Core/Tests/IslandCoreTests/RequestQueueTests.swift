@@ -53,7 +53,7 @@ struct RequestQueueTests {
     }
 
     private func show() {
-        if let current = queue.current { queue.didShow(current.id) }
+        if let request = queue.onScreen { queue.didShow(request.id) }
     }
 
     @Test func `first in, first shown, answered once`() {
@@ -776,5 +776,281 @@ struct RequestQueueTests {
         clock.advance(.seconds(1))
         #expect(!queue.confirm(second))
         #expect(answers.all.isEmpty)
+    }
+
+    // MARK: Questions with choices
+
+    private static let colours = ChoiceTests.input(ChoiceTests.question("Which colour?", ["Red", "Green"]))
+
+    private func ask(_ input: JSONValue = Self.colours, event: String = "PermissionRequest", session: String? = "s", subagent: String? = nil) -> BridgeMessage {
+        var payload: [String: JSONValue] = [
+            "cwd": "/work/app", "tool_name": "AskUserQuestion", "tool_input": input, "transcript_path": "/work/s.jsonl",
+        ]
+        payload["session_id"] = session.map(JSONValue.string)
+        payload["agent_id"] = subagent.map(JSONValue.string)
+        return BridgeMessage(
+            id: UUID(), agent: .claude, event: event, needsReply: event == "PermissionRequest", payload: .object(payload), origin: Origin()
+        )
+    }
+
+    @discardableResult
+    private func addChoice(_ name: String, _ input: JSONValue = Self.colours, isUnfolded: Bool = true) -> UUID {
+        let id = UUID()
+        queue.enqueue(PermissionRequest(message: ask(input), connectionID: id)!, reply: answers.record(name))
+        if isUnfolded { queue.unfold(id) }
+        show()
+        return id
+    }
+
+    @Test func `a choice is answered by picking, once`() {
+        let id = addChoice("a")
+        #expect(queue.current?.choice?.questions.map(\.text) == ["Which colour?"])
+        clock.advance(.seconds(1))
+        #expect(queue.answer(id, .answer([[1]])))
+        #expect(!queue.answer(id, .answer([[0]])))
+        #expect(answers.all == ["a: answer([[1]])"])
+    }
+
+    @Test func `a click meant for another window picks nothing`() {
+        let id = addChoice("a")
+        clock.advance(.milliseconds(499))
+        #expect(!queue.answer(id, .answer([[1]])))
+        clock.advance(.milliseconds(1))
+        #expect(queue.answer(id, .answer([[1]])))
+    }
+
+    @Test(arguments: [HookDecision.allow, .allowAlways(rule: 0), .deny(message: nil), .answer([]), .answer([[2]]), .answer([[0, 1]])])
+    func `a choice takes nothing but a right pick`(decision: HookDecision) {
+        let id = addChoice("a")
+        clock.advance(.seconds(1))
+        #expect(!queue.answer(id, decision))
+        #expect(!queue.confirm(id))
+        #expect(answers.all.isEmpty && queue.current?.id == id)
+    }
+
+    @Test func `a permission request takes no pick`() {
+        let id = add("a")
+        clock.advance(.seconds(1))
+        #expect(!queue.answer(id, .answer([[0]])))
+        #expect(answers.all.isEmpty)
+    }
+
+    @Test func `an agent that may not go on is worse off than one that asks`() {
+        addChoice("q1")
+        addChoice("q2", ChoiceTests.input(ChoiceTests.question("Which size?", ["S", "M"])))
+        clock.advance(.seconds(1))
+        let a = add("a"), b = add("b")
+        #expect(queue.items.map { $0.choice?.questions[0].text ?? $0.headline } == ["a", "b", "Which colour?", "Which size?"])
+        // It has just come under the pointer.
+        #expect(!queue.answer(a, .allow))
+        clock.advance(.seconds(1))
+        #expect(queue.answer(a, .allow))
+        show()
+        clock.advance(.seconds(1))
+        #expect(queue.answer(b, .allow))
+        // The same for the question that comes back.
+        show()
+        #expect(!queue.answer(queue.current!.id, .answer([[0]])))
+        clock.advance(.seconds(1))
+        #expect(queue.answer(queue.current!.id, .answer([[0]])))
+        #expect(answers.all == ["a: allow", "b: allow", "q1: answer([[0]])"])
+    }
+
+    /// The answer is part of the input then.
+    @Test func `a choice made in the agent's window leaves the panel`() {
+        addChoice("a")
+        guard case .object(var input) = Self.colours else { return }
+        input["answers"] = .object(["Which colour?": "Red"])
+        input["annotations"] = .object([:])
+        queue.settle(by: ask(.object(input), event: "PostToolUse", session: "another"))
+        queue.settle(by: ask(.object(input), event: "PostToolUse", subagent: "b"))
+        queue.settle(by: ask(ChoiceTests.input(ChoiceTests.question("Which size?", ["S", "M"])), event: "PostToolUse"))
+        #expect(answers.all.isEmpty)
+        queue.settle(by: ask(.object(input), event: "PostToolUse"))
+        #expect(answers.all == ["a: deferToAgent"])
+    }
+
+    @Test func `the end of the turn settles a choice as well`() {
+        addChoice("a")
+        queue.settle(by: message("PostToolBatch", nil))
+        #expect(answers.all == ["a: deferToAgent"])
+    }
+
+    /// Nobody has told when Claude Code writes that line for a question: it may come before the answer.
+    @Test func `the transcript says nothing about a choice`() {
+        #expect(PermissionRequest(message: ask(), connectionID: UUID())?.transcriptPath == nil)
+    }
+
+    @Test func `a choice that cannot be shown whole goes back at once`() {
+        let odd = ChoiceTests.input(ChoiceTests.question("Which?", ["A", "A"]))
+        #expect(PermissionRequest(message: ask(odd), connectionID: UUID()) == nil)
+        #expect(PermissionRequest(message: ask(), connectionID: UUID())?.danger == nil)
+        #expect(PermissionRequest(message: ask(), connectionID: UUID())?.lastingRule == nil)
+    }
+
+    // MARK: Behind the eyes
+
+    /// Somebody who is with the agent already sees the question there.
+    @Test func `a question need not open, and waits behind the eyes until you ask for it`() {
+        queue.mayOpen = { _ in false }
+        let id = addChoice("a")
+        #expect(queue.onScreen == nil && queue.current?.id == id && queue.behindEyes.map(\.id) == [id])
+        clock.advance(.seconds(1))
+        #expect(!queue.answer(id, .answer([[0]])))
+        queue.open()
+        #expect(queue.onScreen?.id == id && queue.behindEyes.isEmpty)
+        queue.didShow(id)
+        #expect(!queue.answer(id, .answer([[0]])))
+        clock.advance(.seconds(1))
+        #expect(queue.answer(id, .answer([[0]])))
+    }
+
+    /// Claude Code asks for it in its own window as well. Codex shows nothing there while our hook waits.
+    @Test func `a permission request need not open where the agent asks for it itself`() {
+        queue.mayOpen = { _ in false }
+        let claude = add("a")
+        #expect(queue.onScreen == nil && queue.behindEyes.map(\.id) == [claude])
+        let codex = add("b", agent: .codex)
+        #expect(queue.onScreen?.id == codex && queue.behindEyes.map(\.id) == [claude])
+        queue.putAway(codex)
+        #expect(queue.onScreen?.id == codex)
+        clock.advance(.seconds(1))
+        #expect(!queue.answer(claude, .allow))
+        #expect(queue.answer(codex, .allow))
+        queue.open()
+        show()
+        #expect(!queue.answer(claude, .allow))
+        clock.advance(.seconds(1))
+        #expect(queue.answer(claude, .allow) && answers.all == ["b: allow", "a: allow"])
+    }
+
+    /// You look at its window, and nothing would be there.
+    @Test func `one that shows nothing meanwhile asks itself when you are with it`() {
+        queue.isInSight = { _ in true }
+        add("a", agent: .codex)
+        #expect(queue.items.isEmpty && answers.all == ["a: deferToAgent"])
+        let claude = add("b")
+        #expect(queue.items.map(\.id) == [claude] && answers.all.count == 1)
+    }
+
+    @Test func `later puts a question behind the eyes, and the next one comes`() {
+        let first = addChoice("a"), second = addChoice("b", ChoiceTests.input(ChoiceTests.question("Which size?", ["S", "M"])))
+        clock.advance(.seconds(1))
+        queue.putAway(first)
+        #expect(queue.onScreen?.id == second && queue.behindEyes.map(\.id) == [first])
+        // It has just come under the pointer.
+        #expect(!queue.answer(second, .answer([[0]])))
+        queue.unfold(second)
+        queue.didShow(second)
+        clock.advance(.seconds(1))
+        #expect(!queue.answer(first, .answer([[0]])))
+        #expect(queue.answer(second, .answer([[0]])))
+        #expect(queue.onScreen == nil && queue.items.count == 1)
+        queue.settle(by: message("PostToolBatch", nil))
+        #expect(queue.items.isEmpty && queue.behindEyes.isEmpty)
+    }
+
+    /// With all its choices it takes a third of the screen. That is only for those who have asked for it.
+    @Test func `a question comes folded, and you unfold it`() {
+        let id = addChoice("a", isUnfolded: false)
+        #expect(queue.onScreen?.id == id && !queue.isUnfolded(id))
+        clock.advance(.seconds(1))
+        // Nobody has seen what there is to pick.
+        #expect(!queue.answer(id, .answer([[0]])))
+        queue.unfold(id)
+        #expect(queue.isUnfolded(id))
+        // The rows have just come under the pointer.
+        #expect(!queue.answer(id, .answer([[0]])))
+        queue.didShow(id)
+        clock.advance(.seconds(1))
+        #expect(queue.answer(id, .answer([[0]])))
+        #expect(!queue.isUnfolded(id))
+    }
+
+    @Test func `asked for from behind the eyes it is unfolded, and folded again when you put it away`() {
+        let id = addChoice("a", isUnfolded: false)
+        queue.putAway(id)
+        queue.open()
+        #expect(queue.onScreen?.id == id && queue.isUnfolded(id))
+        queue.putAway(id)
+        #expect(!queue.isUnfolded(id))
+    }
+
+    /// Opening the app in Finder does that, also while the small question is there.
+    @Test func `unfolded in any way, its choices have to be looked at first`() {
+        let id = addChoice("a", isUnfolded: false)
+        clock.advance(.seconds(1))
+        queue.open()
+        #expect(queue.isUnfolded(id) && !queue.answer(id, .answer([[0]])))
+        queue.didShow(id)
+        clock.advance(.milliseconds(499))
+        #expect(!queue.answer(id, .answer([[0]])))
+        clock.advance(.milliseconds(1))
+        // Nothing has changed, so it does not start anew.
+        queue.open()
+        #expect(queue.answer(id, .answer([[0]])))
+    }
+
+    @Test func `it stays unfolded while a permission request goes first`() {
+        let id = addChoice("q", isUnfolded: false)
+        queue.unfold(id)
+        let a = add("a")
+        clock.advance(.seconds(1))
+        #expect(queue.answer(a, .allow) && queue.onScreen?.id == id && queue.isUnfolded(id))
+    }
+
+    @Test func `going to the agent puts away what it asks there as well`() {
+        let a = addChoice("a"), b = add("b"), c = add("c", agent: .codex)
+        queue.putAway { _ in true }
+        #expect(queue.onScreen?.id == c && Set(queue.behindEyes.map(\.id)) == [a, b])
+    }
+
+    @Test func `in quiet mode all of them are behind the eyes`() {
+        queue.isQuiet = true
+        addChoice("a")
+        add("b")
+        #expect(queue.behindEyes.count == 2 && queue.onScreen == nil)
+        queue.open()
+        #expect(queue.behindEyes.isEmpty && queue.onScreen != nil)
+    }
+
+    // MARK: Access to apps
+
+    /// Claude Code does not take an "allow" for it from a hook. A button that says so would lie, and one day it might not.
+    @Test(arguments: [HookDecision.allow, .allowAlways(rule: 0), .answer([[0]])])
+    func `access to an app cannot be given here, only refused or left to the agent`(decision: HookDecision) {
+        let payload: [String: JSONValue] = [
+            "cwd": "/work/app", "session_id": "s", "tool_name": "mcp__computer-use__request_access", "tool_input": .object(["apps": .array(["Notes"])]),
+        ]
+        let message = BridgeMessage(id: UUID(), agent: .claude, event: "PermissionRequest", needsReply: true, payload: .object(payload), origin: Origin())
+        for (last, answer) in [(HookDecision.deny(message: nil), "deny(message: nil)"), (.deferToAgent, "deferToAgent")] {
+            let id = UUID()
+            queue.enqueue(PermissionRequest(message: message, connectionID: id)!, reply: answers.record("a"))
+            show()
+            clock.advance(.seconds(1))
+            #expect(!queue.answer(id, decision))
+            #expect(!queue.confirm(id))
+            clock.advance(.seconds(2))
+            #expect(!queue.confirm(id))
+            #expect(queue.answer(id, last))
+            #expect(answers.all.last == "a: " + answer)
+        }
+        #expect(answers.all.count == 2)
+    }
+
+    // MARK: Longer than our hook may wait
+
+    @Test func `what Claude Code still asks in its window is not forgotten`() {
+        var wentOn: [UUID] = []
+        queue.onExpiry = { wentOn.append($0.id) }
+        let early = add("a"), choice = addChoice("q"), late = add("b"), codex = add("c", agent: .codex)
+        clock.advance(.seconds(300))
+        queue.handle(.closed(early))
+        clock.advance(.seconds(265))
+        for id in [choice, late, codex] { queue.handle(.closed(id)) }
+        #expect(wentOn == [choice, late])
+        #expect(queue.items.isEmpty && answers.all.isEmpty)
+        queue.handle(.closed(UUID()))
+        #expect(wentOn.count == 2)
     }
 }

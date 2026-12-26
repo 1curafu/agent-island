@@ -25,7 +25,7 @@ struct HookReplyTests {
         #expect(try Sample.reply(agent, .deferToAgent) == nil)
     }
 
-    @Test(arguments: AgentKind.allCases, [HookDecision.allow, .allowAlways(rule: 1), .deny(message: "no"), .deferToAgent])
+    @Test(arguments: AgentKind.allCases, [HookDecision.allow, .allowAlways(rule: 1), .answer([[0]]), .deny(message: "no"), .deferToAgent])
     func `other events never get an answer`(agent: AgentKind, decision: HookDecision) throws {
         let stop = try HookEvent(agent: agent, json: Data(Sample.stop(agent).utf8))
         #expect(HookReply.output(for: stop, decision: decision) == nil)
@@ -55,6 +55,42 @@ struct HookReplyTests {
         let event = try HookEvent(agent: agent, json: Data(Sample.withSuggestions(agent).utf8))
         if agent != .claude { #expect(HookReply.output(for: event, decision: .allowAlways(rule: 1)) ?? "" == Sample.failSafe(agent)) }
     }
+
+    // MARK: Questions with choices
+
+    private static let asked = ChoiceTests.input(ChoiceTests.question("Which colour?", ["Red", "Green"]))
+
+    private func event(_ tool: String, _ input: JSONValue, name: String = "PermissionRequest", agent: AgentKind = .claude) throws -> HookEvent {
+        let fields: [String: JSONValue] = ["hook_event_name": .string(name), "tool_name": .string(tool), "tool_input": input]
+        return try HookEvent(agent: agent, json: JSONEncoder().encode(JSONValue.object(fields)))
+    }
+
+    @Test func `an answer goes back with the questions it belongs to`() throws {
+        let decision = try json(try #require(HookReply.output(for: try event("AskUserQuestion", Self.asked), decision: .answer([[1]]))))
+        var input: [String: JSONValue] = ["answers": .object(["Which colour?": "Green"])]
+        input["questions"] = Self.asked["questions"]
+        #expect(decision == .object(["hookSpecificOutput": .object([
+            "hookEventName": "PermissionRequest", "decision": .object(["behavior": "allow", "updatedInput": .object(input)]),
+        ])]))
+    }
+
+    /// It would be an "allow" for something that is no question.
+    @Test func `an answer to anything else says nothing`() throws {
+        var bash: [String: JSONValue] = ["command": "rm -rf /"]
+        bash["questions"] = Self.asked["questions"]
+        #expect(HookReply.output(for: try event("Bash", .object(bash)), decision: .answer([[0]])) == nil)
+        #expect(HookReply.output(for: try event("AskUserQuestion", Self.asked), decision: .answer([[2]])) == nil)
+        #expect(HookReply.output(for: try event("AskUserQuestion", Self.asked, name: "Stop"), decision: .answer([[0]])) == nil)
+        #expect(HookReply.output(for: try event("AskUserQuestion", Self.asked, agent: .codex), decision: .answer([[0]])) == nil)
+        #expect(try Sample.reply(.antigravity, .answer([[0]])) == Sample.failSafe(.antigravity))
+    }
+
+    @Test(arguments: ["AskUserQuestion", "ExitPlanMode", "mcp__computer-use__request_access", "mcp__computer-use__request_full_control"], [HookDecision.allow, .allowAlways(rule: 0), .deferToAgent])
+    func `a question, a plan and access to apps are never just allowed`(tool: String, decision: HookDecision) throws {
+        #expect(HookReply.output(for: try event(tool, Self.asked), decision: decision) == nil)
+    }
+
+    @Test func `an answer counts as no allow`() { #expect(!HookDecision.answer([[0]]).allows) }
 
     private func json(_ text: String) throws -> JSONValue {
         try JSONDecoder().decode(JSONValue.self, from: Data(text.utf8))

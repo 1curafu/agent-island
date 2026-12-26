@@ -16,6 +16,13 @@ extension String {
     /// The same for a line of a file, where tabs are nothing special.
     var visibleCodeLine: String { spelledOut(keeping: ["\t"], locating: []).text }
 
+    /// The same for sentences that are only read and never run: one line, with single spaces between the words.
+    var words: String {
+        // French and Japanese have spaces of their own.
+        let plain = unicodeScalars.map { $0.properties.generalCategory == .spaceSeparator ? " " : String($0) }.joined()
+        return plain.visible.split { $0.isWhitespace }.joined(separator: " ")
+    }
+
     /// For drawing. Hebrew and Arabic letters turn the text around them, and "א=1; rm x #א echo" would read
     /// as an echo with a comment. This keeps every line in the order it runs.
     public var leftToRight: String {

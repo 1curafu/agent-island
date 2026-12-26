@@ -5,16 +5,22 @@ import Observation
 /// Takes what the bridges send and keeps the queue in step with them.
 final class AppModel {
     let queue: RequestQueue
+    let notices = Notices()
     let quiet: QuietMode
     let notchApps = NotchApps()
     let server = IslandServer(socketPath: Wire.socketPath)
+    private let noticeWatch: NoticeWatch
     /// By path, one for every session with a request waiting.
     private var transcripts: [String: TranscriptWatch] = [:]
     private var isRunning = false
 
     init() {
         queue = RequestQueue()
-        quiet = QuietMode(queue: queue, mayRest: { [notchApps] in PanelController.mode(beside: notchApps).mayRest })
+        quiet = QuietMode(queue: queue, notices: notices, mayRest: { [notchApps] in PanelController.mode(beside: notchApps).mayRest })
+        queue.mayOpen = { [notices] in !notices.isInApp($0) }
+        queue.isInSight = { [notices] in notices.isInSight($0) }
+        queue.onExpiry = { [notices] in notices.wentOn($0) }
+        noticeWatch = NoticeWatch(notices: notices, quiet: quiet)
     }
 
     func start() throws(ServerError) {
@@ -24,6 +30,7 @@ final class AppModel {
         Task {
             for await event in events {
                 queue.handle(event)
+                if case .message(let message, _) = event { notices.handle(message) }
                 quiet.look()
             }
         }

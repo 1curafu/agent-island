@@ -70,10 +70,13 @@ private struct Name: Decodable {
     }
 }
 
-/// The agent's JSON without what its tools returned and what people wrote to it. The first can be megabytes
-/// from outside, the second is private, and nobody here reads either.
+/// The agent's JSON without what its tools returned, what people wrote to it and what it does in the background. The first can
+/// be megabytes from outside, the others are private, and nobody here reads them. Of what the agent has said last only the end
+/// is kept, and only when it stops: there it may ask something.
 private struct WithoutTexts: Decodable {
-    private static let texts: Set<String> = ["tool_response", "tool_calls", "prompt"]
+    private static let texts: Set<String> = ["tool_response", "tool_calls", "prompt", "background_tasks", "session_crons"]
+
+    private static let lastWords = "last_assistant_message"
 
     let value: JSONValue
 
@@ -83,6 +86,8 @@ private struct WithoutTexts: Decodable {
         for key in container.allKeys where !Self.texts.contains(key.stringValue) {
             fields[key.stringValue] = try container.decode(JSONValue.self, forKey: key)
         }
+        let words = fields.removeValue(forKey: Self.lastWords)?.string
+        if fields["hook_event_name"] == "Stop", let words { fields[Self.lastWords] = .string(String(words.suffix(LastWords.maxLength))) }
         value = .object(fields)
     }
 

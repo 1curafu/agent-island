@@ -10,7 +10,7 @@ struct PanelView: View {
             // Holds the place for the shape while there is no request to draw in it.
             Color.clear.frame(height: 1)
             if let item = model.item {
-                RequestView(item: item, model: model)
+                PanelContent(item: item, model: model)
                     .fixedSize(horizontal: false, vertical: true)
                     .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
                         if item.id == model.item?.id { model.contentHeight = height }
@@ -31,6 +31,34 @@ struct PanelView: View {
         .opacity(model.isVisible ? 1 : 0)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     }
+}
+
+private struct PanelContent: View {
+    let item: PanelModel.Item
+    let model: PanelModel
+
+    var body: some View {
+        switch item.content {
+        case .request(let request):
+            if let draft = model.drafts[item.id] {
+                // The choices come like the next request, on top of the question alone.
+                ZStack(alignment: .top) {
+                    if model.isUnfolded {
+                        ChoiceView(item: item, request: request, draft: draft, model: model).transition(coming)
+                    } else {
+                        NoticeView(item: item, folded: draft.choice, of: request, model: model).transition(coming)
+                    }
+                }
+            } else if request.goesOnInWindow {
+                NoticeView(item: item, access: request, model: model)
+            } else {
+                RequestView(item: item, request: request, model: model)
+            }
+        case .notice(let notice): NoticeView(item: item, notice: notice, model: model)
+        }
+    }
+
+    private var coming: AnyTransition { .asymmetric(insertion: .identity, removal: .opacity.animation(.easeOut(duration: 0.11))) }
 }
 
 /// The only part that is worked out again for every frame. The request inside is laid out once.
@@ -72,7 +100,7 @@ private struct PanelEyes: View {
 
     var body: some View {
         let gesture = model.outcome.map { Eyes.Gesture(kind: $0.isAllowed ? .nod : .shake, id: $0.request) }
-        Eyes(look: look, gaze: model.gaze, gesture: gesture, height: Self.height)
+        Eyes(look: look, gaze: model.gaze, gesture: gesture, calls: model.calls, height: Self.height)
     }
 
     private var look: Eyes.Look {
@@ -91,13 +119,23 @@ private struct PanelMark: View {
                 DrawnMark(isCheck: outcome.isAllowed)
                     .id(outcome.request)
                     .transition(.asymmetric(insertion: .identity, removal: .opacity.animation(.easeOut(duration: 0.11))))
+            } else if model.form == .resting, let caller = model.caller {
+                Image(nsImage: caller.app.icon)
+                    .resizable()
+                    .frame(width: 20, height: 20)
+                    .id(caller.id)
+                    .transition(.asymmetric(
+                        insertion: .scale(scale: 0.6).combined(with: .opacity).animation(.timingCurve(0.3, 1.5, 0.5, 1, duration: 0.26)),
+                        removal: .opacity.animation(.easeOut(duration: 0.11))
+                    ))
+                    .accessibilityHidden(true)
             } else if model.form == .resting {
-                Text(model.heldBack, format: .number)
+                Text(model.behindEyes, format: .number)
                     .font(.system(size: 13, weight: .semibold))
                     .monospacedDigit()
                     .foregroundStyle(.white)
                     .contentTransition(.numericText())
-                    .animation(.easeOut(duration: 0.2), value: model.heldBack)
+                    .animation(.easeOut(duration: 0.2), value: model.behindEyes)
                     .transition(.opacity.animation(.easeOut(duration: 0.16)))
                     .accessibilityHidden(true)
             }
@@ -114,8 +152,8 @@ private struct RestingButton: View {
         Button { model.open() } label: { Color.clear.contentShape(Rectangle()) }
             .buttonStyle(.plain)
             .frame(width: size.width, height: size.height)
-            .accessibilityLabel("\(model.heldBack) waiting")
-            .accessibilityHint("Shows the request")
+            .accessibilityLabel(model.caller.map { "\(model.behindEyes) waiting, \($0.app.name)" } ?? "\(model.behindEyes) waiting")
+            .accessibilityHint("Shows who waits, and for what")
     }
 }
 
