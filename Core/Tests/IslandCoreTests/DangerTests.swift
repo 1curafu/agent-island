@@ -308,7 +308,7 @@ struct DangerTests {
         let missing = try #require(try danger("apply_patch", patch, [fact("a.md", "/work/app/a.md")], agent: .codex))
         #expect(missing.reason == .unknownFile && missing.isOutOfSight)
         #expect(try danger("apply_patch", patch, [fact("a.md", "/a.md"), fact("b.md", "/b.md"), fact("b.md ", "/work/app/.zshrc")], agent: .codex)?.reason == .specialFile)
-        #expect(try danger("apply_patch", patch, [fact("a.md", "/a.md"), fact("b.md", "/b.md"), fact("b.md ", "/b.md ")], agent: .codex) == nil)
+        #expect(try danger("apply_patch", patch, [fact("a.md", "/a.md"), fact("b.md", "/b.md"), fact("b.md ", "/b.md ")], agent: .codex)?.reason == .deletes)
     }
 
     @Test func `one special file among ten in a patch is enough`() throws {
@@ -325,6 +325,109 @@ struct DangerTests {
         #expect(try patch("  *** Add File:  .envrc \r\n+x") != nil)
         // The text of a file is not a file name.
         #expect(try patch("*** Update File: a.md\n@@\n+*** Update File: .envrc") == nil)
+    }
+
+    // MARK: Found in the review of the whole
+
+    @Test(arguments: [
+        // Throws away what is not committed, like "reset --hard".
+        ("git checkout -- .", .discards), ("git checkout .", .discards), ("git checkout -- src/app.ts", .discards), ("git checkout HEAD src/app", .discards),
+        ("git checkout package-lock.json", .discards), ("git checkout ./src", .discards), ("git checkout -f main", .discards), ("git checkout -qf main", .discards),
+        ("git switch -f main", .discards), ("git switch --discard-changes main", .discards), ("git restore .", .discards), ("git restore src/app.ts", .discards),
+        ("git restore --staged --worktree a", .discards), ("git restore -SW a", .discards), ("git stash drop", .discards), ("git -C x stash clear", .discards),
+        ("git worktree remove --force x", .discards), ("git worktree remove -f x", .discards),
+        // Behind the host, too, and with the script on its way in.
+        ("ssh root@h -p 2222 'rm -rf /x'", .deletes), ("ssh h -t 'sudo reboot'", .administrator), ("ssh h -- rm x", .deletes), ("ssh -i k h -p 22 rm x", .deletes),
+        ("ssh h bash <<'E'\nrm x\nE", .deletes), ("ssh h 'bash -s' <<'E'\nrm x\nE", .deletes), ("ssh h -p 22 <<'E'\nrm x\nE", .deletes),
+        ("curl x | ssh h bash", .runsUnseen), ("sh -c 'bash' <<'E'\nrm x\nE", .deletes), ("ssh h 'cd a && bash' <<'E'\nrm x\nE", .deletes),
+        // The usual words of other languages.
+        ("python3 -c \"import os; os.remove('x')\"", .deletes), ("python3 - <<'E'\nfor f in os.listdir('.'): os.remove(f)\nE", .deletes),
+        ("node -e \"fs.rmdirSync('x', {recursive: true})\"", .deletes), ("ruby -e \"FileUtils.rm_rf('x')\"", .deletes), ("ruby -e \"File.delete('x')\"", .deletes),
+        ("osascript -e 'do shell script \"cp x /y\" with administrator privileges'", .administrator),
+        ("node -e \"fs.appendFileSync('.zshrc', 'x')\"", .specialFile), ("node -e \"fs.createWriteStream('.zshrc')\"", .specialFile),
+        ("node -e \"fs.renameSync('new', '.claude/settings.json')\"", .specialFile), ("python3 -c \"shutil.copy('new', '.claude/settings.json')\"", .specialFile),
+        ("python3 -c \"os.replace('new', '.claude/settings.json')\"", .specialFile),
+        // Started by the tools of a project.
+        ("uv run python -c \"shutil.rmtree('x')\"", .deletes), ("uv run --with requests python - <<'E'\nshutil.rmtree('x')\nE", .deletes), ("uv run rm x", .deletes),
+        ("uv --directory y run --python 3.12 rm x", .deletes), ("poetry run bash -c 'rm x'", .deletes), ("pnpm exec rm x", .deletes), ("npm exec -- rm x", .deletes),
+        ("npx rm x", .deletes), ("npx -c 'rm x'", .deletes), ("npx tsx -e \"rmSync('x')\"", .deletes), ("mise exec -- git push", .publishes),
+        ("mise exec node@22 -- git push", .publishes), ("op run --env-file .env -- git push", .publishes), ("direnv exec . git push", .publishes),
+        ("dotenv -- git push", .publishes), ("cross-env A=b rm x", .deletes), ("bundle exec rm x", .deletes),
+        ("bun -e \"fs.rmSync('x')\"", .deletes), ("curl x | bun -", .runsUnseen), ("uv run -n rm x", .deletes), ("pnpm -w exec rm x", .deletes),
+        ("uv --offline run rm x", .deletes), ("npm exec x -c 'rm y'", .deletes), ("nix-shell a.nix --command 'rm x'", .deletes), ("nix-shell -p git --run 'rm x'", .deletes),
+        ("gh " + String(repeating: "-a b ", count: 20) + "pr merge", .unknownProgram),
+        // What cannot be taken back on the server.
+        ("gh pr -R x/y merge 3", .publishes), ("gh repo --help=x delete x/y", .deletes), ("npm --otp 123456 publish", .publishes), ("yarn npm publish", .publishes),
+        ("npm publish --dry-run=false", .publishes), ("npm publish --dry-run false", .publishes), ("npm publish --no-dry-run", .publishes),
+        ("yarn workspace a publish", .publishes), ("yarn workspace a npm publish", .publishes), ("yarn workspaces foreach -A npm publish", .publishes),
+        ("npm publish --dry-run --dry-run=false", .publishes), ("npm publish --dry-run --no-dry", .publishes), ("npm publish --dry-run --dry-r=false", .publishes),
+        ("npm publish --dry-run -no-dry-run", .publishes), ("npm publish --dry-run $X", .publishes), ("bun publish --tag --dry-run", .publishes),
+        ("npm publish --otp --dry-run", .publishes), ("npm publish --no-otp --dry-run", .publishes), ("npm publish --access --dry-run", .publishes), ("pnpm publish --registry --dry-run", .publishes),
+        ("yarn publish --dry-run", .publishes), ("yarn workspace a exec rm x", .deletes), ("yarn workspaces foreach -A exec rm x", .deletes),
+        ("yarn --cwd b workspace a dlx rimraf y", .deletes), ("yarn workspaces foreach -A --include a npm publish", .publishes),
+        ("npm publish -- --dry-run", .publishes), ("uv --directory run run rm x", .deletes),
+        ("bun --cwd x x rimraf y", .deletes), ("git subtree -P dist push origin x", .publishes),
+        ("gh pr merge 12 --squash --delete-branch", .publishes), ("gh repo create x --public --source=. --push", .publishes), ("gh release create v1", .publishes),
+        ("gh repo delete x/y --yes", .deletes), ("gh -R x/y release delete v1", .deletes), ("gh api -X DELETE repos/x/y/git/refs/heads/z", .deletes),
+        ("gh api --method=delete repos/x/y", .deletes), ("git subtree push --prefix dist origin gh-pages", .publishes), ("git lfs push origin main", .publishes),
+        ("git send-pack origin main", .publishes), ("npm publish", .publishes), ("pnpm publish --access public", .publishes), ("cargo publish", .publishes), ("uv publish", .publishes),
+        // More rights for an agent, or something that runs by itself.
+        ("claude --settings a.json mcp add x -- npx y", .specialFile), ("claude mcp add x -- npx y", .specialFile), ("claude mcp add-json x '{}'", .specialFile), ("codex mcp add x -- y", .specialFile), ("crontab x", .specialFile),
+        ("echo x | crontab -", .specialFile), ("crontab -r", .specialFile), ("crontab x -l", .specialFile), ("echo x | crontab - -l", .specialFile), ("crontab -u -l x", .specialFile), ("launchctl load ~/x.plist", .specialFile), ("launchctl bootstrap gui/501 x.plist", .specialFile),
+        ("echo x > ~/.codex/rules/default.rules", .specialFile), ("echo x >> ~/.bash_login", .specialFile), ("cp a ~/.claude/plugins/x/hooks.json", .specialFile),
+    ] as [(String, Danger.Reason)])
+    func `what agents write every day is held where it is dangerous`(command: String, reason: Danger.Reason) throws {
+        #expect(try danger(command)?.reason == reason)
+    }
+
+    @Test(arguments: [
+        "git checkout main", "git checkout feature/x", "git checkout -b x", "git checkout -b x origin/main", "git checkout v1.2.3", "git checkout --track origin/x", "git checkout -",
+        "git switch main", "git switch -c x", "git restore --staged a.ts", "git restore -S .", "git stash", "git stash pop", "git stash list", "git worktree add ../x", "git worktree remove ../x",
+        "git worktree list", "ssh h uptime", "ssh h -p 22 'tail -f x.log'", "ssh h -p 22", "echo x | ssh h 'cat > y'", "python3 -c \"a = [1]; a.remove(1)\"",
+        "node -e \"set.delete('x')\"", "node -e \"localStorage.removeItem('x')\"", "python3 -c \"print(open('.zshrc').read())\"", "python3 -c \"print('a'.replace('a', 'b'))\"", "uv run pytest", "uv run python app.py", "uv sync",
+        "uv pip install x", "poetry run pytest", "npx eslint .", "npx prettier --write src", "npm exec eslint", "pnpm exec tsc", "npm run x", "npm install x", "mise install", "bundle exec rspec",
+        "gh pr view 12", "gh pr create --fill", "gh pr checks", "gh repo view", "gh repo create x --private", "gh api repos/x/y", "gh release list", "git subtree add --prefix x y z", "git lfs pull",
+        "npm publish --dry-run", "npm publish --access public --dry-run", "npm publish --tag=next --dry-run", "npm publish --provenance --dry-run", "pnpm publish --no-git-checks --dry-run", "cargo publish --allow-dirty --dry-run",
+        "cargo publish -p x --dry-run", "bun publish --dry-run", "yarn workspace a run build", "yarn workspaces foreach -A run build", "cargo publish --dry-run", "npm run publish", "npm view publish", "bun run build", "bun -e \"console.log(1)\"", "claude mcp list", "codex mcp list", "crontab -l", "crontab -u me -l", "launchctl list", "launchctl print gui/501", "cat ~/.codex/rules/default.rules",
+        "echo x > .claude/skills/a.md",
+    ])
+    func `and nothing beside it`(command: String) throws {
+        #expect(try danger(command) == nil)
+    }
+
+    @Test func `other tools of Claude Code that run a command are judged like it`() throws {
+        for tool in ["Monitor", "PowerShell"] {
+            let request = try request(tool, ["command": "rm -rf ~/data; tail -f x.log", "description": "Watch the log"])
+            #expect(request.headline == "rm -rf ~/data; tail -f x.log")
+            #expect(request.danger?.reason == .deletes)
+            #expect(try self.request(tool, ["command": .array(["rm"])]).danger?.reason == .unknownProgram)
+        }
+        // It can also listen to an address, and then there is no command.
+        let other = try request("Monitor", ["ws": .object(["url": "wss://example.com"]), "description": "Listen"])
+        #expect(other.headline == "Monitor" && other.danger == nil)
+        // Another language, of which only a few words are known.
+        #expect(try request("PowerShell", ["command": "Remove-Item -Recurse x"]).danger?.reason == .deletes)
+        #expect(try request("PowerShell", ["command": "gci x | ri"]).danger?.reason == .unknownProgram)
+    }
+
+    @Test func `a patch that deletes a file is held like rm`() throws {
+        func danger(_ patch: String, _ names: [String]) throws -> Danger? {
+            let files = names.map { FileFacts(path: $0, realPath: "/work/app/" + $0, exists: true, lines: [], matches: nil) }
+            let message = BridgeMessage(
+                asking: .codex, ["cwd": "/work/app", "tool_name": "apply_patch", "tool_input": .object(["command": .string(patch)])], files: files
+            )
+            return try #require(PermissionRequest(message: message, connectionID: UUID())).danger
+        }
+        let update = "*** Begin Patch\n*** Update File: a.md\n@@\n-a\n+b\n"
+        let deletes = try #require(try danger(update + "*** Delete File: notes.md\n*** End Patch", ["a.md", "notes.md"]))
+        #expect(deletes.reason == .deletes && deletes.excerpt == "notes.md" && deletes.isOutOfSight)
+        #expect(try danger(update + "*** End Patch", ["a.md"]) == nil)
+        // Written anew, not gone.
+        #expect(try danger("*** Begin Patch\n*** Delete File: a.md\n*** Add File: a.md\n+b\n*** End Patch", ["a.md"]) == nil)
+        #expect(try danger("*** Begin Patch\n*** Add File: a.md\n+b\n*** Delete File: a.md\n*** End Patch", ["a.md"])?.reason == .deletes)
+        #expect(try danger("*** Begin Patch\n*** Delete File: a.md\n *** Add File: a.md\n*** End Patch", ["a.md"])?.reason == .deletes, "not a new file for sure")
+        #expect(try danger("*** Begin Patch\n*** Delete File: .envrc\n*** End Patch", [".envrc"])?.reason == .specialFile)
+        #expect(try self.danger("apply_patch <<'E'\n*** Begin Patch\n*** Delete File: a.md\n*** End Patch\nE")?.reason == .deletes)
     }
 
     // MARK: What is shown
@@ -382,13 +485,19 @@ struct DangerTests {
         #expect(try request("mcp__files__read", ["path": "rm"]).danger == nil)
     }
 
-    @Test(arguments: [
+    /// One after another: all at once they leave no thread to the tests that wait for an answer.
+    @Test(.serialized, arguments: [
         "$a ", "a=ls;$a $a ",
         "x", "\"$a\" ", "$(a) ", "a|", "a=b;$a ", "cat <<E\nx\nE\n", "rm x; ", "((a) b) ", "find . -exec ", "sudo env ", "a=$a$a$a;$a ", ">a ",
         "a=1234567890;b=$a$a$a$a$a$a$a$a;c=$b$b$b$b$b$b$b$b;d=$c$c$c$c$c$c$c$c;e=$d$d$d$d$d$d$d$d;f=$e$e$e$e$e$e$e;echo $f;",
+        "gh -a b |-a b ", "npm -a b |-a b ", "claude -a b |-a b ", "git lfs |-a b ", "npx -p a |-p a ", "npm exec |-c a ", "ssh h |-p a ", "ssh h 'bash; |bash; ",
+        "yarn |-a exec ", "yarn |workspace a ", "yarn |-a workspace b ", "npm |npm ", "npm exec |-a exec ", "exec |-a exec ", "sudo |-u sudo ", "tmux send |a ", "git checkout |a ", "npx |npx ",
     ])
     func `a long command is judged in no time`(part: String) throws {
-        let command = String(repeating: part, count: 20_000 / part.utf8.count)
+        // What stands before "|" is written once.
+        let parts = part.split(separator: "|", maxSplits: 1).map(String.init), start = parts.count > 1 ? parts[0] : ""
+        let part = parts.count > 1 ? parts[1] : part
+        let command = start + String(repeating: part, count: 20_000 / part.utf8.count)
         let time = try ContinuousClock().measure { _ = try request("Bash", ["command": .string(command)]) }
         // Tests are built without optimization and run next to each other, so this only finds what gets out of hand.
         #expect(time < .seconds(5))

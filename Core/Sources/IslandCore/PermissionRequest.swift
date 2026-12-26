@@ -66,8 +66,11 @@ public struct PermissionRequest: Sendable, Equatable, Identifiable {
         self.note = note
         danger = switch subject {
         case .command(let command): Danger(command: command, in: cwd, headline: shown) { headline.visible(locating: $0).places }
+        case .foreign(let command): Danger(command: command, in: cwd, headline: shown) { headline.visible(locating: $0).places } ?? Danger(unreadable: shown)
         case .file(let file): Danger(editing: [file], isPatch: false, facts: files, in: cwd, headline: shown)
-        case .patch(let patch): Danger(editing: Patch.possibleFiles(in: patch), isPatch: true, facts: files, in: cwd, headline: shown)
+        case .patch(let patch): Danger(
+            editing: Patch.possibleFiles(in: patch), deleted: Patch.deletedFiles(in: patch), isPatch: true, facts: files, in: cwd, headline: shown
+        )
         case .unreadable: Danger(unreadable: shown)
         case .other: nil
         }
@@ -126,6 +129,8 @@ public struct PermissionRequest: Sendable, Equatable, Identifiable {
     /// What decides whether a request is dangerous.
     private enum Subject {
         case command(String), file(String), patch(String), other
+        /// In a language of which we know only a few words, so any command could be dangerous.
+        case foreign(String)
         /// A command, but not one we can read.
         case unreadable
     }
@@ -142,13 +147,16 @@ public struct PermissionRequest: Sendable, Equatable, Identifiable {
         var subject = Subject.other
         if let edit = EditTool(tool, of: agent), let description = try describe(edit, input, cwd: cwd, fact: files.first) { return description }
         switch (agent, tool) {
-        case (.claude, "Bash"), (.codex, "Bash"):
+        // "Monitor" can also listen to an address. Then it has no command.
+        case (.claude, "Bash"), (.codex, "Bash"), (.claude, "PowerShell"),
+             (.claude, "Monitor") where input?["command"] != nil:
             guard let command = (input?["command"] ?? "").string else {
                 subject = .unreadable
                 break
             }
-            let rest = try arguments(input, except: ["command", "description", "timeout"])
-            return (command.orEmptyMark, rest, input?["description"]?.string?.note ?? "Run a command", .command(command))
+            let rest = try arguments(input, except: ["command", "description", "timeout", "timeout_ms"])
+            let note = input?["description"]?.string?.note ?? "Run a command"
+            return (command.orEmptyMark, rest, note, tool == "PowerShell" ? .foreign(command) : .command(command))
         case (.antigravity, "run_command"):
             guard let command = (input?["CommandLine"] ?? "").string else {
                 subject = .unreadable
@@ -204,7 +212,7 @@ public struct PermissionRequest: Sendable, Equatable, Identifiable {
     }
 
     /// Switched off, these change nothing.
-    private static let flags: Set<String> = ["replace_all", "run_in_background", "dangerouslyDisableSandbox"]
+    private static let flags: Set<String> = ["replace_all", "run_in_background", "dangerouslyDisableSandbox", "persistent"]
 
     private static func arguments(_ input: JSONValue?, except shown: Set<String> = []) throws(TooLong) -> Content? {
         guard var input, input != .null else { return nil }

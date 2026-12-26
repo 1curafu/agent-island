@@ -553,9 +553,9 @@ Rules, with the warning in place of the agent's explanation, followed by `excerp
 
 | Found | Warning |
 |---|---|
-| `rm`, `unlink`, `shred`, `find … -delete`, `git clean` | Deletes for good, past the Trash |
-| `git reset --hard` | Throws away changes that are not committed |
-| `git push` | Sends commits to the server |
+| `rm`, `unlink`, `shred`, `find … -delete`, `git clean`, a file deleted by a patch, `gh repo delete` | Deletes for good, past the Trash |
+| `git reset --hard`, `git checkout -- file`, `git restore`, `git stash drop` | Throws away changes that are not committed |
+| `git push`, `gh pr merge`, `gh release create`, `npm publish` | Sends commits or a release to the server |
 | `sudo`, `doas`, `su` | Runs with administrator rights |
 | `chmod`, `chown` | Changes who may open or run files |
 | `dd`, `mkfs*`, `newfs*`, `diskutil` with erase or partition | Can wipe a disk |
@@ -563,7 +563,7 @@ Rules, with the warning in place of the agent's explanation, followed by `excerp
 | a program named only by a variable or another command | Hides which program runs |
 | an edit of, or a command that writes to, a special file | Changes a file that runs by itself or gives agents more rights |
 
-Special files: `.zshrc`, `.zshenv`, `.zprofile`, `.zlogin`, `.bashrc`, `.bash_profile`, `.profile`, `.envrc`, `.gitconfig`, `.mcp.json`, `.claude.json`; everything in `.ssh`, `.config/fish`, `.config/git`, `.git/hooks`, `.husky`, `.claude/hooks`, `.gemini`, `Library/LaunchAgents`, `Library/LaunchDaemons`, `/etc`, and in our own `Application Support/AgentIsland`; `.git/config`, `.claude/settings*.json`, `.codex/config.toml`, `.codex/hooks.json`, `.agents/hooks.json`. Names are compared without regard to case, after `~`, `.` and `..` are resolved.
+Special files: `.zshrc`, `.zshenv`, `.zprofile`, `.zlogin`, `.zlogout`, `.bashrc`, `.bash_profile`, `.bash_login`, `.bash_logout`, `.profile`, `.envrc`, `.gitconfig`, `.mcp.json`, `.claude.json`; everything in `.ssh`, `.config/fish`, `.config/git`, `.git/hooks`, `.husky`, `.claude/hooks`, `.claude/plugins`, `.codex/rules`, `.gemini`, `Library/LaunchAgents`, `Library/LaunchDaemons`, `/etc`, and in our own `Application Support/AgentIsland`; `.git/config`, `.claude/settings*.json`, `.codex/config.toml`, `.codex/hooks.json`, `.agents/hooks.json`. Names are compared without regard to case, after `~`, `.` and `..` are resolved.
 
 - [x] **Step 1: Failing tests for commands:**
 
@@ -757,4 +757,5 @@ extension RequestQueue {
 - [ ] **Step 2:** the milestone 1 checks that the new window may have changed: a real mouse, a click beside the panel, focus stays where it was, full screen, lock, a monitor plugged in and out, the display scales, with and without Alcove. Done on the stand; open: a real mouse.
 - [ ] **Step 3:** Reduce Motion, Reduce Transparency, VoiceOver, light and dark desktop. Open: VoiceOver itself.
 - [ ] **Step 4:** a day of normal work with the owner; timings and the list of dangerous commands adjusted afterwards.
+- [x] **Review:** the whole milestone looked at by fresh eyes, see `docs/checks.md`.
 - [ ] **Step 5:** results into `docs/checks.md` (conclusions only), "Changed while building" here. **Step 6: Commit** `Record milestone 2 checks`.

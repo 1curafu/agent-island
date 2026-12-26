@@ -21,7 +21,7 @@ struct QuietTests {
 
     @Test func `most people work in full screen`() {
         #expect(reason(fullScreenApp: film) == nil)
-        #expect(reason(fullScreenApp: film, holders: [[300, 299]]) == nil, "caffeinate in a terminal, or Alcove")
+        #expect(reason(fullScreenApp: film, holders: [[300, 299]]) == nil, "caffeinate, or Alcove")
     }
 
     @Test func `a film in a window does not cover anything`() {
@@ -55,18 +55,26 @@ struct QuietTests {
 
     @Test func `who keeps the display awake, and who has started them`() {
         func assertion(_ type: String, level: Int = 255) -> [String: Any] { ["AssertType": type, "AssertLevel": level] }
-        let parents: [Int32: Int32] = [204: film, film: 1, 300: 299]
+        let parents: [Int32: Int32] = [204: film, film: 1, 300: 299, 299: 298]
+        // A player with its helper, and "caffeinate" in a terminal that may be the app in full screen.
+        let paths: [Int32: String] = [
+            film: "/Applications/Player.app/Contents/MacOS/Player", 300: "/usr/bin/caffeinate", 299: "/bin/zsh",
+            204: "/Applications/Player.app/Contents/Frameworks/Helper.app/Contents/MacOS/Helper",
+            298: "/Applications/Terminal.app/Contents/MacOS/Terminal", 600: "/Applications/Other.app/Contents/MacOS/Other",
+        ]
         let holders = Quiet.holders(in: [
             204: [assertion("PreventUserIdleSystemSleep"), assertion("NoDisplaySleepAssertion")],
             300: [assertion("PreventUserIdleDisplaySleep")],
             400: [assertion("PreventUserIdleDisplaySleep", level: 0)],
             500: [assertion("PreventUserIdleSystemSleep")],
-        ]) { parents[$0] }
-        #expect(Set(holders) == [[204, film], [300, 299]])
+        ], parent: { parents[$0] }, path: { paths[$0] })
+        #expect(Set(holders) == [[204, film], [300]])
     }
 
     @Test func `parents that lead in a circle end somewhere`() {
-        let holders = Quiet.holders(in: [5: [["AssertType": "NoDisplaySleepAssertion", "AssertLevel": 255]]]) { $0 == 5 ? 6 : 5 }
+        let holders = Quiet.holders(
+            in: [5: [["AssertType": "NoDisplaySleepAssertion", "AssertLevel": 255]]], parent: { $0 == 5 ? 6 : 5 }, path: { _ in "/a.app/a" }
+        )
         #expect(holders.count == 1 && holders[0].count < 100)
     }
 }

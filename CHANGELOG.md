@@ -6,7 +6,12 @@ What people using the app will notice. The format follows [Keep a Changelog](htt
 
 ### Added
 
-- Dangerous requests are harder to allow: `rm`, `git push`, `sudo`, scripts straight from the internet and the like, and changes to files that run by themselves or give agents more rights. The dangerous words are red, our own warning stands in place of the agent's explanation, Deny is the white button, and Allow has to be held for 0.9 s. With VoiceOver it has to be pressed twice.
+- Dangerous requests are harder to allow: `rm`, `git push`, `sudo`, scripts straight from the internet and the like, throwing away changes that are not committed, publishing, and changes to files that run by themselves or give agents more rights. The dangerous words are red, our own warning stands in place of the agent's explanation, Deny is the white button, and Allow has to be held for 0.9 s. With VoiceOver it has to be pressed twice.
+- Keys while a request is open: ⌃⌥Y allows, ⌃⌥N denies, ⌃⌥A ticks "Don't ask again". They are shown while Control and Option are held, and belong to other apps again when the panel is gone.
+- "Don't ask again" for Claude Code. It shows the rule it would add, and is offered only for harmless commands and for tools of connected servers.
+- Edits and patches show what changes, line by line and with line numbers.
+- Quiet mode, in the menu or by itself during a full-screen film: requests wait, a strip at the notch or a notification says so, and they come when it is over. macOS asks for permission to send notifications.
+- The panel follows when displays change or Alcove starts or ends, and stays away while the screen saver runs or the display is dark.
 
 ### Changed
 
@@ -19,6 +24,8 @@ What people using the app will notice. The format follows [Keep a Changelog](htt
 
 - A command allowed in Claude Code's own window leaves the panel at once, not when it has finished. Web pages and connected tools still stay until they are done.
 - A command that was allowed on the panel but never ran no longer keeps a later, equal one there. Needs two more hooks, `UserPromptSubmit` and `Interrupt`; see the README.
+- Without a display, and for Codex over SSH, the agent asks in its own window at once instead of waiting for a panel nobody can see.
+- Codex tasks run by its background service name the app Codex is open in, not the one that started the service.
 
 ## 0.1.0 — 2026-12-24
 

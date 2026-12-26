@@ -3,7 +3,7 @@ import IOKit.pwr_mgt
 import IslandCore
 import Observation
 
-/// Decides whether requests may come on screen by themselves, and gives back those whose agent you have gone to.
+/// Decides whether requests may come on screen by themselves, and gives back those whose agent you go to.
 @Observable
 final class QuietMode: NSObject {
     var isSwitchedOn = UserDefaults.standard.bool(forKey: "quietMode") {
@@ -17,6 +17,8 @@ final class QuietMode: NSObject {
 
     @ObservationIgnored private let queue: RequestQueue
     @ObservationIgnored let reminder: Reminder
+    /// Whether a strip can stay at the notch and show that somebody waits.
+    @ObservationIgnored private let mayRest: () -> Bool
     @ObservationIgnored private let holders: () -> [[Int32]]
     @ObservationIgnored private let fullScreenApp: (String) -> Int32?
     @ObservationIgnored private var looking: Task<Void, Never>?
@@ -25,12 +27,13 @@ final class QuietMode: NSObject {
     @ObservationIgnored private var isNotificationClicked = false
 
     init(
-        queue: RequestQueue, reminder: Reminder = Reminder(),
+        queue: RequestQueue, reminder: Reminder = Reminder(), mayRest: @escaping () -> Bool,
         fullScreenApp: @escaping (String) -> Int32? = { ScreenUse.fullScreenApp(on: $0) },
         holders: @escaping () -> [[Int32]] = { ScreenUse.holders }
     ) {
         self.queue = queue
         self.reminder = reminder
+        self.mayRest = mayRest
         self.fullScreenApp = fullScreenApp
         self.holders = holders
         super.init()
@@ -39,15 +42,18 @@ final class QuietMode: NSObject {
             self?.isNotificationClicked = true
             self?.giveKeyboardBack()
         }
-        let center = NSWorkspace.shared.notificationCenter
-        for name in [NSWorkspace.activeSpaceDidChangeNotification, NSWorkspace.didActivateApplicationNotification] {
-            center.addObserver(self, selector: #selector(look), name: name, object: nil)
+        // Nobody would hear of an agent that shows nothing while it waits for us.
+        reminder.onRefusal = { [weak self] in
+            if self?.mayRest() == false { queue.handBack { _ in true } }
         }
-        center.addObserver(self, selector: #selector(remember), name: NSWorkspace.didActivateApplicationNotification, object: nil)
+        let center = NSWorkspace.shared.notificationCenter
+        center.addObserver(self, selector: #selector(look), name: NSWorkspace.activeSpaceDidChangeNotification, object: nil)
+        center.addObserver(self, selector: #selector(didGoToApp), name: NSWorkspace.didActivateApplicationNotification, object: nil)
         NotificationCenter.default.addObserver(
             self, selector: #selector(giveKeyboardBack), name: NSApplication.didBecomeActiveNotification, object: nil
         )
-        track { queue.isHeldBack ? queue.items : [] } apply: { [weak self] in self?.remind(of: $0) }
+        track { queue.isHeldBack ? queue.items : [] } apply: { reminder.show($0) }
+        track { queue.current != nil } apply: { [weak self] in self?.keepLooking($0) }
     }
 
     /// To be called right after a request has come, before the panel hears of it.
@@ -56,13 +62,14 @@ final class QuietMode: NSObject {
         // Who keeps the display awake matters only behind an app in full screen.
         let app = isSwitchedOn ? nil : NSScreen.forPanel?.uuid.flatMap(fullScreenApp)
         queue.isQuiet = Quiet.reason(isSwitchedOn: isSwitchedOn, fullScreenApp: app, holders: app == nil ? [] : holders()) != nil
-        guard queue.isHeldBack, let front = NSWorkspace.shared.frontmostApplication?.processIdentifier else { return }
-        queue.handBack { AgentApp.running($0.origin)?.processIdentifier == front }
     }
 
-    @objc private func remember(_ notification: Notification) {
+    @objc private func didGoToApp(_ notification: Notification) {
+        look()
         let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
         guard let app, app != .current else { return }
+        // Only now, and not for a request that comes while you are there: the agent may be in another tab or window.
+        queue.handBack { AgentApp.running($0.origin)?.processIdentifier == app.processIdentifier }
         appInFront = app
         isNotificationClicked = false
     }
@@ -77,11 +84,10 @@ final class QuietMode: NSObject {
         appInFront.activate(from: .current)
     }
 
-    private func remind(of requests: [PermissionRequest]) {
-        reminder.show(requests)
+    private func keepLooking(_ isWaiting: Bool) {
         looking?.cancel()
-        guard !requests.isEmpty else { return }
-        // Nothing tells when a film is over or paused.
+        guard isWaiting else { return }
+        // Nothing tells when a film starts, is paused or goes on.
         looking = Task {
             while true {
                 do { try await Task.sleep(for: .seconds(2)) } catch { return }
@@ -110,6 +116,6 @@ private enum ScreenUse {
         var assertions: Unmanaged<CFDictionary>?
         guard IOPMCopyAssertionsByProcess(&assertions) == kIOReturnSuccess,
               let assertions = assertions?.takeRetainedValue() as? [NSNumber: [[String: Any]]] else { return [] }
-        return Quiet.holders(in: assertions, parent: Origin.parent)
+        return Quiet.holders(in: assertions, parent: Origin.parent, path: Origin.program)
     }
 }

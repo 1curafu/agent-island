@@ -2,6 +2,10 @@ import Foundation
 
 public enum AgentKind: String, Codable, Sendable, CaseIterable {
     case claude, codex, antigravity
+
+    /// Its own window asks while our hook waits, and whoever answers first wins. The others show nothing until we have
+    /// answered or given up.
+    public var asksMeanwhile: Bool { self == .claude }
 }
 
 public enum HookEventError: Error, Equatable {

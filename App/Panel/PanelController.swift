@@ -74,7 +74,7 @@ final class PanelController: NSObject {
     /// The fade that takes the panel away. A new request makes it meaningless.
     private var leaving: UUID?
 
-    init(queue: RequestQueue, lock: ScreenLock, notchApps: NotchApps = NotchApps()) {
+    init(queue: RequestQueue, lock: ScreenLock, notchApps: NotchApps) {
         self.queue = queue
         self.lock = lock
         self.notchApps = notchApps
@@ -400,7 +400,7 @@ final class PanelController: NSObject {
 
     // MARK: Place
 
-    private static func mode(beside apps: NotchApps) -> DisplayMode {
+    static func mode(beside apps: NotchApps) -> DisplayMode {
         .resolve(hasNotch: NSScreen.forPanel?.hasNotch ?? false, running: apps.running)
     }
 
@@ -422,9 +422,14 @@ final class PanelController: NSObject {
         // Room for the spring to overshoot.
         let size = CGSize(width: geometry.width + 48, height: min(geometry.maxHeight, 640))
         let frame = CGRect(x: geometry.anchor.x - size.width / 2, y: geometry.anchor.y - size.height, width: size.width, height: size.height)
+        let hasMoved = window.frame.size != frame.size || window.frame.origin != frame.origin
         window.setFrame(frame, display: true)
         shadow.place(under: frame, isAtEdge: geometry.notch != nil)
         model.animator.jump(to: target)
+        if hasMoved, model.form == .open, let id = queue.onScreen?.id {
+            queue.didMove()
+            startLookingTime(of: id)
+        }
         // The displays have changed while it was leaving.
         if model.form == .hidden, window.isVisible { takeAway() }
     }

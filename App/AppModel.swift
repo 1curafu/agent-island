@@ -6,13 +6,14 @@ import Observation
 final class AppModel {
     let queue: RequestQueue
     let quiet: QuietMode
+    let notchApps = NotchApps()
     let server = IslandServer(socketPath: Wire.socketPath)
     /// By path, one for every session with a request waiting.
     private var transcripts: [String: TranscriptWatch] = [:]
 
     init() {
         queue = RequestQueue()
-        quiet = QuietMode(queue: queue)
+        quiet = QuietMode(queue: queue, mayRest: { [notchApps] in PanelController.mode(beside: notchApps).mayRest })
     }
 
     func start() throws(ServerError) {

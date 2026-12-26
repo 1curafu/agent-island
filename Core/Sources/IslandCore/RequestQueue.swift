@@ -152,10 +152,15 @@ public final class RequestQueue {
         if isQuiet, !items.isEmpty { isOpened = true }
     }
 
-    /// The agent's own window is in front, so what quiet mode holds back is asked there.
+    /// The panel stands somewhere else now, where a click may have been on its way to another window.
+    /// `didShow` has to be called again.
+    public func didMove() { armsAt = nil }
+
+    /// You have gone to the agent's own window, so what quiet mode holds back is asked there. Not by those that do so
+    /// anyway: their requests leave when they are answered.
     public func handBack(where isInFront: (PermissionRequest) -> Bool) {
         guard isHeldBack else { return }
-        for request in items.filter(isInFront) { answer(request.id, .deferToAgent) }
+        for request in items where !request.agent.asksMeanwhile && isInFront(request) { answer(request.id, .deferToAgent) }
     }
 
     /// The request ended elsewhere; there is nobody left to answer.
@@ -181,16 +186,16 @@ public final class RequestQueue {
 
     /// The same command may be waiting a second time. The one allowed here is the one that runs first.
     private func settleOne(_ call: CallID?, where matches: (PermissionRequest) -> Bool) {
-        if let call {
-            // The start comes from a file and the end from a hook, in any order.
-            guard !known.contains(call) else { return }
-            known = known.suffix(199) + [call]
-        }
+        // The start comes from a file and the end from a hook, in any order.
+        if let call, known.contains(call) { return }
         if let own = allowed.firstIndex(where: matches) {
             allowed.remove(at: own)
         } else if let request = items.first(where: matches) {
             answer(request.id, .deferToAgent)
+        } else {
+            return
         }
+        if let call { known = known.suffix(199) + [call] }
     }
 
     /// Keeps the queue in step with what the bridges send.

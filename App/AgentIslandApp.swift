@@ -27,7 +27,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         let queue = model.queue
         menuBarItem = MenuBarItem(queue: queue, quiet: model.quiet)
-        panel = PanelController(queue: queue, lock: ScreenLock { queue.isPaused = $0 })
+        panel = PanelController(queue: queue, lock: ScreenLock { queue.isPaused = $0 }, notchApps: model.notchApps)
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }

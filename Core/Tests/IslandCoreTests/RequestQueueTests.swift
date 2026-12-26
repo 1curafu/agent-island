@@ -243,9 +243,9 @@ struct RequestQueueTests {
 
     @Test func `what is held back can go back to its agent, and is never allowed by that`() {
         queue.isQuiet = true
-        add("a")
-        let b = add("b")
-        add("c")
+        add("a", agent: .codex)
+        let b = add("b", agent: .codex)
+        add("c", agent: .codex)
         queue.handBack { $0.id != b }
         #expect(answers.all == ["a: deferToAgent", "c: deferToAgent"])
         #expect(queue.items.map(\.id) == [b])
@@ -255,6 +255,24 @@ struct RequestQueueTests {
         queue.isQuiet = false
         queue.handBack { _ in true }
         #expect(queue.items.map(\.id) == [b], "not from under your eyes")
+    }
+
+    @Test func `Claude Code asks in its terminal anyway, so what is held back goes on waiting here as well`() {
+        queue.isQuiet = true
+        let a = add("a")
+        queue.handBack { _ in true }
+        #expect(answers.all.isEmpty && queue.items.map(\.id) == [a])
+    }
+
+    @Test func `a panel that has moved to another display is looked at anew`() {
+        let a = add("a")
+        clock.advance(.seconds(5))
+        queue.didMove()
+        #expect(!queue.answer(a, .allow), "not on screen there yet")
+        queue.didShow(a)
+        #expect(!queue.answer(a, .allow))
+        clock.advance(.milliseconds(500))
+        #expect(queue.answer(a, .allow))
     }
 
     /// Codex shows nothing in its terminal while we wait, and here nobody could see it either.
@@ -417,6 +435,15 @@ struct RequestQueueTests {
         #expect(queue.items.map(\.id) == [b])
         queue.settle(by: message("PostToolUse", "a", callID: "1"))
         #expect(answers.all == ["a: deferToAgent"])
+    }
+
+    /// Claude Code can write the command down in another way than it asks for it.
+    @Test func `a start that was not recognised does not hide the end`() {
+        add("make")
+        queue.started(started("cd /work/app && make", id: "t1"))
+        #expect(queue.items.count == 1)
+        queue.settle(by: message("PostToolUse", "make", callID: "t1"))
+        #expect(queue.items.isEmpty)
     }
 
     @Test func `another command, tool, session or agent has not started it`() {
