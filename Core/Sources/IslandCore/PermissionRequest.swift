@@ -11,6 +11,8 @@ public struct PermissionRequest: Sendable, Equatable, Identifiable {
     public let body: String?
     /// One line of explanation, sometimes in the agent's own words. It never replaces the headline.
     public let note: String
+    /// Set when this has to be held to be allowed.
+    public let danger: Danger?
     /// Where the agent runs, to find the app to answer in.
     public let origin: Origin
     /// Where Claude Code writes down that this call has started. Only the main agent's calls are found there.
@@ -26,9 +28,10 @@ public struct PermissionRequest: Sendable, Equatable, Identifiable {
         let call = ToolCall(message)
         guard let tool = call.name, !tool.isEmpty, !["AskUserQuestion", "ExitPlanMode"].contains(tool) else { return nil }
         let cwd = message.payload["cwd"]?.string
-        let (headline, body, note) = Self.describe(tool, call.input, by: message.agent, cwd: cwd)
+        let (headline, body, note, subject) = Self.describe(tool, call.input, by: message.agent, cwd: cwd)
         guard headline.utf8.count + (body?.utf8.count ?? 0) <= Self.maxBytes else { return nil }
-        self.headline = headline.visible
+        let shown = headline.visible
+        self.headline = shown
         self.body = body?.visible
         // Again, because spelling out makes a text longer.
         guard self.headline.utf8.count + (self.body?.utf8.count ?? 0) <= Self.maxBytes else { return nil }
@@ -37,6 +40,13 @@ public struct PermissionRequest: Sendable, Equatable, Identifiable {
         agent = message.agent
         project = Self.folderName(cwd)?.visibleLine ?? message.agent.name
         self.note = note
+        danger = switch subject {
+        case .command(let command): Danger(command: command, in: cwd, headline: shown) { headline.visible(locating: $0).places }
+        case .file(let file): Danger(editing: [file], isPatch: false, in: cwd, headline: shown)
+        case .patch(let patch): Danger(editing: Danger.files(ofPatch: patch), isPatch: true, in: cwd, headline: shown)
+        case .unreadable: Danger(unreadable: shown)
+        case .other: nil
+        }
         origin = message.origin
         self.call = call
         turn = Turn(message)
@@ -75,20 +85,36 @@ public struct PermissionRequest: Sendable, Equatable, Identifiable {
         return .characters(texts.reduce(0) { $0 + $1.unicodeScalars.count })
     }
 
+    /// What decides whether a request is dangerous.
+    private enum Subject {
+        case command(String), file(String), patch(String), other
+        /// A command, but not one we can read.
+        case unreadable
+    }
+
+    private typealias Description = (headline: String, body: String?, note: String, subject: Subject)
+
     /// Fields are looked up by agent and tool, never by guessing: what is shown has to be what runs.
     /// Arguments we do not know to be harmless go into the body.
     private static func describe(
         _ tool: String, _ input: JSONValue?, by agent: AgentKind, cwd: String?
-    ) -> (headline: String, body: String?, note: String) {
+    ) -> Description {
+        var subject = Subject.other
         switch (agent, tool) {
         case (.claude, "Bash"), (.codex, "Bash"):
-            guard let command = (input?["command"] ?? "").string else { break }
+            guard let command = (input?["command"] ?? "").string else {
+                subject = .unreadable
+                break
+            }
             let rest = arguments(input, except: ["command", "description", "timeout"])
-            return (command.orEmptyMark, rest, input?["description"]?.string?.note ?? "Run a command")
+            return (command.orEmptyMark, rest, input?["description"]?.string?.note ?? "Run a command", .command(command))
         case (.antigravity, "run_command"):
-            guard let command = (input?["CommandLine"] ?? "").string else { break }
+            guard let command = (input?["CommandLine"] ?? "").string else {
+                subject = .unreadable
+                break
+            }
             let rest = arguments(input, except: ["CommandLine", "toolSummary", "WaitMsBeforeAsync"])
-            return (command.orEmptyMark, rest, "Run a command")
+            return (command.orEmptyMark, rest, "Run a command", .command(command))
         case (.claude, "Edit"):
             if let edit = describeEdit(input, path: "file_path", old: "old_string", new: "new_string", cwd: cwd) { return edit }
         case (.claude, "Write"):
@@ -102,22 +128,22 @@ public struct PermissionRequest: Sendable, Equatable, Identifiable {
         case (.codex, "apply_patch"):
             guard let patch = input?["command"]?.string else { break }
             let rest = arguments(input, except: ["command", "description"])
-            return ("Patch", lines(patch, rest), input?["description"]?.string?.note ?? "Edit files")
+            return ("Patch", lines(patch, rest), input?["description"]?.string?.note ?? "Edit files", .patch(patch))
         case (.claude, "WebFetch"):
             guard let address = input?["url"]?.string else { break }
-            return (address.visibleLine, arguments(input, except: ["url", "prompt"]), "Open a page")
+            return (address.visibleLine, arguments(input, except: ["url", "prompt"]), "Open a page", .other)
         default:
             if tool.hasPrefix("mcp__") {
                 let parts = tool.dropFirst("mcp__".count).split(separator: "__", maxSplits: 1)
-                return (parts.joined(separator: " · ").visibleLine, arguments(input), "Use a connected tool")
+                return (parts.joined(separator: " · ").visibleLine, arguments(input), "Use a connected tool", .other)
             }
         }
-        return (tool.visibleLine, arguments(input), "Use a tool")
+        return (tool.visibleLine, arguments(input), "Use a tool", subject)
     }
 
     private static func describeEdit(
         _ input: JSONValue?, path: String, old: String? = nil, new: String, cwd: String?
-    ) -> (headline: String, body: String?, note: String)? {
+    ) -> Description? {
         guard let file = input?[path]?.string else { return nil }
         let before = old.flatMap { input?[$0]?.string }
         let after = input?[new]?.string
@@ -125,7 +151,7 @@ public struct PermissionRequest: Sendable, Equatable, Identifiable {
         // Without an old text the new one is the whole file.
         let text = change ?? (old == nil && after != nil ? "(empty)" : nil)
         let shown = [path, before == nil ? nil : old, after == nil ? nil : new].compactMap { $0 }
-        return (shorten(file, in: cwd).visibleLine, lines(text, arguments(input, except: Set(shown))), "Edit a file")
+        return (shorten(file, in: cwd).visibleLine, lines(text, arguments(input, except: Set(shown))), "Edit a file", .file(file))
     }
 
     private static func lines(_ parts: String?...) -> String? {

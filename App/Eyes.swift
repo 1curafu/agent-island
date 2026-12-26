@@ -129,6 +129,9 @@ extension Color {
     static let amber = Color(red: 1, green: 0xC6 / 255, blue: 0x3D / 255)
     static let dim = Color(white: 0xA6 / 255)
     static let fill = Color(white: 0x26 / 255)
+    /// Danger, and nothing else.
+    static let danger = Color(red: 1, green: 0x5B / 255, blue: 0x45 / 255)
+    static let warning = Color(red: 1, green: 0xA2 / 255, blue: 0x94 / 255)
 }
 
 private nonisolated struct EyePair: Shape {

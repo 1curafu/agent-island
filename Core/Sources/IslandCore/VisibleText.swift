@@ -4,10 +4,14 @@ import Foundation
 extension String {
     /// Nothing stays hidden: characters that are invisible, look like a space or reorder the text appear as
     /// ⟨U+202E⟩, and a long gap, which would push the rest out of sight, as its length.
-    var visible: String { spelledOut(keeping: ["\n", "\t"]) }
+    var visible: String { visible(locating: []).text }
+
+    /// - Parameter bytes: positions in this text, in ascending order.
+    /// - Returns: also where they are in the new one.
+    func visible(locating bytes: [Int]) -> (text: String, places: [Int]) { spelledOut(keeping: ["\n", "\t"], locating: bytes) }
 
     /// The same for text that has no business containing line breaks, such as a path.
-    var visibleLine: String { spelledOut(keeping: []) }
+    var visibleLine: String { spelledOut(keeping: [], locating: []).text }
 
     /// For drawing. Hebrew and Arabic letters turn the text around them, and "א=1; rm x #א echo" would read
     /// as an echo with a comment. This keeps every line in the order it runs.
@@ -17,23 +21,38 @@ extension String {
             .map { "\u{200E}\u{202D}" + String($0) + "\u{202C}" }.joined(separator: "\n")
     }
 
-    private func spelledOut(keeping allowed: Set<Unicode.Scalar>) -> String {
+    private func spelledOut(keeping allowed: Set<Unicode.Scalar>, locating wanted: [Int]) -> (text: String, places: [Int]) {
         let scalars = Array(unicodeScalars)
         var result = String.UnicodeScalarView()
         var index = 0
         var marks = 0
+        var places: [Int] = []
+        var (read, written) = (0, 0)
+        func locate() {
+            while places.count < wanted.count, wanted[places.count] <= read { places.append(written) }
+        }
+        func write(_ text: some Sequence<Unicode.Scalar>) {
+            for scalar in text {
+                result.append(scalar)
+                written += UTF8.width(scalar)
+            }
+        }
         while index < scalars.count {
             let gap = scalars[index...].prefix(while: \.isBlank)
             if gap.count > 80 || gap.count(where: { $0 == "\n" }) > 5 {
                 let mark = "⟨\(gap.count) blank characters⟩"
                 let breaksLine = allowed.contains("\n") && gap.contains("\n")
-                result.append(contentsOf: (breaksLine ? "\n\(mark)\n" : mark).unicodeScalars)
+                locate()
+                read += gap.reduce(0) { $0 + UTF8.width($1) }
+                write((breaksLine ? "\n\(mark)\n" : mark).unicodeScalars)
                 index = gap.endIndex
                 continue
             }
             let end = max(gap.endIndex, index + 1)
             for position in index..<end {
                 let scalar = scalars[position]
+                locate()
+                read += UTF8.width(scalar)
                 let previous = position > 0 ? scalars[position - 1] : nil
                 let next = position + 1 < scalars.count ? scalars[position + 1] : nil
                 if scalar.isMark {
@@ -45,14 +64,15 @@ extension String {
                 let isPiledUp = marks > 3
                 if allowed.contains(scalar)
                     || !isPiledUp && (!scalar.isHidden || scalar.isPartOfGlyph(after: previous, before: next)) {
-                    result.append(scalar)
+                    write(CollectionOfOne(scalar))
                 } else {
-                    result.append(contentsOf: scalar.code.unicodeScalars)
+                    write(scalar.code.unicodeScalars)
                 }
             }
             index = end
         }
-        return String(result)
+        locate()
+        return (String(result), places)
     }
 }
 

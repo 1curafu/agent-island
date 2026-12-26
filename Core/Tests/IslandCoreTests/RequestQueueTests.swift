@@ -385,4 +385,123 @@ struct RequestQueueTests {
         queue.started(started("a", id: "1"))
         #expect(queue.items.map(\.id) == [second])
     }
+
+    // MARK: Dangerous requests
+
+    /// On screen for long enough to be answered.
+    private func addDangerous() -> UUID {
+        let id = add("rm x")
+        clock.advance(.milliseconds(500))
+        return id
+    }
+
+    @Test func `a dangerous request is allowed only by holding`() {
+        let id = addDangerous()
+        #expect(!queue.answer(id, .allow))
+        #expect(queue.startHold(id))
+        #expect(!queue.answer(id, .allow))
+        clock.advance(.milliseconds(899))
+        #expect(!queue.answer(id, .allow))
+        #expect(answers.all.isEmpty && queue.current?.id == id)
+        clock.advance(.milliseconds(1))
+        #expect(queue.answer(id, .allow))
+        #expect(answers.all == ["rm x: allow"])
+    }
+
+    @Test func `letting go starts the hold from zero`() {
+        let id = addDangerous()
+        _ = queue.startHold(id)
+        clock.advance(.milliseconds(800))
+        queue.endHold()
+        clock.advance(.milliseconds(800))
+        #expect(!queue.answer(id, .allow))
+        #expect(queue.startHold(id))
+        clock.advance(.milliseconds(800))
+        #expect(!queue.answer(id, .allow))
+        #expect(answers.all.isEmpty)
+    }
+
+    @Test func `a hold does not carry over to the next request`() {
+        let first = addDangerous()
+        let second = add("rm y")
+        _ = queue.startHold(first)
+        clock.advance(.seconds(2))
+        queue.withdraw(first)
+        show()
+        clock.advance(.milliseconds(500))
+        #expect(!queue.answer(second, .allow))
+        #expect(answers.all.isEmpty)
+    }
+
+    @Test func `a hold does not survive a locked screen`() {
+        let id = addDangerous()
+        _ = queue.startHold(id)
+        queue.isPaused = true
+        #expect(!queue.startHold(id))
+        queue.isPaused = false
+        show()
+        clock.advance(.seconds(2))
+        #expect(!queue.answer(id, .allow))
+        #expect(answers.all.isEmpty)
+    }
+
+    @Test func `no hold for what is not on screen, or not for long enough`() {
+        let (first, second) = (add("rm x"), add("rm y"))
+        clock.advance(.milliseconds(499))
+        #expect(!queue.startHold(first))
+        clock.advance(.milliseconds(1))
+        #expect(!queue.startHold(second))
+        #expect(!queue.startHold(UUID()))
+        clock.advance(.seconds(2))
+        #expect(!queue.answer(first, .allow))
+        #expect(!queue.answer(second, .allow))
+        #expect(answers.all.isEmpty)
+    }
+
+    @Test func `the other answers need no hold`() {
+        let first = addDangerous()
+        #expect(queue.answer(first, .deny(message: nil)))
+        let second = add("rm y")
+        #expect(queue.answer(second, .deferToAgent))
+        #expect(answers.all == ["rm x: deny(message: nil)", "rm y: deferToAgent"])
+    }
+
+    @Test(arguments: [[], [0.3], [0.899], [11.0], [0.5, 0.5], [11, 0.5]])
+    func `without a pointer, one press or two at the wrong time do not allow`(pauses: [Double]) {
+        let id = addDangerous()
+        #expect(!queue.confirm(id))
+        for pause in pauses {
+            clock.advance(.seconds(pause))
+            #expect(!queue.confirm(id))
+        }
+        #expect(!queue.answer(id, .allow))
+        #expect(answers.all.isEmpty)
+    }
+
+    @Test(arguments: [0.9, 3, 10])
+    func `without a pointer, a second press allows`(pause: Double) {
+        let id = addDangerous()
+        #expect(!queue.confirm(id))
+        clock.advance(.seconds(pause))
+        #expect(queue.confirm(id))
+        #expect(answers.all == ["rm x: allow"])
+    }
+
+    @Test func `a first press counts for nothing else`() {
+        let (first, second) = (add("rm x"), add("rm y"))
+        #expect(!queue.confirm(first))
+        clock.advance(.seconds(1))
+        #expect(!queue.confirm(second))
+        #expect(!queue.confirm(first))
+        queue.withdraw(first)
+        show()
+        clock.advance(.seconds(1))
+        #expect(!queue.confirm(second))
+        queue.isPaused = true
+        queue.isPaused = false
+        show()
+        clock.advance(.seconds(1))
+        #expect(!queue.confirm(second))
+        #expect(answers.all.isEmpty)
+    }
 }
