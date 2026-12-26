@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-_Written 2026-12-23. Milestone 1 is done; milestone 2 was planned and approved on 2026-12-24. Each later milestone gets its own detailed tasks here when the previous one works._
+_Written 2026-12-23. Milestones 1 and 2 are done; the first part of milestone 3 was planned on 2026-12-26. Each later part gets its own detailed tasks here when the previous one works._
 
 **Goal:** a macOS app that shows coding-agent permission requests at the top of the screen and sends the answer back.
 
@@ -39,8 +39,7 @@ Decisions already made for later milestones, so nothing in milestone 1 blocks th
   | Access to an app for computer use | not described; perhaps `PreToolUse` for the tool that asks | asked in its own window, no hook described | not mentioned |
   | Going on with your answer | `Stop`: `decision: block` with the answer as `reason`, only while the hook waits | the same | `decision: continue` with `reason` |
 
-  - Whether a last message is a question is decided on this Mac, from its last lines, in any language. A wrong guess costs a reminder too many or too few, never an "allow".
-  - The first version shows and opens the window. Answering in the panel comes after it, if at all: the agent looks busy as long as its `Stop` hook waits.
+  - Planned in detail below, "Milestone 3, part 1".
   - The text can hold anything: it is shown, not kept, and a notification does not quote it.
 - **Antigravity (4).** The `PreToolUse` matcher lists only tools that change something (`run_command`, `write_file`, `edit_file`, `call_mcp_tool`, `mcp_.*`, `browser_.*`); reading files never involves us. A missing or crashed bridge counts as "allow" there, so the hook command itself needs a shell fallback that prints `force_ask`.
 - **Languages.** Strings go through a String Catalog; English first, Russian in milestone 4.
@@ -786,3 +785,85 @@ extension RequestQueue {
 - A sleeping display counts as nobody being there, like the lock and the screen saver. After a minute of that, Codex asks in its own window.
 - Quiet mode sends one notification for each request and asks for the permission when it is switched on.
 - For texts given to a database client it does not matter which client reads them: whatever starts a program in one of them counts in all. What somebody hides on purpose in variables of `psql` may still take one press.
+
+## Milestone 3, part 1: an agent asks you something
+
+> Carried out by one agent in one session (superpowers:executing-plans), with one independent review at the end. Branch `feature/agent-questions` from `develop`.
+
+**Goal:** when an agent stops with a question, offers choices, shows a plan or wants to use an app, the panel says so, also in an automatic mode, and a question with choices is answered right there.
+
+**Spec:** `design.md`, item 4 and "Questions" under "How it looks"; what agents send: `checks.md`, "Before milestone 3".
+
+### Decided before this part
+
+The owner, 2026-12-26: questions of agents before the overview; a panel with answers, not eyes alone; drawn like the rest of the panel, choices as rows without boxes.
+
+- **Two kinds.** A *choice* (`AskUserQuestion` of Claude Code) is a request like any other: the hook waits and the answer goes back over it. A *notice* is everything that can only be answered in the agent's window: a question in the last message, a plan, access for computer use, a choice the panel cannot show. Nothing waits for our answer to a notice, so it can never allow anything.
+- **An answer is not an "allow".** `HookDecision.answer(picks)` carries only numbers, like the rule of "Don't ask again". The bridge puts together the answer from the request it holds, only for `AskUserQuestion`, and prints nothing when the numbers do not fit. The queue refuses Allow and Deny for a choice, and an answer for anything else.
+- **What the panel cannot show whole goes to the window:** options with a `preview`, two options or questions that look alike, more than 4 questions or 6 options, labels over 200 and texts over 1,000 characters.
+- **Permissions first.** A new permission request goes before choices that wait, also before the one on screen: an agent that may not go on is worse off. Notices come when nothing else is open.
+- **A question in words** is found in the last paragraph of `last_assistant_message`, or in the one before a list that ends the message: the last sentence with a question mark, outside of code and addresses. The bridge sends the last 4,000 characters of the message and only for `Stop`.
+- **A notice appears after a moment** (0.7 s, for computer use 1.5 s): a third of the requests for access are answered at once, and an agent started by a script ends right after its last message.
+- **It stays open for 10 s,** longer while the pointer is on it, then it goes back into the eyes. With the agent's app in front it does not open at all. The eyes stay until you answer, the session ends or goes on, or its app has been in front for 20 s while somebody was at the Mac.
+- **In quiet mode** a notice does not open; the eyes, the icon and a notification tell of it, as with a request.
+
+### Left out, and why
+
+- **Answering a question in words on the panel.** It would need the agent's `Stop` hook to wait, and the agent would look busy all that time.
+- **Questions without a question mark** ("tell me when"). An agent that has finished gets a sign of its own in the next part, together with the list of sessions.
+- **The right tab or session in the agent's app.** The app comes to the front, as with a request; the exact window is a part of its own.
+- **Choices of Codex and questions of Antigravity:** no hook tells of the first, the second is not connected yet.
+
+### Review focus
+
+1. **An answer that nobody chose:** a click meant for another window, a row that slides under the pointer, two rows that look alike. → half a second, and again when the panel moves or another question comes; such questions go to the window.
+2. **The question is answered in the agent's window** while the panel is open → it closes, and a late click answers nothing.
+3. **A permission request comes** while a choice is half answered → it goes first, and what was ticked is still there afterwards.
+4. **Text that hides what it is** in a question, a label or a description → spelled out like everywhere else.
+5. **The eyes stay amber for something long done** → every end that agents report ends the notice, and being in the app does too.
+
+### Task 1: The answer to a choice, from the panel to the agent
+
+Files: create `Core/Sources/IslandCore/Choice.swift`, `ChoiceTests.swift`; change `HookReply.swift`, `Wire.swift` and their tests.
+
+Interfaces:
+- `struct Choice { let questions: [Question] }`, `Question { text, options: [Option], allowsSeveral: Bool }`, `Option { label, note: String? }`: safe to display. `init?(_ input: JSONValue?)`, `func accepts(_ picks: [[Int]]) -> Bool` (one list for each question, ascending, in range, exactly one unless `allowsSeveral`, never empty), `static func input(_ input: JSONValue?, answeredWith picks: [[Int]]) -> JSONValue?`.
+- `HookDecision.answer([[Int]])`, `allows` is false for it. On the wire: `"decision":"answer","picks":[[0],[1,2]]`.
+
+- [ ] Tests first: one and several questions, several choices joined with ", ", the rest of the input unchanged; `nil` for a preview, look-alikes, wrong counts and every pick that does not fit; the bridge prints nothing for an answer to another tool, another agent or another event; an app message with broken picks does not decode. Then the code, then commit.
+
+### Task 2: Choices in the queue
+
+Files: `PermissionRequest.swift`, `RequestQueue.swift` and their tests.
+
+Interfaces: `PermissionRequest.choice: Choice?`; `HookDecision.answer` through `RequestQueue.answer`.
+
+- [ ] Tests first: a choice becomes a request, its first question is the headline, no danger, no lasting rule; Allow, Deny and a wrong pick are refused, the right one is taken once and only half a second after it was shown; a permission request goes before waiting choices, choices keep their order; `PostToolUse` of the same questions (with `answers` in it) and `PostToolBatch` settle it, the transcript does not. Then the code, then commit.
+
+### Task 3: Notices
+
+Files: create `LastWords.swift`, `Notice.swift`, `Notices.swift` and tests; change `HookEvent.swift` (what the bridge keeps of a last message), `BridgeRunner.swift` (the way to the window also for `Stop`), `RequestQueue.swift` (hands over what it cannot show).
+
+Interfaces:
+- `enum LastWords { static func question(in message: String) -> (question: String, context: String?)? }`
+- `struct Notice: Identifiable { let id: UUID; agent; project; kind: Kind; headline: String; note: String?; origin: Origin }`, `enum Kind { case question, choice, plan, access }`, `init?(message: BridgeMessage)`, `func ends(with event: BridgeMessage) -> Bool`.
+- `@MainActor @Observable final class Notices { items; onScreen: Notice?; isQuiet; handle(_ message:, isInFront: (Notice) -> Bool); open(); putAway(_ id:); remove(_ id:); seen(for: Duration, where:) }`
+
+- [ ] Tests first: what counts as a question (several languages, code, addresses, lists, bold, long texts, hidden characters); each kind from its event, subagents and sessions without an id; each end; the moment before it appears, and that an end in that moment leaves nothing; one notice for a session, the newest; opening, putting away, quiet mode, 20 s of being seen. Then the code, then commit.
+
+### Task 4: A choice on the panel
+
+Files: create `App/Panel/ChoiceView.swift`; change `RequestView.swift`, `PanelController.swift`, `Hotkeys.swift`, `Shortcut.swift`.
+
+- [ ] Rows as drawn: label 15/20 semibold and description 13/18 at 85 pt, the number ends at 71, at least 54 high; under the pointer a capsule `#262626`, 8 from the edges, and an amber number. The last row, "Answer in your own words", has the agent's icon and hands the question back. One question with one answer: a click sends it. Otherwise rows are ticked, one question at a time with "1 of 3", and a white button below says Next or Answer, beside it Back from the second on. More than fits scrolls. ⌃⌥1 to ⌃⌥6 press the rows, ⌃⌥Y the white button; digits are found by their place on the keyboard. VoiceOver hears the question and how many choices there are. The next question slides in like the next request. Try it on the stand, then commit.
+
+### Task 5: Notices on the panel, the eyes and the icon
+
+Files: create `App/Panel/NoticeView.swift`; change `PanelController.swift`, `PanelView.swift`, `AppModel.swift`, `QuietMode.swift`, `Reminder.swift`, `MenuBarItem.swift`.
+
+- [ ] The question as text of 17/24, the sentence before it below, and two buttons: "Later" and, white and with the app's icon, "Answer in …" (⌃⌥N, ⌃⌥Y). After its time, or on "Later", the panel closes into the strip with the eyes and the number, or beside a notch app altogether; a click on the strip or "Show question" in the menu opens it again. The icon is filled while a notice is there. Try it on the stand, then commit.
+
+### Task 6: Real agents, the record and a review
+
+- [ ] Claude Code in a terminal: a choice, several, one answered there and one here, a question in words, a plan; Claude Desktop with the owner, also for computer use; Codex: a question in words. Hooks to add for Claude Code: `SessionEnd`, and `PreToolUse` for `mcp__computer-use__request_.*`.
+- [ ] `design.md`, `architecture.md`, `checks.md`, `CHANGELOG.md`; an independent review of the branch; fixes, each with a test that failed first.
