@@ -7,33 +7,38 @@ struct RequestView: View {
     let item: PanelModel.Item
     let model: PanelModel
 
+    @State private var hasArrived = false
+
     private var request: PermissionRequest { item.request }
     private let textLeading: CGFloat = 85
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             names
-            HStack(alignment: .top, spacing: 0) {
-                Eyes(look: .waiting, height: 22)
-                    .padding(.top, 20)
-                    .padding(.leading, 27)
-                    .frame(width: textLeading, alignment: .leading)
-                VStack(alignment: .leading, spacing: 8) {
-                    CodeText(text: request.headline, size: headlineSize)
-                    explanation
-                }
-                .padding(.top, 14)
-                .padding(.trailing, PanelGeometry.padding)
+                .arriving(hasArrived, after: 0.06)
+            // The eyes are beside this, at the size of the whole panel's movement.
+            VStack(alignment: .leading, spacing: 8) {
+                CodeText(text: request.headline, size: headlineSize)
+                    .arriving(hasArrived, after: 0.06)
+                explanation
+                    .arriving(hasArrived, after: 0.09)
             }
+            .frame(minHeight: 42, alignment: .top)
+            .padding(.top, 14)
+            .padding(.leading, textLeading)
+            .padding(.trailing, PanelGeometry.padding)
             if let text = request.body {
                 CodeText(text: text, size: bodySize)
                     .padding(.horizontal, PanelGeometry.padding)
                     .padding(.top, 14)
+                    .arriving(hasArrived, after: 0.09)
             }
             buttons
                 .padding(.top, 18)
                 .padding([.horizontal, .bottom], 8)
+                .arriving(hasArrived, after: 0.19, for: 0.24)
         }
+        .onAppear { hasArrived = true }
     }
 
     /// Both names end before the camera.
@@ -69,6 +74,7 @@ struct RequestView: View {
                 Text("\(model.othersWaiting) more")
                     .foregroundStyle(Color.amber)
                     .contentTransition(.numericText())
+                    .animation(.snappy(duration: 0.3), value: model.othersWaiting)
             }
         }
         .font(.system(size: 13.5))
@@ -122,6 +128,32 @@ struct RequestView: View {
 
     private var answerElsewhere: String {
         item.app.map { String(localized: "Answer in \($0.name)") } ?? String(localized: "Answer in the agent’s window")
+    }
+}
+
+private extension View {
+    /// Slides down into its place while the panel opens around it.
+    func arriving(_ hasArrived: Bool, after delay: Double, for duration: Double = 0.32) -> some View {
+        modifier(Arrival(hasArrived: hasArrived, delay: delay, duration: duration))
+    }
+}
+
+private struct Arrival: ViewModifier {
+    let hasArrived: Bool
+    let delay: Double
+    let duration: Double
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+    func body(content: Content) -> some View {
+        content
+            .opacity(hasArrived ? 1 : 0)
+            .offset(y: hasArrived || reduceMotion ? 0 : -10)
+            .blur(radius: hasArrived || reduceMotion || reduceTransparency ? 0 : 4)
+            .animation(
+                reduceMotion ? .easeOut(duration: 0.16) : .timingCurve(0.2, 0.8, 0.2, 1, duration: duration).delay(delay),
+                value: hasArrived
+            )
     }
 }
 

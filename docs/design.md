@@ -68,11 +68,12 @@ Coding agents (Claude Code, Codex, Antigravity — as CLIs or in their desktop a
 
 Everything that appears, disappears or changes size is animated. The app is not finished without it. Timings below are starting points, tuned on a real Mac.
 
-- **Springs, not linear transitions.** Expanding: `.spring(duration: 0.4, bounce: 0.16)`. Collapsing: `.spring(duration: 0.32, bounce: 0)`. A new request in the middle of an animation continues from where the shape is now.
-- **The eyes fly with the panel.** When a request opens they turn amber, move from beside the camera to beside the command and stretch a little along the way; on close they go back. Their own springs, a little looser than the panel's: 0.46 s, damping 0.8 across and 0.74 down. Once there, a short glance at the command (from 260 to 900 ms), then at you.
-- **The panel grows out of the notch** (or the pill, or the system island): one continuous shape changes width, height and corner radius — never "a new window on top".
-- **The wing.** While the panel moves, its bottom edge stretches into four scallops, like the edge of a bat's wing, and settles into a straight line. Their depth follows the speed of the edge (about 1.4 % of it, 20 pt at most), so at rest there is nothing to see.
-- **Content** follows the shape in order: the top row and the command after 60 ms, the explanation after 90, the buttons after 190 — a fade, a short slide and a blur over 0.3 s, clipped to the shape. It leaves in 110 ms, before the panel gets small.
+- **Springs, not linear transitions.** Expanding takes 0.4 s with a damping of 0.84, collapsing 0.32 s without any swing: smaller than the notch, the panel would not cover it. A new request in the middle of an animation continues from where the shape is now, at the speed it has.
+- **The eyes fly with the panel.** When a request opens they turn amber, move from beside the camera to beside the command and stretch a little along the way; on close they go back. Their own springs, a little looser than the panel's: 0.46 s, damping 0.8 across and 0.74 down. They start near the left edge of the notch or the pill, not in the middle: from there they would fly across the command. Once there, a short glance at the command (from 260 to 900 ms), then at you.
+- **The panel grows out of the notch** (or the pill, or the system island): one continuous shape changes width, height and corner radius — never "a new window on top". The pill also fades, in 0.12 s when it comes and in the last 0.18 s when it goes; at the notch black grows out of black.
+- **The wing.** While the panel moves, its bottom edge stretches into four scallops, like the edge of a bat's wing, and settles into a straight line. Their depth follows the speed of the edge (1.4 % of it, 20 pt at most, and never more than 0.4 of a scallop's width: on the small pill deep ones look like teeth), so at rest there is nothing to see. While the panel closes, they bulge by up to 8 pt instead.
+- **Content** follows the shape in order: the top row and the command after 60 ms, the explanation after 90, the buttons after 190 — a fade, a slide of 10 pt and a blur of 4 pt over 0.32 s (the buttons 0.24 s), clipped to the shape. It moves along with the left edge of the panel, so that the names are never cut off at the start and the eyes stay beside the text. It leaves in 110 ms, before the panel gets small.
+- **The shadow** of the open panel is black at 34 %, 22 pt wide and 10 down. It grows with the panel; what is only a strip is part of the menu bar and has none.
 - **Collapsed ↔ expanded ↔ next request in the queue** — one morphing shape; text changes smoothly (`contentTransition(.numericText)` for counters, cross-fade for text).
 - **Eyes:** they blink every few seconds, never in step with each other; on the open panel the large ones follow the pointer. Status changes open or close them. After Allow they squint and nod, after Deny they shake from side to side.
 - **Lists:** when someone starts or stops waiting, rows slide to their new places.
@@ -82,7 +83,7 @@ Everything that appears, disappears or changes size is animated. The app is not 
 - **Menu bar icon:** a state change is a short morph (the outline fills up when somebody waits), not an abrupt image swap; "done" draws its check mark as a stroke.
 - **Buttons:** pressing scales to 0.97 and springs back; the hold button fills from left to right while held and empties in 0.16 s when released.
 - **Haptics** on the trackpad (`NSHapticFeedbackManager`) when a request appears and when it is answered — optional.
-- **Respect system settings:** Reduce Motion replaces springs with short cross-fades, drops the wing and the flight, and the eyes only change state; Reduce Transparency removes blur.
+- **Respect system settings:** Reduce Motion replaces springs with cross-fades of 0.16 s, drops the wing and the flight, and the eyes only change state; Reduce Transparency removes blur.
 - **Performance:** 120 Hz on ProMotion with no dropped frames; animation never blocks the socket work.
 
 ## Approaches considered

@@ -1,4 +1,5 @@
 import AppKit
+import IslandCore
 
 /// Where the panel is and how large its fixed parts are, read from the screen it is on.
 struct PanelGeometry: Equatable {
@@ -32,4 +33,24 @@ struct PanelGeometry: Equatable {
     var nameWidth: CGFloat { (width - (notch?.width ?? 0)) / 2 - Self.padding - 8 }
 
     static let padding: CGFloat = 26
+
+    /// Behind the camera, or as a small pill where there is none.
+    var hidden: PanelMotion.Target {
+        guard let notch else {
+            return .init(
+                size: CGSize(width: 92, height: 34), eyes: EyesPlace(x: 18, y: 10, height: 14), stripHeight: 34, notchWidth: nil, isOpen: false
+            )
+        }
+        let height: CGFloat = 16
+        let eyes = EyesPlace(x: 17, y: (notch.height - height) / 2, height: height)
+        return .init(size: notch, eyes: eyes, stripHeight: notch.height, notchWidth: notch.width, isOpen: false)
+    }
+
+    /// Around a content of this height.
+    func open(height: CGFloat) -> PanelMotion.Target {
+        .init(
+            size: CGSize(width: width, height: height), eyes: EyesPlace(x: 27, y: topRow + 20, height: 22),
+            stripHeight: hidden.stripHeight, notchWidth: hidden.notchWidth, isOpen: true
+        )
+    }
 }

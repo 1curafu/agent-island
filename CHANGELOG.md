@@ -4,6 +4,11 @@ What people using the app will notice. The format follows [Keep a Changelog](htt
 
 ## Unreleased
 
+### Changed
+
+- The panel moves as one shape: it grows out of the notch, its lower edge opens like a bat's wing while it moves, and the eyes fly along. Without a notch it grows from a small pill below the menu bar. With Reduce Motion it only fades.
+- The open panel has a soft shadow. Clicks in the shadow go to the window behind it.
+
 ### Fixed
 
 - A command allowed in Claude Code's own window leaves the panel at once, not when it has finished. Web pages and connected tools still stay until they are done.
