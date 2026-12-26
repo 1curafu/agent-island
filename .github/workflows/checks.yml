@@ -5,7 +5,7 @@ on:
     # "edited": also when the pull request goes to another branch than before.
     types: [opened, synchronize, reopened, edited]
   push:
-    branches: [main]
+    branches: [main, develop]
   workflow_dispatch:
 
 permissions:
@@ -57,7 +57,7 @@ jobs:
       - name: Without the app, the bridge that is shipped allows nothing
         run: scripts/check_bridge.sh build/Release/AgentIsland.app/Contents/Helpers/island-hook
 
-  # One name for the rules of the main branch, whatever the jobs above are called.
+  # One name for the rules of main and develop, whatever the jobs above are called.
   all:
     name: All checks
     if: always()

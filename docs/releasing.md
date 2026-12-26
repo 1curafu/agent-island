@@ -33,21 +33,35 @@ The version is written in one place, `MARKETING_VERSION` in `project.yml`, and c
 
 ## Branches
 
-`main` always builds, passes the tests and can be used. Nothing is committed to it directly.
+Two branches stay for good. Both always build and pass the tests, and nothing is committed to them directly:
 
-- One short branch per change, from `main`: `feat/…`, `fix/…`, `docs/…`, `ci/…`, `release/…`.
-- A pull request into `main`, joined with a merge commit, so that the single commits stay. Then the branch is deleted.
-- A milestone is not a branch. Each of its tasks is, and the version is released when the last one is in.
+- `main`: what is released. Every merge into it is a version with a tag.
+- `develop`: what the next version will be. The daily work goes here.
+
+All others are short and go away when they are merged:
+
+| Branch | From | Into | For |
+|---|---|---|---|
+| `feature/…` | `develop` | `develop` | Something new |
+| `fix/…` | `develop` | `develop` | A bug |
+| `docs/…`, `ci/…` | `develop` | `develop` | Docs, and what runs on GitHub |
+| `release/X.Y.Z` | `develop` | `main`, then back into `develop` | Getting a version ready: only its number, the changelog and last repairs |
+| `hotfix/X.Y.Z` | `main` | `main`, then back into `develop` | A repair that cannot wait for the next version |
+
+- One branch per change, joined by a pull request with a merge commit, so that the single commits stay.
+- A milestone is not a branch. Each of its tasks is, and the version is released when the last one is in `develop`.
 - What people will notice gets a line under "Unreleased" in `CHANGELOG.md`, in the same branch.
+
+Until 2026-12-26 the branches started from `main` and went back there; `develop` starts where that ended.
 
 ## Checks
 
-GitHub runs them for every pull request and for `main` (`.github/workflows`):
+GitHub runs them for every pull request and for `main` and `develop` (`.github/workflows`):
 
 - `scripts/check_private.py`: no home folders, addresses, session ids, keys or private links, in no file, message or commit in between.
 - `scripts/check_version.py`: version, build number and changelog fit together, and change only in a release.
 - The tests and a Release build of the app, with Xcode 27. `scripts/check_bridge.sh` then asks the bridge that was built, without the app: it must allow nothing.
-- CodeQL, only for pull requests into `main`, for `main` itself and once a week.
+- CodeQL, for pull requests into `main` and `develop`, for both themselves and once a week.
 
 Dependabot keeps the actions up to date; they are fixed to a commit. There is no tool that writes versions or the changelog: both are for people.
 
@@ -55,12 +69,12 @@ Dependabot keeps the actions up to date; they are fixed to a commit. There is no
 
 Pushing, merging and publishing need the maintainer's word, each time.
 
-1. Branch `release/X.Y.Z` from `main`.
+1. Branch `release/X.Y.Z` from `develop`.
 2. In `project.yml`: the new `MARKETING_VERSION`, and `CURRENT_PROJECT_VERSION` one higher.
 3. In `CHANGELOG.md`: "Unreleased" becomes `X.Y.Z — date`, with a new empty "Unreleased" above it.
 4. The tests pass, the app builds, and it answers a real request of each agent.
-5. Commit `Release X.Y.Z`, pull request, merge.
-6. Tag the merge commit and push the tag:
+5. Commit `Release X.Y.Z`, pull request into `main`, merge.
+6. Tag the merge commit on `main` and push the tag:
 
    ```bash
    git tag -a vX.Y.Z -m "Agent Island X.Y.Z"
@@ -71,7 +85,8 @@ Pushing, merging and publishing need the maintainer's word, each time.
    ```
 
 7. A GitHub release for the tag, with the changelog's section as its text. Betas are marked as pre-releases. From 1.0.0-beta.1 on the signed and notarized app is attached.
+8. Merge `main` back into `develop` with a pull request, so that the number and the changelog are there as well.
 
 A published tag is never moved. A bad release is followed by the next patch version.
 
-A repair for a released version while `main` already has more: branch `fix/…` from the tag, release from there, then merge it into `main`.
+A repair that cannot wait: `hotfix/X.Y.Z` from `main`, with the next patch version, then the same steps from 2 on.
