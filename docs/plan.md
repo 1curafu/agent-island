@@ -370,7 +370,7 @@ Choices of this plan:
 | The system Dynamic Island (PROLED) | Milestone 5: needs the widget extension, a Developer ID and a Mac we do not have. Until then such a Mac gets the panel or the pill |
 | Do Not Disturb noticed by itself | Milestone 5: macOS tells only apps with an entitlement that needs a developer account (see `checks.md`). Until then quiet mode has a switch in the menu |
 | Open eyes and a number while agents work; the icon's "working" and "done" | Milestone 3: needs the list of sessions |
-| Sound, a reminder after some minutes, hold time, own keys, keys always shown, eyes that do not follow the pointer, own list of dangerous commands | Milestone 4, with the settings window. The values are constants until then |
+| Sound, a reminder after some minutes, hold time, own keys, keys always shown, eyes that do not follow the pointer, own list of dangerous commands | Milestone 4, with the settings window. The values are constants until then. Changing the shortcuts is a wish of the owner: not to be dropped |
 | A slow web page or connected tool allowed in the terminal | Stays on the panel until it ends: Claude Code writes `call-started` for commands that can change something, but not for these |
 | What a script, a make target or an npm script does inside | One press, like today: the panel judges the command it shows, not the files behind it. The red colour is a help, not a guarantee |
 | `Write` over an existing file compared with the old content | The note says that the whole file is replaced; the agents use edits for small changes |
@@ -382,7 +382,7 @@ Each is looked at first in its task, before anything is built on it. None of the
 | Assumption | Seen so far | If it is wrong |
 |---|---|---|
 | The transcript names a started command within a second (1) | CLI: yes, timed once. Claude Desktop: the line is there, not timed | Milestone 1's behaviour: the request leaves when the command ends |
-| ⌃⌥ can be read without a permission, and letting go of ⌃ or ⌥ first ends a hold (5) | Only that reading is not refused | Keys always shown on the buttons; no hold by key, only by mouse |
+| ⌃⌥ can be read without a permission, and letting go of ⌃ or ⌥ first ends a hold (5) | Yes, with real keys. The letter's key cannot: an app in the background is told that it is up | Keys always shown on the buttons; no hold by key, only by mouse |
 | The bridge may read a project in Documents without a question from macOS (7) | Not tried | No line numbers |
 | The system says itself that the screen saver runs (9) | Not tried | A report counts for 10 s |
 | A full-screen film, show or call keeps the display awake under its own name (10) | Only for other programs | Quiet mode by the switch alone |

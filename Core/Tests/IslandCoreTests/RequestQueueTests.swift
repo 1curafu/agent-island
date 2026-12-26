@@ -395,15 +395,22 @@ struct RequestQueueTests {
         return id
     }
 
+    private func keepHold(for milliseconds: Int) {
+        for passed in stride(from: 0, to: milliseconds, by: 50) {
+            clock.advance(.milliseconds(min(50, milliseconds - passed)))
+            _ = queue.keepHold()
+        }
+    }
+
     @Test func `a dangerous request is allowed only by holding`() {
         let id = addDangerous()
         #expect(!queue.answer(id, .allow))
         #expect(queue.startHold(id))
         #expect(!queue.answer(id, .allow))
-        clock.advance(.milliseconds(899))
+        keepHold(for: 899)
         #expect(!queue.answer(id, .allow))
         #expect(answers.all.isEmpty && queue.current?.id == id)
-        clock.advance(.milliseconds(1))
+        keepHold(for: 1)
         #expect(queue.answer(id, .allow))
         #expect(answers.all == ["rm x: allow"])
     }
@@ -411,12 +418,13 @@ struct RequestQueueTests {
     @Test func `letting go starts the hold from zero`() {
         let id = addDangerous()
         _ = queue.startHold(id)
-        clock.advance(.milliseconds(800))
+        keepHold(for: 800)
         queue.endHold()
-        clock.advance(.milliseconds(800))
+        #expect(!queue.keepHold())
+        keepHold(for: 800)
         #expect(!queue.answer(id, .allow))
         #expect(queue.startHold(id))
-        clock.advance(.milliseconds(800))
+        keepHold(for: 800)
         #expect(!queue.answer(id, .allow))
         #expect(answers.all.isEmpty)
     }
@@ -425,11 +433,37 @@ struct RequestQueueTests {
         let first = addDangerous()
         let second = add("rm y")
         _ = queue.startHold(first)
-        clock.advance(.seconds(2))
+        keepHold(for: 2000)
         queue.withdraw(first)
         show()
-        clock.advance(.milliseconds(500))
+        keepHold(for: 2000)
         #expect(!queue.answer(second, .allow))
+        #expect(answers.all.isEmpty)
+    }
+
+    /// The app was busy: letting go in that time would only be heard of afterwards.
+    @Test(arguments: [[201], [100, 300, 100], [2000], [850, 201]])
+    func `a hold nobody has watched does not count`(pauses: [Int]) {
+        let id = addDangerous()
+        _ = queue.startHold(id)
+        for pause in pauses {
+            if pause > 800, pause < 900 { keepHold(for: pause); continue }
+            clock.advance(.milliseconds(pause))
+            _ = queue.keepHold()
+        }
+        #expect(!queue.answer(id, .allow))
+        #expect(!queue.keepHold())
+        keepHold(for: 900)
+        #expect(!queue.answer(id, .allow))
+        #expect(answers.all.isEmpty)
+    }
+
+    @Test func `a hold that was watched too long ago does not count`() {
+        let id = addDangerous()
+        _ = queue.startHold(id)
+        keepHold(for: 900)
+        clock.advance(.milliseconds(201))
+        #expect(!queue.answer(id, .allow))
         #expect(answers.all.isEmpty)
     }
 
@@ -440,7 +474,7 @@ struct RequestQueueTests {
         #expect(!queue.startHold(id))
         queue.isPaused = false
         show()
-        clock.advance(.seconds(2))
+        keepHold(for: 2000)
         #expect(!queue.answer(id, .allow))
         #expect(answers.all.isEmpty)
     }

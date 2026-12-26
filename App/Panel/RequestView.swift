@@ -124,13 +124,17 @@ struct RequestView: View {
             .accessibilityLabel(answerElsewhere)
 
             // The white button is the one to press without thinking.
-            Button("Deny") { _ = model.answer(item.id, .deny(message: nil)) }
+            Button { _ = model.answer(item.id, .deny(message: nil)) } label: { KeyLabel(text: "Deny", key: shown(.deny)) }
                 .buttonStyle(PanelButtonStyle(fill: isDangerous ? .white : .fill, text: isDangerous ? .black : .white, corner: nil))
             if isDangerous {
-                HoldButton(isHeld: model.held == item.id, time: model.holdTime) { model.hold(item.id, $0) } confirm: { model.confirm(item.id) }
+                HoldButton(isHeld: model.held == item.id, time: model.holdTime, key: shown(.allow)) {
+                    model.hold(item.id, $0)
+                } confirm: {
+                    model.confirm(item.id)
+                }
                     .frame(width: holdWidth)
             } else {
-                Button("Allow") { _ = model.answer(item.id, .allow) }
+                Button { _ = model.answer(item.id, .allow) } label: { KeyLabel(text: "Allow", key: shown(.allow)) }
                     .buttonStyle(PanelButtonStyle(fill: .white, text: .black, corner: .trailing))
             }
         }
@@ -140,6 +144,8 @@ struct RequestView: View {
         // accident, it would pull another app to the front while you type.
         .allowsHitTesting(model.isArmed)
     }
+
+    private func shown(_ key: Shortcut) -> Shortcut? { model.showsKeys && model.keys.contains(key) ? key : nil }
 
     private var isDangerous: Bool { request.danger != nil }
 

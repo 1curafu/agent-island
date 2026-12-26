@@ -13,7 +13,7 @@ public final class RequestQueue {
     public private(set) var armsAt: ContinuousClock.Instant? {
         didSet {
             // Whatever began before this request was on screen, or before the screen was locked, counts for nothing.
-            holdStart = nil
+            hold = nil
             firstPress = nil
         }
     }
@@ -31,8 +31,8 @@ public final class RequestQueue {
     /// Calls whose request has been found. What else is heard of them concerns no other request.
     @ObservationIgnored private var known: [CallID] = []
     @ObservationIgnored private var replies: [UUID: (HookDecision) -> Void] = [:]
-    /// Since when Allow is held for the current request.
-    @ObservationIgnored private var holdStart: ContinuousClock.Instant?
+    /// Since when Allow is held for the current request, and when that was last seen to be so.
+    @ObservationIgnored private var hold: (start: ContinuousClock.Instant, seen: ContinuousClock.Instant)?
     /// The press that asked for a second one.
     @ObservationIgnored private var firstPress: ContinuousClock.Instant?
     @ObservationIgnored private let armDelay: Duration
@@ -67,7 +67,7 @@ public final class RequestQueue {
         }
         let request = items.first { $0.id == id }
         if decision == .allow, request?.danger != nil {
-            guard let holdStart, now() >= holdStart + holdTime else { return false }
+            guard keepHold(), let hold, hold.seen >= hold.start + holdTime else { return false }
         }
         guard let reply = remove(id) else { return false }
         // Not every agent reports the end of a tool, so the oldest are dropped at some point.
@@ -81,15 +81,30 @@ public final class RequestQueue {
         return now() >= armsAt
     }
 
-    /// Allow has been pressed and is being held. After `holdTime` it can be answered.
+    /// Allow has been pressed and is being held. After `holdTime` it can be answered, if `keepHold` has been called all along.
     /// - Returns: `false` when this request cannot be answered yet.
     public func startHold(_ id: UUID) -> Bool {
         guard takesAnswer(id) else { return false }
-        holdStart = now()
+        let start = now()
+        hold = (start, start)
         return true
     }
 
-    public func endHold() { holdStart = nil }
+    /// Allow is still held. To be called several times a second: when the app was busy, letting go would only be heard of
+    /// after the answer, so a hold with a gap in it is over.
+    /// - Returns: `false` when there is no hold anymore.
+    @discardableResult
+    public func keepHold() -> Bool {
+        let time = now()
+        guard let seen = hold?.seen, time <= seen + .milliseconds(200) else {
+            hold = nil
+            return false
+        }
+        hold?.seen = time
+        return true
+    }
+
+    public func endHold() { hold = nil }
 
     /// For VoiceOver and the like, which press but cannot hold: the second press allows, unless it comes so soon that
     /// it could be part of the first, or so late that the first is forgotten.
@@ -101,7 +116,7 @@ public final class RequestQueue {
             firstPress = press
             return false
         }
-        holdStart = first
+        hold = (first, press)
         return answer(id, .allow)
     }
 
