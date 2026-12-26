@@ -13,6 +13,8 @@ public struct PermissionRequest: Sendable, Equatable, Identifiable {
     public let note: String
     /// Where the agent runs, to find the app to answer in.
     public let origin: Origin
+    /// Where Claude Code writes down that this call has started. Only the main agent's calls are found there.
+    public let transcriptPath: String?
     private let call: ToolCall
     private let turn: Turn
 
@@ -38,6 +40,12 @@ public struct PermissionRequest: Sendable, Equatable, Identifiable {
         origin = message.origin
         self.call = call
         turn = Turn(message)
+        transcriptPath = turn.isMainClaude ? message.payload["transcript_path"]?.string.flatMap(Self.transcript) : nil
+    }
+
+    /// Any program of this user can send a path, so nothing else is opened.
+    private static func transcript(_ path: String) -> String? {
+        path.hasPrefix("/") && path.hasSuffix(".jsonl") ? path : nil
     }
 
     /// Whether this later event of the same agent means that the request was answered there.
@@ -45,6 +53,16 @@ public struct PermissionRequest: Sendable, Equatable, Identifiable {
         guard turn.session != nil, turn == Turn(event) else { return false }
         if event.isAboutOneTool { return call == ToolCall(event) }
         return ["PostToolBatch", "Stop", "SubagentStop"].contains(event.event)
+    }
+
+    /// Whether this is the call that has started.
+    func isStarted(by started: StartedCall) -> Bool {
+        turn.isMainClaude && turn.session == started.session && call == ToolCall(started)
+    }
+
+    /// Whether this event means that a call allowed before it and not started yet will never run.
+    func isGivenUp(by event: BridgeMessage) -> Bool {
+        ["Interrupt", "UserPromptSubmit"].contains(event.event) && turn.isSameSession(as: Turn(event))
     }
 
     public enum Length: Sendable, Equatable { case lines(Int), characters(Int) }
@@ -159,6 +177,23 @@ extension BridgeMessage {
     var isAboutOneTool: Bool { event == "PostToolUse" || event == "PostToolUseFailure" }
 }
 
+/// One run of a tool, from its start to its end. The request for it does not carry this yet.
+struct CallID: Equatable {
+    private let session: String?
+    private let id: String
+
+    init?(_ event: BridgeMessage) {
+        guard let id = event.payload["tool_use_id"]?.string else { return nil }
+        session = event.payload["session_id"]?.string
+        self.id = id
+    }
+
+    init(_ call: StartedCall) {
+        session = call.session
+        id = call.callID
+    }
+}
+
 /// Who asked. A subagent shares the session with the main agent but works on its own.
 private struct Turn: Equatable {
     let agent: AgentKind
@@ -169,6 +204,12 @@ private struct Turn: Equatable {
         agent = message.agent
         session = message.payload["session_id"]?.string
         subagent = message.payload["agent_id"]?.string
+    }
+
+    var isMainClaude: Bool { agent == .claude && session != nil && subagent == nil }
+
+    func isSameSession(as other: Turn) -> Bool {
+        session != nil && agent == other.agent && session == other.session
     }
 }
 
@@ -186,6 +227,11 @@ private struct ToolCall: Equatable {
             name = payload["toolCall"]?["name"]?.string
             input = payload["toolCall"]?["args"]
         }
+    }
+
+    init(_ started: StartedCall) {
+        name = started.tool
+        input = started.input
     }
 }
 

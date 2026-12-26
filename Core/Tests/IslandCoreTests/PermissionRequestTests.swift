@@ -370,4 +370,29 @@ struct PermissionRequestTests {
         // Spelled out, each of these takes ten bytes or more.
         #expect(request("Bash", .object(["command": .string(String(repeating: "\u{1B}", count: 20_000))])) == nil)
     }
+
+    // MARK: Where to see that it has started
+
+    private func transcript(_ payload: [String: JSONValue], agent: AgentKind = .claude) throws -> String? {
+        let payload = JSONValue.object(["tool_name": "Bash", "tool_input": .object(["command": "ls"])].merging(payload) { $1 })
+        let message = BridgeMessage(
+            id: UUID(), agent: agent, event: "PermissionRequest", needsReply: true, payload: payload, origin: Origin()
+        )
+        return try #require(PermissionRequest(message: message, connectionID: connectionID)).transcriptPath
+    }
+
+    @Test func `only the main agent of Claude Code has a transcript to watch`() throws {
+        let path: JSONValue = "/sessions/one.jsonl"
+        #expect(try transcript(["session_id": "s", "transcript_path": path]) == "/sessions/one.jsonl")
+        #expect(try transcript(["session_id": "s", "transcript_path": path], agent: .codex) == nil)
+        #expect(try transcript(["session_id": "s", "transcript_path": path, "agent_id": "helper"]) == nil)
+        #expect(try transcript(["transcript_path": path]) == nil, "nothing could be matched without a session")
+        #expect(try transcript(["session_id": "s"]) == nil)
+    }
+
+    /// Any program of this user can name a file here.
+    @Test(arguments: ["one.jsonl", "", "/sessions/notes.txt", "~/one.jsonl"])
+    func `anything that is not a transcript's full path is left alone`(path: String) throws {
+        #expect(try transcript(["session_id": "s", "transcript_path": .string(path)]) == nil)
+    }
 }

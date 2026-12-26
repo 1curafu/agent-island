@@ -26,11 +26,13 @@ struct RequestQueueTests {
     }
 
     private func message(
-        _ event: String, _ command: String?, session: String? = "s", subagent: String? = nil, agent: AgentKind = .claude
+        _ event: String, _ command: String?, session: String? = "s", subagent: String? = nil, agent: AgentKind = .claude,
+        callID: String? = nil
     ) -> BridgeMessage {
         var payload: [String: JSONValue] = [:]
         payload["session_id"] = session.map(JSONValue.string)
         payload["agent_id"] = subagent.map(JSONValue.string)
+        payload["tool_use_id"] = callID.map(JSONValue.string)
         if let command {
             payload["tool_name"] = "Bash"
             payload["tool_input"] = .object(["command": .string(command)])
@@ -274,10 +276,113 @@ struct RequestQueueTests {
         #expect(queue.items.count == 3)
     }
 
-    @Test(arguments: ["PreToolUse", "UserPromptSubmit", "Notification", "SessionStart", "Whatever"])
+    @Test(arguments: ["PreToolUse", "UserPromptSubmit", "Interrupt", "Notification", "SessionStart", "Whatever"])
     func `events that say nothing about it leave it alone`(event: String) {
         add("a")
         queue.settle(by: message(event, "a"))
         #expect(queue.items.count == 1)
+    }
+
+    // MARK: Started, as the agent's transcript tells
+
+    private func started(_ command: String, id: String, session: String = "s", tool: String = "Bash") -> StartedCall {
+        StartedCall(line: Data(
+            #"{"type":"call-started","sessionId":"\#(session)","toolUseId":"\#(id)","name":"\#(tool)","input":{"command":"\#(command)"}}"#.utf8
+        ))!
+    }
+
+    @Test func `a command that has started takes its request off the panel, once`() {
+        add("a")
+        let b = add("b")
+        queue.started(started("a", id: "1"))
+        queue.started(started("a", id: "1"))
+        #expect(answers.all == ["a: deferToAgent"])
+        #expect(queue.items.map(\.id) == [b])
+        queue.settle(by: message("PostToolUse", "a", callID: "1"))
+        #expect(answers.all == ["a: deferToAgent"])
+    }
+
+    @Test func `another command, tool, session or agent has not started it`() {
+        add("a")
+        add("a", session: nil)
+        add("a", session: "c", agent: .codex)
+        queue.started(started("b", id: "1"))
+        queue.started(started("a", id: "2", session: "other"))
+        queue.started(started("a", id: "3", tool: "PowerShell"))
+        queue.started(started("a", id: "4", session: "c"))
+        #expect(answers.all.isEmpty)
+    }
+
+    /// The transcript we watch is the main agent's.
+    @Test func `a helper's request waits for its own end`() {
+        add("a", subagent: "helper")
+        queue.started(started("a", id: "1"))
+        #expect(answers.all.isEmpty)
+        queue.settle(by: message("PostToolUse", "a", subagent: "helper", callID: "2"))
+        #expect(answers.all == ["a: deferToAgent"])
+    }
+
+    @Test func `the call allowed here starts and ends without touching its twin`() {
+        let first = add("a")
+        let second = add("a")
+        clock.advance(.milliseconds(500))
+        #expect(queue.answer(first, .allow))
+        queue.started(started("a", id: "1"))
+        queue.settle(by: message("PostToolUse", "a", callID: "1"))
+        #expect(queue.items.map(\.id) == [second])
+        queue.started(started("a", id: "2"))
+        #expect(queue.items.isEmpty, "this one was allowed in the terminal")
+    }
+
+    @Test func `the call allowed in the terminal ends without touching its twin`() {
+        add("a")
+        let second = add("a")
+        queue.started(started("a", id: "1"))
+        #expect(queue.items.map(\.id) == [second])
+        queue.settle(by: message("PostToolUse", "a", callID: "1"))
+        #expect(queue.items.map(\.id) == [second])
+        queue.settle(by: message("PostToolUse", "a", callID: "2"))
+        #expect(queue.items.isEmpty)
+    }
+
+    /// The end comes from a hook and the start from a file, so a quick command may seem to end first.
+    @Test func `a start noticed after the end does not touch the twin`() {
+        add("a")
+        let second = add("a")
+        queue.settle(by: message("PostToolUse", "a", callID: "1"))
+        queue.started(started("a", id: "1"))
+        #expect(queue.items.map(\.id) == [second])
+        #expect(answers.all == ["a: deferToAgent"])
+    }
+
+    @Test func `equal numbers in two sessions are two calls`() {
+        add("a", session: "one")
+        add("a", session: "two")
+        queue.started(started("a", id: "1", session: "one"))
+        queue.started(started("a", id: "1", session: "two"))
+        #expect(queue.items.isEmpty)
+    }
+
+    /// Allowed here, but Esc came first. It must not be taken for the next equal one.
+    @Test(arguments: ["Interrupt", "UserPromptSubmit"])
+    func `what never ran is forgotten when the agent is stopped or told something new`(event: String) {
+        let first = add("a")
+        clock.advance(.milliseconds(500))
+        #expect(queue.answer(first, .allow))
+        queue.settle(by: message(event, nil, session: "other"))
+        queue.settle(by: message(event, nil))
+        add("a")
+        queue.started(started("a", id: "1"))
+        #expect(queue.items.isEmpty)
+    }
+
+    @Test func `another session's interruption changes nothing`() {
+        let first = add("a")
+        clock.advance(.milliseconds(500))
+        #expect(queue.answer(first, .allow))
+        queue.settle(by: message("Interrupt", nil, session: "other"))
+        let second = add("a")
+        queue.started(started("a", id: "1"))
+        #expect(queue.items.map(\.id) == [second])
     }
 }
