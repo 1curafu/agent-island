@@ -8,6 +8,7 @@ on:
     branches: [main]
   schedule:
     - cron: "23 5 * * 1"
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -28,21 +29,25 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { language: swift, machine: xcode-27, build: manual }
+          # CodeQL cannot watch a build on macOS 27 yet. The app builds with Xcode 26 as well, only the tests do not.
+          - { language: swift, machine: macos-26, build: manual }
           - { language: actions, machine: ubuntu-latest, build: none }
           - { language: python, machine: ubuntu-latest, build: none }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # Before CodeQL starts to watch: Homebrew does not work below it.
+      - name: Project
+        if: matrix.language == 'swift'
+        run: |
+          brew install --quiet xcodegen
+          xcodegen generate
       - uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           languages: ${{ matrix.language }}
           build-mode: ${{ matrix.build }}
       - name: App
         if: matrix.language == 'swift'
-        run: |
-          brew install --quiet xcodegen
-          xcodegen generate
-          xcodebuild -project AgentIsland.xcodeproj -scheme AgentIsland build SYMROOT="$PWD/build"
+        run: xcodebuild -project AgentIsland.xcodeproj -scheme AgentIsland build SYMROOT="$PWD/build"
       - uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
