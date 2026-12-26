@@ -4,6 +4,10 @@ What people using the app will notice. The format follows [Keep a Changelog](htt
 
 ## Unreleased
 
+## 0.2.0 — 2026-12-26
+
+The panel as designed. The code is public now, under GPL-3.0. Hooks still have to be set up by hand, and the app has to be built with Xcode 27; it runs on macOS 14 and newer.
+
 ### Added
 
 - Dangerous requests are harder to allow: `rm`, `git push`, `sudo`, scripts straight from the internet and the like, throwing away changes that are not committed, deleting in databases and clouds, publishing, and changes to files that run by themselves or give agents more rights. The dangerous words are red, our own warning stands in place of the agent's explanation, Deny is the white button, and Allow has to be held for 0.9 s. With VoiceOver it has to be pressed twice.
