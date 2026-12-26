@@ -371,6 +371,7 @@ Choices of this plan:
 | Do Not Disturb noticed by itself | Milestone 5: macOS tells only apps with an entitlement that needs a developer account (see `checks.md`). Until then quiet mode has a switch in the menu |
 | Open eyes and a number while agents work; the icon's "working" and "done" | Milestone 3: needs the list of sessions |
 | Sound, a reminder after some minutes, hold time, own keys, keys always shown, eyes that do not follow the pointer, own list of dangerous commands | Milestone 4, with the settings window. The values are constants until then. Changing the shortcuts is a wish of the owner: not to be dropped |
+| Open at login | Milestone 4, a switch in General; until then the app is opened by hand after a restart. A wish of the owner too: not to be dropped |
 | The permission for notifications is asked for when quiet mode is first switched on, or by the first film | Milestone 4 asks while the agents are connected, so that a film is never the first moment |
 | A slow web page or connected tool allowed in the terminal | Stays on the panel until it ends: Claude Code writes `call-started` for commands that can change something, but not for these |
 | What a script, a make target or an npm script does inside | One press, like today: the panel judges the command it shows, not the files behind it. The red colour is a help, not a guarantee |
@@ -752,8 +753,8 @@ extension RequestQueue {
 
 **Files:** modify `docs/checks.md`, `docs/design.md`, `docs/architecture.md`, `README.md`.
 
-- [ ] **Step 1:** Claude Code and Codex, in the CLI and in their desktop apps: allow, deny, hold, keys, a diff, "Don't ask again" (Claude Code), quiet mode, quitting the app with a request held back.
-- [ ] **Step 2:** the milestone 1 checks that the new window may have changed: a real mouse, a click beside the panel, focus stays where it was, full screen, lock, a monitor plugged in and out, the display scales, with and without Alcove.
-- [ ] **Step 3:** Reduce Motion, Reduce Transparency, VoiceOver, light and dark desktop.
+- [ ] **Step 1:** Claude Code and Codex, in the CLI and in their desktop apps: allow, deny, hold, keys, a diff, "Don't ask again" (Claude Code), quiet mode, quitting the app with a request held back. Done for Claude Code in the CLI and for quitting; open: Codex with the new panel, and both desktop apps.
+- [ ] **Step 2:** the milestone 1 checks that the new window may have changed: a real mouse, a click beside the panel, focus stays where it was, full screen, lock, a monitor plugged in and out, the display scales, with and without Alcove. Done on the stand; open: a real mouse.
+- [ ] **Step 3:** Reduce Motion, Reduce Transparency, VoiceOver, light and dark desktop. Open: VoiceOver itself.
 - [ ] **Step 4:** a day of normal work with the owner; timings and the list of dangerous commands adjusted afterwards.
 - [ ] **Step 5:** results into `docs/checks.md` (conclusions only), "Changed while building" here. **Step 6: Commit** `Record milestone 2 checks`.
