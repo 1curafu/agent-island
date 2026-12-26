@@ -119,7 +119,7 @@ extension Origin {
         )
     }
 
-    static func parent(of process: Int32) -> Int32? {
+    public static func parent(of process: Int32) -> Int32? {
         // The short form is the one the system also gives out about processes of other users.
         var info = proc_bsdshortinfo()
         let size = Int32(MemoryLayout<proc_bsdshortinfo>.size)

@@ -7,10 +7,22 @@ enum PanelForm {
     case hidden
     /// As high as the menu bar, with the answer you have just given.
     case strip
+    /// The same, with the number of requests that quiet mode holds back.
+    case resting
     case open
 }
 
 extension NSScreen {
+    /// The one with a notch, otherwise the one you are working on. There may be none at all.
+    static var forPanel: NSScreen? { screens.first(where: \.hasNotch) ?? main ?? screens.first }
+
+    /// How the window server names the display.
+    var uuid: String? {
+        guard let number = deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID,
+              let uuid = CGDisplayCreateUUIDFromDisplayID(number)?.takeRetainedValue() else { return nil }
+        return CFUUIDCreateString(nil, uuid) as String
+    }
+
     var hasNotch: Bool { safeAreaInsets.top > 0 && auxiliaryTopLeftArea != nil && auxiliaryTopRightArea != nil }
 }
 

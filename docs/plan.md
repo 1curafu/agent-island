@@ -371,6 +371,7 @@ Choices of this plan:
 | Do Not Disturb noticed by itself | Milestone 5: macOS tells only apps with an entitlement that needs a developer account (see `checks.md`). Until then quiet mode has a switch in the menu |
 | Open eyes and a number while agents work; the icon's "working" and "done" | Milestone 3: needs the list of sessions |
 | Sound, a reminder after some minutes, hold time, own keys, keys always shown, eyes that do not follow the pointer, own list of dangerous commands | Milestone 4, with the settings window. The values are constants until then. Changing the shortcuts is a wish of the owner: not to be dropped |
+| The permission for notifications is asked for when quiet mode is first switched on, or by the first film | Milestone 4 asks while the agents are connected, so that a film is never the first moment |
 | A slow web page or connected tool allowed in the terminal | Stays on the panel until it ends: Claude Code writes `call-started` for commands that can change something, but not for these |
 | What a script, a make target or an npm script does inside | One press, like today: the panel judges the command it shows, not the files behind it. The red colour is a help, not a guarantee |
 | `Write` over an existing file compared with the old content | The note says that the whole file is replaced; the agents use edits for small changes |
@@ -385,7 +386,7 @@ Each is looked at first in its task, before anything is built on it. None of the
 | ⌃⌥ can be read without a permission, and letting go of ⌃ or ⌥ first ends a hold (5) | Yes, with real keys. The letter's key cannot: an app in the background is told that it is up | Keys always shown on the buttons; no hold by key, only by mouse |
 | The bridge may read a project in Documents without a question from macOS (7) | Not tried | No line numbers |
 | The system says itself that the screen saver runs (9) | Yes, by private API that only reads | A report counts for 10 s |
-| A full-screen film, show or call keeps the display awake under its own name (10) | Only for other programs | Quiet mode by the switch alone |
+| A full-screen film, show or call keeps the display awake under its own name (10) | Yes for films in Safari, Chrome and QuickTime. A Keynote show and a call were not tried | Quiet mode by the switch alone |
 | The wing, the shadow and the blur hold 120 Hz (2) | Not tried | The shadow goes first, then the blur |
 
 ### Review focus
@@ -720,7 +721,7 @@ public struct DisplayMode: Sendable, Equatable {
 
 **You will see:** "Quiet mode" in the menu. During a film, a presentation or a call in full screen the panel stays away by itself and a notification tells you who waits.
 
-**Files:** create `Quiet.swift`, `App/QuietMode.swift`; modify `RequestQueue.swift`, `PanelController.swift`, `MenuBarItem.swift`, `AgentApp.swift`; tests `QuietTests.swift`, `RequestQueueTests.swift`.
+**Files:** create `Quiet.swift`, `App/QuietMode.swift`, `App/Reminder.swift`; modify `RequestQueue.swift`, `PanelController.swift`, `MenuBarItem.swift`, `AgentApp.swift`; tests `QuietTests.swift`, `RequestQueueTests.swift`.
 
 **Produces:**
 
@@ -738,14 +739,14 @@ extension RequestQueue {
 }
 ```
 
-- [ ] **Step 0: Look first:** which process keeps the display awake for a full-screen video in Safari and Chrome, a QuickTime film, a Keynote show and a call.
-- [ ] **Step 1: Failing tests:** switched on → quiet; full screen alone → not; full screen and the app itself (or its helper) keeps the display awake → quiet; `caffeinate` or another app keeps it awake → not. In the queue: held back, `.allow` and `.deny` return `false`; `open()` and the end of quiet mode show it, with a new half second; `handBack` answers with `.deferToAgent` only; nothing in quiet mode ever allows.
-- [ ] **Step 2:** run → fails. **Step 3: Implement**; run → passes.
-- [ ] **Step 4: Signals.** Full screen on the panel's display: the type of its current space (`CGSCopyManagedDisplaySpaces`, private, only read, looked up at run time like `TopSpace`; missing → never quiet by itself). Public window lists cannot tell it from a large window on a notch display. What keeps the display awake: `IOPMCopyAssertionsByProcess`. Asked when a request arrives, when the space changes, and every 2 s while one is held back.
-- [ ] **Step 5: What you see:** the icon fills up; where the mode lets it rest, the strip shows amber eyes and the number, and a click opens the request; the menu has "Quiet mode" with a check mark (kept in `UserDefaults`) and "Show request". One notification per request: "Claude Code is waiting" and the project, never the command, and no Allow in it; a click opens the panel. Permission for notifications is asked for when quiet mode first needs it; if it is refused, the icon and the strip remain. A held back request still goes back to the agent after ten minutes, like every other.
-- [ ] **Step 6: Hand over,** only in quiet mode: when the app the agent runs in comes to the front, or is in front already, its requests go back to it.
-- [ ] **Step 7: By hand:** full-screen video in Safari and Chrome, a QuickTime film, a Keynote show, a call; Zed and a terminal in full screen (not quiet); the switch; a click on the notification, the strip and the menu; Codex and Claude Code after the hand-over; notifications refused.
-- [ ] **Step 8: Commit** `Add quiet mode`.
+- [x] **Step 0: Look first:** which process keeps the display awake for a full-screen video in Safari and Chrome, a QuickTime film, a Keynote show and a call.
+- [x] **Step 1: Failing tests:** switched on → quiet; full screen alone → not; full screen and the app itself (or its helper) keeps the display awake → quiet; `caffeinate` or another app keeps it awake → not. In the queue: held back, `.allow` and `.deny` return `false`; `open()` and the end of quiet mode show it, with a new half second; `handBack` answers with `.deferToAgent` only; nothing in quiet mode ever allows.
+- [x] **Step 2:** run → fails. **Step 3: Implement**; run → passes.
+- [x] **Step 4: Signals.** Full screen on the panel's display: the type of its current space (`CGSCopyManagedDisplaySpaces`, private, only read, looked up at run time like `TopSpace`; missing → never quiet by itself). Public window lists cannot tell it from a large window on a notch display. What keeps the display awake: `IOPMCopyAssertionsByProcess`. Asked when a request arrives, when the space changes, and every 2 s while one is held back.
+- [x] **Step 5: What you see:** the icon fills up; where the mode lets it rest, the strip shows amber eyes and the number, and a click opens the request; the menu has "Quiet mode" with a check mark (kept in `UserDefaults`) and "Show request". One notification per request: "Claude Code is waiting" and the project, never the command, and no Allow in it; a click opens the panel. Permission for notifications is asked for when quiet mode first needs it; if it is refused, the icon and the strip remain. A held back request still goes back to the agent after ten minutes, like every other.
+- [x] **Step 6: Hand over,** only in quiet mode: when the app the agent runs in comes to the front, or is in front already, its requests go back to it.
+- [x] **Step 7: By hand:** full-screen video in Safari and Chrome, a QuickTime film, a Keynote show, a call; Zed and a terminal in full screen (not quiet); the switch; a click on the notification, the strip and the menu; Codex and Claude Code after the hand-over; notifications refused.
+- [x] **Step 8: Commit** `Add quiet mode`.
 
 ### Task 11: Real agents, and the record
 

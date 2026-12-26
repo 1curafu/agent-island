@@ -4,15 +4,25 @@ import Observation
 
 /// Takes what the bridges send and keeps the queue in step with them.
 final class AppModel {
-    let queue = RequestQueue()
+    let queue: RequestQueue
+    let quiet: QuietMode
     let server = IslandServer(socketPath: Wire.socketPath)
     /// By path, one for every session with a request waiting.
     private var transcripts: [String: TranscriptWatch] = [:]
 
+    init() {
+        queue = RequestQueue()
+        quiet = QuietMode(queue: queue)
+    }
+
     func start() throws(ServerError) {
         let events = try server.start()
+        quiet.reminder.withdrawAll()
         Task {
-            for await event in events { queue.handle(event) }
+            for await event in events {
+                queue.handle(event)
+                quiet.look()
+            }
         }
         track { [queue] in Set(queue.items.compactMap(\.transcriptPath)) } apply: { [weak self] in self?.watch($0) }
     }
@@ -32,6 +42,7 @@ final class AppModel {
 
     func stop() {
         queue.deferAll()
+        quiet.reminder.withdrawAll()
         server.stop()
     }
 }

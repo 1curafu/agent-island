@@ -7,13 +7,16 @@ struct AgentApp {
     let icon: NSImage
     private let url: URL?
 
-    init?(_ origin: Origin) {
+    static func running(_ origin: Origin) -> NSRunningApplication? {
         // The closest parent with windows. Inside tmux there is none, but the terminal has left its name.
         let parent = origin.parentPIDs.lazy
             .compactMap { NSRunningApplication(processIdentifier: $0) }
             .first { $0.activationPolicy == .regular }
-        let app = parent ?? origin.bundleIdentifier.flatMap { NSRunningApplication.runningApplications(withBundleIdentifier: $0).first }
-        guard let app, let name = app.localizedName, let icon = app.icon else { return nil }
+        return parent ?? origin.bundleIdentifier.flatMap { NSRunningApplication.runningApplications(withBundleIdentifier: $0).first }
+    }
+
+    init?(_ origin: Origin) {
+        guard let app = Self.running(origin), let name = app.localizedName, let icon = app.icon else { return nil }
         self.name = name
         self.icon = icon
         url = app.bundleURL

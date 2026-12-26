@@ -26,6 +26,8 @@ final class PanelModel {
     var leaving: UUID?
     /// Others in the queue.
     var othersWaiting = 0
+    /// How many requests quiet mode holds back.
+    var heldBack = 0
     /// How high the current request is, once it has been laid out.
     var contentHeight: CGFloat = 0
     /// Only for the pill, and for people who want less motion. The notch is as black as the panel.
@@ -45,6 +47,7 @@ final class PanelModel {
     @ObservationIgnored var answer: (UUID, HookDecision) -> Bool = { _, _ in false }
     @ObservationIgnored var hold: (UUID, Bool) -> Void = { _, _ in }
     @ObservationIgnored var confirm: (UUID) -> Void = { _ in }
+    @ObservationIgnored var open: () -> Void = {}
 
     init(geometry: PanelGeometry, holdTime: Duration) {
         self.geometry = geometry
@@ -76,14 +79,15 @@ final class PanelController: NSObject {
         self.lock = lock
         self.notchApps = notchApps
         let mode = Self.mode(beside: notchApps)
-        model = PanelModel(geometry: PanelGeometry(screen: Self.screen, shape: mode.shape), holdTime: queue.holdTime)
+        model = PanelModel(geometry: PanelGeometry(screen: NSScreen.forPanel, shape: mode.shape), holdTime: queue.holdTime)
         window = NotchPanel(content: PanelView(model: model))
         gaze = PanelGaze(model: model, view: window.contentView)
         super.init()
-        queue.hasDisplay = Self.screen != nil
+        queue.hasDisplay = NSScreen.forPanel != nil
         hotkeys = Hotkeys { [weak self] in self?.press($0) } onRelease: { [weak self] in if $0 == .allow { self?.endHold() } }
         model.answer = { [weak self] in self?.answer($0, $1) ?? false }
         model.hold = { [weak self] in $1 ? self?.startHold($0) : self?.endHold() }
+        model.open = { [queue] in queue.open() }
         model.confirm = { [weak self] in self?.confirm($0) }
         shadow.level = window.level
         shadow.collectionBehavior = window.collectionBehavior
@@ -92,8 +96,8 @@ final class PanelController: NSObject {
         NotificationCenter.default.addObserver(
             self, selector: #selector(place), name: NSApplication.didChangeScreenParametersNotification, object: nil
         )
-        track { (queue.isPaused ? nil : queue.current, queue.items.count, queue.isPaused) } apply: { [weak self] request, count, isPaused in
-            self?.update(request, count: count, isPaused: isPaused)
+        track { (queue.onScreen, queue.items.count, queue.isHeldBack, queue.isPaused, notchApps.running) } apply: { [weak self] in
+            self?.update($0.0, count: $0.1, isHeldBack: $0.2, isPaused: $0.3)
         }
         track { queue.armsAt } apply: { [weak self] in self?.arm(at: $0) }
         track { [model] in model.contentHeight } apply: { [weak self] _ in self?.fit() }
@@ -103,8 +107,11 @@ final class PanelController: NSObject {
         track { [hotkeys] in hotkeys?.active ?? [] } apply: { [model] in model.keys = $0 }
     }
 
-    private func update(_ request: PermissionRequest?, count: Int, isPaused: Bool) {
-        guard let request else { return isPaused ? takeAway() : close() }
+    private func update(_ request: PermissionRequest?, count: Int, isHeldBack: Bool, isPaused: Bool) {
+        guard let request else {
+            if isPaused { return takeAway() }
+            return isHeldBack && count > 0 && Self.mode(beside: notchApps).mayRest ? rest(count) : close()
+        }
         guard !lock.isAway() else { return }
         defer { startLookingTime(of: request.id) }
         model.othersWaiting = count - 1
@@ -118,13 +125,7 @@ final class PanelController: NSObject {
         guard model.form != .open else { return }
 
         // Before it counts as open: placing the window lays out the request, and an open panel would not grow.
-        if !window.isVisible {
-            place()
-            rise()
-            window.addChildWindow(shadow, ordered: .below)
-            shadow.alphaValue = Self.reducesMotion ? 0 : 1
-            window.orderFrontRegardless()
-        }
+        comeOut()
         leaving = nil
         forgetAnswer()
         model.form = .open
@@ -133,11 +134,41 @@ final class PanelController: NSObject {
         fit()
     }
 
+    private func comeOut() {
+        guard !window.isVisible else { return }
+        place()
+        rise()
+        window.addChildWindow(shadow, ordered: .below)
+        shadow.alphaValue = Self.reducesMotion ? 0 : 1
+        window.orderFrontRegardless()
+    }
+
+    /// Only the eyes and a number look out beside the camera, until you ask to see what waits.
+    private func rest(_ count: Int) {
+        guard !lock.isAway() else { return }
+        model.heldBack = count
+        guard model.form != .resting else { return }
+        comeOut()
+        leaving = nil
+        gaze.stop()
+        forgetAnswer()
+        // A request that was open.
+        model.leaving = model.item?.id
+        model.form = .resting
+        withAnimation(fadeIn) { model.isVisible = true }
+        if Self.reducesMotion {
+            shadow.fade(to: 0, over: Self.crossFade)
+            model.animator.jump(to: target)
+        } else {
+            model.animator.move(to: target, on: NSScreen.forPanel)
+        }
+    }
+
     /// Opens around the request, or follows it to another height.
     private func fit() {
         // Right after a request has come, it has not been laid out yet.
         guard model.form == .open, model.contentHeight > 0 else { return }
-        if Self.reducesMotion { model.animator.jump(to: target) } else { model.animator.move(to: target, on: Self.screen) }
+        if Self.reducesMotion { model.animator.jump(to: target) } else { model.animator.move(to: target, on: NSScreen.forPanel) }
     }
 
     // MARK: The answer
@@ -201,7 +232,7 @@ final class PanelController: NSObject {
 
     private func setKeys(for form: PanelForm, hasRule: Bool) {
         // Also while the answer is shown: a second press right after the first must not reach the app in front.
-        hotkeys.set(form == .hidden ? [] : [.allow, .deny] + (hasRule ? [.always] : []))
+        hotkeys.set([.hidden, .resting].contains(form) ? [] : [.allow, .deny] + (hasRule ? [.always] : []))
         looking?.cancel()
         guard form == .open else { return }
         looking = Task {
@@ -279,12 +310,14 @@ final class PanelController: NSObject {
 
     /// Shows the answer for a moment, if the request that was open has got one here.
     private func close() {
+        // Not the strip with an answer, which goes by itself.
+        if model.form == .resting { return hide() }
         guard model.form == .open else { return }
         guard let outcome = model.outcome, outcome.request == model.item?.id else { return hide() }
         gaze.stop()
         model.leaving = model.item?.id
         model.form = .strip
-        guard Self.reducesMotion else { return model.animator.move(to: target, on: Self.screen) }
+        guard Self.reducesMotion else { return model.animator.move(to: target, on: NSScreen.forPanel) }
         shadow.fade(to: 0, over: Self.crossFade)
         withAnimation(fadeIn) { model.isVisible = false } completion: { [self] in
             guard model.form == .strip else { return }
@@ -304,7 +337,7 @@ final class PanelController: NSObject {
         if Self.reducesMotion {
             shadow.fade(to: 0, over: Self.crossFade)
         } else {
-            model.animator.move(to: target, on: Self.screen)
+            model.animator.move(to: target, on: NSScreen.forPanel)
         }
         // After the movement has begun: with nothing to fade this is over at once, and the panel would be taken
         // away where it stands.
@@ -367,26 +400,21 @@ final class PanelController: NSObject {
 
     // MARK: Place
 
-    /// The screen with a notch, otherwise the one you are working on.
-    private static var screen: NSScreen? {
-        NSScreen.screens.first(where: \.hasNotch) ?? NSScreen.main ?? NSScreen.screens.first
-    }
-
     private static func mode(beside apps: NotchApps) -> DisplayMode {
-        .resolve(hasNotch: screen?.hasNotch ?? false, running: apps.running)
+        .resolve(hasNotch: NSScreen.forPanel?.hasNotch ?? false, running: apps.running)
     }
 
     private var target: PanelMotion.Target {
         switch model.form {
         case .hidden: model.geometry.hidden
-        case .strip: model.geometry.strip
+        case .strip, .resting: model.geometry.strip
         // Until the request has been laid out there is nothing to open around.
         case .open: model.contentHeight > 0 ? model.geometry.open(height: model.contentHeight) : model.geometry.hidden
         }
     }
 
     @objc private func place() {
-        let screen = Self.screen
+        let screen = NSScreen.forPanel
         queue.hasDisplay = screen != nil
         guard let screen else { return takeAway() }
         let geometry = PanelGeometry(screen: screen, shape: Self.mode(beside: notchApps).shape)
